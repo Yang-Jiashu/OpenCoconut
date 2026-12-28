@@ -1,0 +1,97 @@
+:root { --ui-scale: 1 }
+body>header, #home, #sidebar, .workspace-panes>section>nav, #tools, #findBar,
+#sourcePane>footer, #errors, body>dialog { zoom:var(--ui-scale) }
+body>header { flex-wrap:wrap; height:auto; min-height:60px; padding-block:8px }
+#editorActions,#homeNav { flex-wrap:wrap }
+body>dialog { max-width:calc(96vw / var(--ui-scale)); max-height:calc(94vh / var(--ui-scale)) }
+
+/* Keep CodeMirror and the selection anchor in viewport coordinates. */
+#editor .CodeMirror { font-size:calc(15px * var(--ui-scale)) }
+#editor .CodeMirror-lines { padding-block:calc(18px * var(--ui-scale)) }
+#editor .CodeMirror-gutters { padding-inline:calc(9px * var(--ui-scale)) }
+#selection>div:first-child { font-size:calc(12px * var(--ui-scale)) }
+#selection>div { flex-wrap:wrap }
+#selection button { font-size:calc(13px * var(--ui-scale)) }
+#selection #dismiss { font-size:calc(18px * var(--ui-scale)) }
+
+#layoutControls,#uiZoom {
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  gap:1px;
+  padding:2px;
+  border:1px solid color-mix(in srgb, currentColor 23%, transparent);
+  border-radius:9px;
+}
+#layoutControls button,#uiZoom button {
+  background:transparent;
+  color:inherit;
+  height:28px;
+  min-width:28px;
+  border:0;
+  border-radius:6px;
+  padding:0 5px;
+  display:grid;
+  place-items:center;
+}
+#layoutControls button { opacity:.6 }
+#layoutControls button[aria-pressed=true] { opacity:1; background:color-mix(in srgb, currentColor 12%, transparent) }
+#layoutControls button:hover,#uiZoom button:not(:disabled):hover { opacity:1; background:color-mix(in srgb, currentColor 18%, transparent) }
+#uiZoom button { font-size:17px }
+#uiZoom #uiReset { font-size:12px; font-variant-numeric:tabular-nums; min-width:42px; padding:0 }
+#uiZoom button:disabled { opacity:.4; cursor:default }
+
+.workspace-panes {
+  display:grid;
+  grid-template-rows:minmax(0,1fr);
+  isolation:isolate;
+  position:relative;
+  gap:0;
+}
+.workspace-panes.stacked { grid-template-rows:repeat(2,minmax(0,1fr)); row-gap:2px }
+.workspace-panes>section { container-type:inline-size; overflow:hidden }
+.workspace-panes.tree-drawer #sidebar {
+  position:absolute;
+  inset:0 auto 0 0;
+  width:min(278px,100%);
+  z-index:16;
+  box-shadow:5px 0 20px #10293926;
+}
+#sidebar { overflow:hidden }
+.workspace-panes.compact-workspace section>nav { padding:0 9px; gap:6px }
+#sourcePane #files { min-width:50px; flex:1 }
+#previewPane #status { line-height:1.4; min-width:0 }
+#sourcePane footer span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#tools,#findBar>div { overflow-x:auto }
+#sourcePane>nav,#previewPane>nav { overflow-x:auto; flex-shrink:0 }
+#sourcePane #saved { white-space:nowrap }
+@container (width < 430px) {
+  #sourcePane>nav,#previewPane>nav { gap:5px; padding:0 8px }
+  #previewPane .zoom button { padding-inline:5px }
+  #previewPane #download { padding-inline:6px }
+  #tools { gap:1px; padding-inline:5px }
+  #tools button:not(:last-child) { min-width:24px; padding-inline:5px }
+}
+
+.pane-divider {
+  display:grid;
+  place-items:center;
+  background:#dce4e9;
+  cursor:col-resize;
+  user-select:none;
+  touch-action:none;
+}
+.pane-divider::after {
+  content:"";
+  height:36px;
+  width:2px;
+  border-radius:4px;
+  background:#96abb9;
+}
+.pane-divider:hover,.pane-divider:focus-visible,.pane-divider:active { background:#a1dccb; outline:none }
+.pane-divider:hover::after,.pane-divider:focus-visible::after,.pane-divider:active::after { background:var(--accent) }
+.workspace-panes.is-resizing { cursor:col-resize; user-select:none }
+.empty-workspace { display:grid; place-items:center }
+
+/* Keep the tools against the trailing edge when the project title is short. */
+.is-editor #layoutControls { margin-inline-start:auto }

@@ -5,31 +5,94 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="session" content="SESSION_TOKEN">
   <title>OpenOverleaf</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="coconut.svg">
   <link rel="stylesheet" href="codemirror.min.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="preview.css">
   <link rel="stylesheet" href="files.css">
+  <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="layout.css">
 </head>
-<body>
+<body class="is-home">
 <header>
-  <strong class="brand"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-    <path d="M3 9h6v15h13v5H3z" fill="#66dcb6"/><path d="M12 3h11l6 6v12H12z" fill="#bcffe6"/><path d="M22 3v7h7M16 15h9" fill="none" stroke="#146858" stroke-width="2"/>
-  </svg>OpenOverleaf</strong>
-  <button id="openFile" title="打开本地项目的主 .tex 文件">打开主文件</button>
-  <button id="importZip">导入 ZIP</button>
-  <input type="file" id="zipPicker" accept=".zip" hidden>
-  <button id="exportZip" title="下载整个项目的源文件">导出 ZIP</button>
-  <span id="project"></span><i></i>
-  <button id="ai">✦　AI 助手</button>
-  <label class="auto" title="关闭后仍会自动保存，按 ⌘ Enter 手动编译"><input type="checkbox" id="auto" checked>自动编译</label>
-  <button class="primary" id="compile" title="立即编译">▶　编译 <kbd>⌘ ↵</kbd></button>
+  <button class="brand" id="brand" aria-label="回到项目主页" title="返回我的项目"><span aria-hidden="true">🥥</span><strong>OpenOverleaf</strong></button>
+  <div id="homeNav" role="navigation" aria-label="主页导航">
+    <button data-tab="projects" aria-current="page">我的项目</button>
+    <button data-tab="templates">论文模板</button>
+    <button data-tab="skills">Skills</button>
+    <button data-tab="venues">会议指南</button>
+  </div>
+  <span id="project" hidden></span><i></i>
+  <div id="layoutControls" hidden></div>
+  <div id="uiZoom"></div>
+  <a id="community" target="_blank" rel="noopener noreferrer" href="https://github.com/Yang-Jiashu/OpenOverleaf">GitHub ↗</a>
+  <div id="editorActions" hidden>
+    <button id="exportZip" title="下载整个项目的源文件">导出 ZIP</button>
+    <button id="ai" title="使用写作 Skills">✦ AI 助手</button>
+    <label class="auto" title="关闭后仍会自动保存，按 ⌘ Enter 手动编译"><input type="checkbox" id="auto" checked>自动编译</label>
+    <button class="primary" id="compile" title="立即编译">▶　编译 <kbd>⌘ ↵</kbd></button>
+  </div>
 </header>
-<main>
+<div id="home">
+  <div class="homeTitle">
+    <div><h1 id="heading">我的项目</h1><p id="subtitle"></p></div>
+    <div class="row" id="projectCommands">
+      <button id="importButton"><svg viewBox="0 0 24 24"><path d="M12 15V3m-6 6 6-6 6 6M4 15v6h16v-6"/></svg>导入项目</button>
+      <button id="newProject" class="primary"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>新建项目</button>
+    </div>
+    <button id="reloadCatalog" hidden>刷新本地资源</button>
+  </div>
+  <div id="homeNotice" role="status" hidden></div>
+  <div id="projectArea">
+    <div class="filterRow">
+      <div id="filters"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="pinned">已置顶</button><button data-filter="archived">已归档</button></div>
+      <i></i>
+      <label class="homeSearch"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="searchProject" type="search" aria-label="搜索项目" placeholder="搜索项目或主文件"></label>
+      <select id="sortProject" aria-label="项目排序"><option value="opened">最近打开</option><option value="modified">最近修改</option><option value="title">名称排序</option></select>
+    </div>
+    <div id="projectRows"></div>
+  </div>
+  <div id="quickTitle" class="homeSection"><h2>从模板开始</h2><button data-tab="templates">全部模板 →</button></div>
+  <div id="templates" class="templateGrid"></div>
+  <div id="skillTitle" class="homeSection"><h2>写作 Skills</h2><button data-tab="skills">全部 Skills →</button></div>
+  <div id="skills" class="resourceGrid"></div>
+  <div id="venues" class="resourceGrid" hidden></div>
+  <div class="homeFoot"><span>资源随开源项目维护</span><a href="https://github.com/Yang-Jiashu/OpenOverleaf/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">贡献模板、Skills 或会议更新 ↗</a></div>
+</div>
+<dialog id="projectDialog">
+  <form id="nameForm">
+    <nav><strong id="nameHeading">新建项目</strong><i></i><button type="button" data-close aria-label="关闭">×</button></nav>
+    <label for="projectName">项目名称</label>
+    <input id="projectName" required maxlength="120" autocomplete="off" placeholder="输入论文或项目名称">
+    <label id="chooseTemplate">起始模板<select id="templateChoice"></select></label>
+    <p id="nameHint"></p><div class="row"><small role="alert"></small><i></i><button class="primary" id="confirmName">创建并打开</button></div>
+  </form>
+</dialog>
+<dialog id="imports">
+  <nav><strong>导入项目</strong><i></i><button data-close aria-label="关闭">×</button></nav>
+  <p>支持拖入 ZIP、单个 .tex 或整个项目文件夹。</p>
+  <div class="importGrid">
+    <button id="importZip"><b>ZIP 压缩包</b><small>保留原有目录和素材</small></button>
+    <button id="importFolder"><b>项目文件夹</b><small>复制所有非隐藏文件</small></button>
+    <button id="importTex"><b>单个 .tex</b><small>复制为独立项目</small></button>
+  </div>
+  <p>以上操作会在 <code>~/OpenOverleaf Projects/</code> 创建副本。</p>
+  <button id="openFile">直接打开本地主文件…</button><p>直接打开会在原目录中编辑和保存。</p>
+  <input type="file" id="zipPicker" accept=".zip" hidden>
+  <input type="file" id="texPicker" accept=".tex" hidden>
+  <input type="file" id="folderPicker" webkitdirectory multiple hidden>
+  <div id="importState" role="status"></div>
+</dialog>
+<dialog id="resourceDialog">
+  <nav><strong id="resourceTitle"></strong><i></i><button data-close aria-label="关闭">×</button></nav>
+  <p id="resourceDescription"></p>
+  <div id="resourceBody"></div>
+  <div class="row" id="resourceActions"></div>
+</dialog>
+<main hidden>
   <aside id="sidebar" hidden></aside>
-  <section>
+  <section id="sourcePane">
     <nav>
-      <button id="treeToggle" title="项目文件">文件</button>
       <select aria-label="切换源文件" id="files"></select>
       <i></i><small id="saved"></small>
       <button id="figures" title="插入 PDF、PNG 或 JPEG，也可直接拖入">＋ 插图</button>
@@ -51,10 +114,10 @@
     <div id="editor"></div>
     <footer><span id="position"></span><i></i><span>划选文字唤起 AI · 拖入 PDF 插图</span></footer>
   </section>
-  <section>
+  <section id="previewPane">
     <nav>
       <b id="status" role="status">正在启动</b><i></i>
-      <div class="zoom"><button id="minus" aria-label="缩小">−</button><button id="zoom" title="适合宽度">100%</button><button id="plus" aria-label="放大">＋</button></div>
+      <div class="zoom"><button id="minus" aria-label="缩小">−</button><button id="zoom" title="重置 PDF 缩放">100%</button><button id="plus" aria-label="放大">＋</button></div>
       <a id="download" hidden>下载 PDF</a>
     </nav>
     <div id="pages"></div>
@@ -63,7 +126,7 @@
 </main>
 <div id="selection" role="dialog" aria-label="选区操作" hidden>
   <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
-  <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button></div>
+  <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button data-action="default">✦ Skills</button></div>
 </div>
 <dialog id="panel" aria-label="AI 助手">
   <nav><strong>✦　Codex 助手</strong><i></i><button id="closePanel">关闭</button></nav>
@@ -74,9 +137,11 @@
     </select>
     <span id="origin"></span>
   </div>
+  <div id="venueOptions" hidden><select id="targetVenue" aria-label="目标会议"></select><a id="officialVenue" target="_blank" rel="noopener noreferrer">官网 ↗</a></div>
+  <details id="skillDetails" hidden><summary>查看 Skill 指令</summary><div id="skillInstructions"></div></details>
   <textarea id="source" aria-label="待发送的选区" readonly></textarea>
   <input id="instruction" aria-label="修改要求或问题">
-  <div class="row"><small>确认后发送上方内容给 Codex，使用账号额度。</small><i></i><button class="primary" id="ask">发送给 Codex</button></div>
+  <div class="row"><small>确认后发送所选指令、选段和补充要求，使用 Codex 额度。</small><i></i><button class="primary" id="ask">发送给 Codex</button></div>
   <textarea id="answer" aria-label="AI 回复" placeholder="建议会显示在这里，可编辑后再应用"></textarea>
   <div class="row"><span id="aiState" role="status"></span><i></i><button id="apply" class="primary" disabled>替换选区</button></div>
 </dialog>
@@ -111,4 +176,5 @@
 <script src="cm.js"></script><script src="stex.js"></script><script src="pdf.min.js"></script>
 <script src="preview.js"></script><script src="app.js"></script><script src="selection.js"></script><script src="figures.js"></script>
 <script src="files.js"></script><script src="editor.js"></script>
+<script src="layout.js"></script><script src="home.js"></script>
 </body></html>

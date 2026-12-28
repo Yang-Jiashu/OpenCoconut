@@ -1,0 +1,12 @@
+{
+  "title": "ICLR 2027",
+  "description": "主会 · 初稿、讨论阶段与定稿",
+  "url": "https://iclr.cc/Conferences/2027/AuthorGuidelines",
+  "templateUrl": "https://media.iclr.cc/Conferences/ICLR2027/iclr-2027-style-files.zip",
+  "checked": "2026-12-28",
+  "requirements": [
+    "初投稿正文最多 9 页，讨论与答辩阶段的修订稿以及定稿最多 10 页。",
+    "参考文献另计，附录放在参考文献之后。评审人可以不阅读附录。",
+    "采用当届 LaTeX 模板，必须包含 AI 使用声明。该声明不计入正文页数。"
+  ]
+}

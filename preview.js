@@ -7,6 +7,7 @@ window.Preview = class Preview {
     this.root.classList.add('pdf-preview')
     this.generation = 0
     this.zoom = 1
+    this.uiScale = 1
     this.active = new Map()
     this.drawing = 0
     this.schedule = () => {
@@ -57,6 +58,11 @@ window.Preview = class Preview {
     return doc.numPages
   }
 
+  setUiScale(factor) {
+    this.uiScale = factor
+    this.schedule()
+  }
+
   setZoom(factor) {
     this.zoom = factor
     this.schedule()
@@ -90,7 +96,7 @@ window.Preview = class Preview {
   // Preserve page number and relative offset across recompile, zoom and resize.
   anchor() {
     const node = this.firstAt(this.root.scrollTop)
-    if (!node) return
+    if (!node?.offsetHeight) return
     return {
       index: Number(node.dataset.pageNumber) - 1,
       offset: (this.root.scrollTop - node.offsetTop) / node.offsetHeight,
@@ -107,9 +113,14 @@ window.Preview = class Preview {
 
   layout(anchor) {
     const root = this.root
+    if (!root.clientWidth || !root.clientHeight) {
+      // No layout boxes while collapsed. Retain the document, release bitmaps.
+      for (const node of this.active.keys()) this.evict(node)
+      return
+    }
     const style = getComputedStyle(root)
     const width = Math.max(100, root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
-    const paperWidth = Math.round(width * this.zoom)
+    const paperWidth = Math.round(width * this.zoom * this.uiScale)
     if (paperWidth !== this.width) {
       anchor ||= this.anchor()
       for (const node of this.active.keys()) this.evict(node)

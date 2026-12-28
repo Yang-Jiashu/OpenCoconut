@@ -1,0 +1,21 @@
+name: Check projects and community resources
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the local catalogue
+        run: python3 -c 'import resources; resources.catalog(strict=True)'
+      - name: Run Python tests without a local TeX installation
+        run: python3 -m unittest -v
+      - name: Parse editor scripts
+        run: |
+          for script in *.js; do
+            node --check "$script"
+          done

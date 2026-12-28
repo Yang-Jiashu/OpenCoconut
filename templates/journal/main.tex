@@ -1,0 +1,42 @@
+% Generic research manuscript. Follow the target journal's instructions before submission.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=28mm]{geometry}
+\usepackage{amsmath,graphicx}
+
+\title{A Title That Names the Research Question}
+\author{Author Name \\ \small Department, University}
+\date{}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Describe the open question, the study design and the main finding in a
+few sentences. State the population and conditions to which your answer
+applies.
+\end{abstract}
+
+\section{Introduction}
+Explain the current evidence, identify the gap and state the question
+this study addresses. Cite the sources that establish the gap.
+
+\section{Methods}
+Describe the sampling procedure, exclusions and measurements. For paired
+observations, one possible summary is the average difference
+\begin{equation}
+  \bar{d}=\frac{1}{n}\sum_{i=1}^{n}(y_i-x_i).
+  \label{eq:paired}
+\end{equation}
+Define each variable and its unit. Document how you quantify uncertainty.
+
+\section{Results}
+Report the estimate from Equation~\eqref{eq:paired}, its uncertainty and
+the number of independent observations. Explain any missing observations.
+
+\section{Discussion}
+Compare the result to earlier findings. Identify alternative explanations
+and state which conclusions would require further evidence.
+
+% Add a references.bib file and cite entries before enabling BibTeX.
+% \bibliographystyle{plain}
+% \bibliography{references}
+\end{document}

@@ -4,8 +4,10 @@ import threading
 from urllib.parse import unquote
 from figures import import_figure, list_figures, resolve_figure
 from compiler import compile_pdf
-from package import import_zip, export_zip, project_root, add_bundle
+from package import import_zip, export_zip, add_bundle
 import workspace
+import library
+import resources
 import mimetypes
 import secrets
 import shutil
@@ -18,12 +20,13 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe()
 assets = {'cm.js','codemirror.min.css','stex.js','worker.js','pdf.min.js','app.js','style.css',
-          'preview.js','preview.css','figures.js','selection.js','files.js','files.css','editor.js'}
+          'preview.js','preview.css','figures.js','selection.js','files.js','files.css','editor.js',
+          'layout.js','layout.css','home.js','home.css','coconut.svg'}
 projects = {}
 file_lock = threading.Lock()
 
 
-STATE = Path.home() / 'Library/Application Support/OpenOverleaf/last.json'
+STATE = Path.home() / 'Library/Application Support/OpenOverleaf'
 
 
 def project(main):
@@ -33,31 +36,29 @@ def project(main):
     if main.parent in {Path.home(), Path.home()/'Desktop', Path.home()/'Downloads',
                        Path.home()/'Documents', Path('/'), BASE}:
         raise ValueError('请将论文与相关材料放在单独的项目文件夹中')
-    key = secrets.token_hex(16)
     files = workspace.tree(main)['editable']
     if main.name not in files:
         raise ValueError('请选择非隐藏的主文件')
+    record = library.register(main)
+    key = record['id']
     projects[key] = main
-    return dict(id=key, files=files, main=main.name, title=main.parent.name)
+    return dict(id=key, files=files, main=main.name, title=record['title'])
 
 
-def startup():
-    if STATE.is_file():
-        try:
-            last = json.loads(STATE.read_text())
-            main = Path(last['main'])
-            saved_root = Path(last.get('root', main.parent))
-            if saved_root in main.parents and saved_root.parent == Path.home() / 'OpenOverleaf Projects':
-                from package import _import_roots
-                _import_roots[main] = saved_root
-            return project(main)
-        except (ValueError, KeyError, OSError, TypeError):
-            pass
-    demo = Path.home() / 'OpenOverleaf Projects/示例/main.tex'
-    demo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not demo.exists():
-        shutil.copyfile(BASE/'示例/main.tex', demo)
-    return project(demo)
+def preferences(name, data):
+    path = STATE / (name + '.json')
+    with file_lock:
+        if 'prefs' not in data:
+            return json.loads(path.read_text()) if path.is_file() else {}
+        prefs = data['prefs']
+        encoded = json.dumps(prefs)
+        if not isinstance(prefs, dict) or len(encoded) > 8192:
+            raise ValueError('无效设置')
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile('w', dir=STATE, delete=False) as f:
+            f.write(encoded)
+        os.replace(f.name, path)
+        return prefs
 
 
 def assistant(prompt):
@@ -75,8 +76,28 @@ def assistant(prompt):
 
 def action(data):
     op = data['op']
-    if op == 'demo':
-        return startup()
+    if op == 'projects':
+        return library.list_projects()
+    if op == 'catalog':
+        return resources.catalog()
+    if op in ('layout', 'favorites'):
+        return preferences(op, data)
+    if op == 'recent':
+        return project(library.resolve_project(data['key']))
+    if op == 'reveal':
+        main = library.resolve_project(data['key'])
+        sp.run(['open', '-R', str(main)], check=True)
+        return True
+    if op == 'update':
+        return library.update_project(data['key'], data['changes'])
+    if op == 'new':
+        return project(library.create_project(data['template'], data['title']))
+    if op == 'folderStart':
+        return library.begin_folder(data['title'])
+    if op == 'folderEnd':
+        return project(library.finish_folder(data['token']))
+    if op == 'folderCancel':
+        return library.cancel_folder(data['token'])
     if op == 'open':
         choice = sp.run(['osascript','-e','POSIX path of (choose file with prompt "选择论文主文件" of type {"tex"})'],
                         capture_output=True, text=True)
@@ -84,10 +105,6 @@ def action(data):
     if op == 'ai':
         return assistant(data['prompt'])
     main = projects[data['id']]
-    if op == 'remember':
-        STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(dict(main=str(main), root=str(project_root(main)))))
-        return True
     if op == 'tree':
         return workspace.tree(main)
     if op == 'manage':
@@ -166,9 +183,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             size = int(self.headers['Content-Length'])
-            if self.path in ('/upload', '/import', '/file', '/bundle'):
+            if self.path in ('/upload', '/import', '/file', '/bundle', '/tex', '/folder'):
                 name = unquote(self.headers['X-Filename'])
-                if self.path == '/import':
+                if self.path == '/folder':
+                    value = library.upload_folder(self.headers['X-Upload'], name, self.rfile, size)
+                elif self.path == '/tex':
+                    value = project(library.import_tex(name, self.rfile, size))
+                elif self.path == '/import':
                     value = project(import_zip(name, self.rfile, size))
                 else:
                     main = projects[self.headers['X-Project']]

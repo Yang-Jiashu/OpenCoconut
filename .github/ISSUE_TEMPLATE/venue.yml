@@ -1,0 +1,24 @@
+name: 会议规则更新
+description: 补充或更正当届官方投稿规则和模板
+title: "[会议指南] "
+body:
+  - type: input
+    id: event
+    attributes:
+      label: 会议、年份和赛道
+      placeholder: ACL 2027 主会
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: 官方来源链接
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: 具体变更及核对日期
+      description: 请区分初投和定稿，标明页数计算口径或截止时间的时区。请勿附上私人论文和评审资料。
+    validations:
+      required: true

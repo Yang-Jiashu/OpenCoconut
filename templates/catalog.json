@@ -1,0 +1,18 @@
+[
+  {
+    "id": "blank", "title": "空白文档", "language": "英文", "layout": "单栏",
+    "description": "最小可编译文档，适合从零开始。"
+  },
+  {
+    "id": "journal", "title": "英文期刊论文", "language": "英文", "layout": "单栏",
+    "description": "研究问题、方法、结果和讨论，附公式与交叉引用。"
+  },
+  {
+    "id": "conference", "title": "双栏会议论文", "language": "英文", "layout": "双栏",
+    "description": "通用匿名初稿，含对比表格。投稿前请切换到会议官方模板。"
+  },
+  {
+    "id": "chinese", "title": "中文研究报告", "language": "中文", "layout": "单栏",
+    "description": "使用 ctex 和 Fandol 字体，包含摘要、关键词和研究设计。"
+  }
+]

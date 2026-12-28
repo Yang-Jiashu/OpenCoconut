@@ -1,0 +1,13 @@
+{
+  "title": "ICML 2027",
+  "description": "主会 · 摘要和全文分期截止",
+  "url": "https://icml.cc/Conferences/2027/CallForPapers",
+  "templateUrl": "https://media.icml.cc/Conferences/ICML2027/styles/icml2027.zip",
+  "checked": "2026-12-28",
+  "requirements": [
+    "摘要和完整作者名单须在 2027 年 1 月 14 日 23:59 AoE 前提交，全文及补充材料在 1 月 22 日 23:59 AoE 截止。",
+    "正文最多 8 页。参考文献、影响声明和附录另计，与正文合并为一份 PDF。",
+    "采用双盲评审。请检查正文、附件和代码是否暴露作者身份，并按当届政策披露生成式 AI 的使用情况。",
+    "提交时选定一类主要贡献并指定互惠审稿人。须在 1 月 28 日 AoE 前缴纳投稿费或获得豁免。"
+  ]
+}

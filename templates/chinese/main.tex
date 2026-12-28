@@ -1,0 +1,42 @@
+\documentclass[UTF8,fontset=fandol,a4paper]{ctexart}
+\usepackage[margin=26mm]{geometry}
+\usepackage{amsmath,graphicx}
+
+\title{研究问题与主要发现}
+\author{作者姓名}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+说明研究对象、核心问题和方法。用一两句话报告主要结果，并交代结论适用的条件。
+\end{abstract}
+
+\noindent\textbf{关键词}　研究对象；研究方法；评价指标
+
+\section{研究背景}
+从一个具体问题出发，概括已有证据和未解决的分歧，说明本研究要回答的问题。
+
+\section{研究设计}
+\subsection{样本与数据}
+列明数据来源、采集时间、纳入标准和排除标准。说明缺失值如何处理。
+
+\subsection{分析方法}
+给出指标的定义和单位。例如，对同一对象的两次测量，可以计算平均变化量
+\begin{equation}
+  \bar{d}=\frac{1}{n}\sum_{i=1}^{n}(y_i-x_i).
+  \label{eq:change}
+\end{equation}
+其中，$x_i$ 和 $y_i$ 分别为第 $i$ 个对象的首次和再次测量值，$n$ 为配对样本数。
+
+\section{结果与讨论}
+报告式~\eqref{eq:change} 的估计值及其不确定性。讨论可能影响解释的替代因素。
+
+\section{结论与局限}
+回答开篇提出的问题，列出尚未验证的情形。
+
+% 上传参考文献库并在正文中引用后，再取消下面两行的注释。
+% \bibliographystyle{plain}
+% \bibliography{references}
+\end{document}

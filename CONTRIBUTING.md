@@ -1,0 +1,27 @@
+# 一起维护 OpenOverleaf
+
+发现规则变化，可以[提交会议更新](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。有可复用的写作指令或可编译模板，也欢迎发起 Pull Request。
+
+## 修改资源
+
+请先看[格式、示例和验证方法](skills/README.md)。
+
+| 内容 | 文件 | 验收方式 |
+| --- | --- | --- |
+| 写作 Skill | `skills/<id>.md` | 用虚构选段检查指令和操作模式。只需给建议时使用 review。 |
+| 会议规则 | `skills/venues/<会议>-<年份>.json` | 核对官网、届次、赛道、页数口径、匿名和声明要求。有变更时在 PR 中附对应原文链接。 |
+| 论文模板 | `templates/<id>/main.tex` 与 `templates/catalog.json` | 新建独立项目后能编译。不要将第三方未授权样式打包进仓库。 |
+
+## 提交前
+
+1. 用分支提交聚焦单一用途的修改，保留其他会议与旧届次信息。
+2. 在仓库根目录运行下列命令。安装本机依赖后会额外试编译模板。
+3. 打开相应栏目，点「刷新本地资源」，确认新增条目和外部链接显示正确。
+4. 在 PR 里列出来源、测试方式和适用范围。只使用人工构造的示例，移除未公开论文、评审内容、个人目录和密钥。
+
+```sh
+python3 -c 'import resources; resources.catalog(strict=True)'
+python3 -m unittest -v
+```
+
+自动检查验证资源结构、链接格式与代码测试。会议规则是否适用、官网是否有新版本，仍需人工确认。请勿仅修改核对日期。

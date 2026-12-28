@@ -13,6 +13,7 @@ async function api(op, args = {}, upload = null) {
   const headers = {'X-Session': sessionToken}
   if (upload) {
     headers['X-Project'] = project?.id || ''
+    headers['X-Upload'] = args.token || ''
     headers['X-Folder'] = encodeURIComponent(args.folder || '')
     headers['X-Filename'] = encodeURIComponent(args.path || upload.name)
   }
@@ -65,10 +66,10 @@ async function build() {
   status('编译中…')
   try {
     const blob = await api('build')
-    if (id !== project.id || version !== revision) return
+    if (id !== project?.id || version !== revision) return
     const elapsed = ((performance.now() - start) / 1000).toFixed(1)
     const pages = await preview.show(blob)
-    if (!pages || id !== project.id) return
+    if (!pages || id !== project?.id) return
     compiled = version
     const download = $('download')
     if (download.href) URL.revokeObjectURL(download.href)
@@ -77,7 +78,7 @@ async function build() {
     download.hidden = false
     if (version === revision) status('编译成功 · ' + pages + ' 页 · ' + elapsed + ' s')
   } catch (e) {
-    if (id === project.id && version === revision)
+    if (id === project?.id && version === revision)
       status(compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
   } finally {
     busy = false
@@ -124,7 +125,7 @@ async function load(next, name) {
     $('saved').textContent = '已打开'
     $('figures').disabled = !/\.tex$/i.test(file)
     if (switched) {
-      api('remember').catch(console.warn)
+      window.showWorkspace(next)
       build()
     }
     window.refreshTree?.()
@@ -154,19 +155,13 @@ cm.on('cursorActivity', () => {
 })
 window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = '' } }
 window.addEventListener('keydown', e => {
-  if (document.querySelector('dialog[open]')) return
+  if (!project || document.querySelector('dialog[open]')) return
   if ((e.metaKey || e.ctrlKey) && ['Enter','s'].includes(e.key)) { e.preventDefault(); build() }
 })
 $('files').onchange = () => load(project, $('files').value).catch(e => {
   $('files').value = file
   status('打开失败', e.message)
 })
-$('openFile').onclick = async () => {
-  try {
-    const p = await api('open')
-    if (p) await load(p, p.main)
-  } catch (e) { status('打开失败', e.message) }
-}
 $('compile').onclick = build
 $('auto').onchange = () => {
   if ($('auto').checked && compiled !== revision) build()
@@ -201,23 +196,6 @@ async function refreshFiles(changed = false) {
     else status('项目有变化 · 待编译')
   }
 }
-async function importPackage(zip) {
-  if (!zip) return
-  $('importZip').disabled = true
-  try {
-    if (zip.size > 256 * 1024 * 1024) throw Error('ZIP 上限为 256 MiB')
-    await save()
-    status('正在导入 ZIP…')
-    const next = await api('import', {}, zip)
-    await load(next, next.main)
-  } catch (e) { status('导入失败', e.message) }
-  finally { $('importZip').disabled = false }
-}
-$('importZip').onclick = () => $('zipPicker').click()
-$('zipPicker').onchange = e => {
-  importPackage(e.target.files[0])
-  e.target.value = ''
-}
 $('exportZip').onclick = async () => {
   $('exportZip').disabled = true
   try {
@@ -230,4 +208,3 @@ $('exportZip').onclick = async () => {
   } catch (e) { status('导出失败', e.message) }
   finally { $('exportZip').disabled = false }
 }
-api('demo').then(p => load(p, p.main)).catch(e => status('启动失败', e.message))

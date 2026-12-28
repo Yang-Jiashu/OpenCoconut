@@ -1,0 +1,58 @@
+% Generic two-column draft. Replace this layout with the venue's official style.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[letterpaper,margin=0.85in,columnsep=0.28in]{geometry}
+\usepackage{amsmath,booktabs,graphicx}
+
+\title{A Short Title for the Main Contribution}
+\author{Anonymous submission}
+\date{}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+State the task, the gap in current approaches, the proposed change and
+the strongest finding supported by your experiments.
+\end{abstract}
+
+\section{Introduction}
+Give a concrete example of the problem. Explain what previous work
+leaves unresolved and what this paper contributes.
+
+\section{Approach}
+Define the input, the output and the reference system. Describe the
+change under study and identify the conditions it relies on.
+
+\section{Evaluation}
+Specify the datasets, splits, metrics and computational budget. Document
+how you choose the reference system and keep the comparison fair.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Replace each dash with a measured value and specify the units.}
+  \label{tab:comparison}
+  \begin{tabular}{lrr}
+    \toprule
+    System & Score & Runtime \\
+    \midrule
+    Reference & --- & --- \\
+    Proposed  & --- & --- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Results}
+Use Table~\ref{tab:comparison} to describe the magnitude and direction
+of each difference. Report uncertainty and important failure cases.
+
+\section{Conclusion}
+Summarize what the comparison establishes and name one question it
+leaves open.
+
+\section*{Limitations}
+Explain which inputs, populations or evaluation conditions remain
+untested.
+
+% Upload a .bib file, add citations and enable the required bibliography style.
+% \bibliographystyle{plain}
+% \bibliography{references}
+\end{document}

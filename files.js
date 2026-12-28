@@ -1,8 +1,7 @@
 'use strict'
 
 ;(() => {
-  const sidebar = $('sidebar'), toggle = $('treeToggle'), main = sidebar.parentElement
-  const narrow = matchMedia('(max-width:1119px)')
+  const sidebar = $('sidebar')
   const icons = {
     close:'M6 6l12 12M6 18L18 6',
     refresh:'M20 10a8 8 0 1 0 0 5M20 4v6h-6',
@@ -61,21 +60,6 @@
     for (; dir; dir = parent(dir)) expanded.add(dir)
   }
 
-  function setOpen(open) {
-    sidebar.hidden = !open
-    main.classList.toggle('tree-open', open)
-    toggle.setAttribute('aria-expanded', open)
-    cm.refresh()
-  }
-  toggle.setAttribute('aria-controls', 'sidebar')
-  toggle.onclick = () => setOpen(sidebar.hidden)
-  $('treeClose').onclick = () => setOpen(false)
-  narrow.onchange = () => setOpen(!narrow.matches)
-  setOpen(!narrow.matches)
-  document.addEventListener('pointerdown', e => {
-    if (narrow.matches && !sidebar.hidden && !sidebar.contains(e.target) && !toggle.contains(e.target)) setOpen(false)
-  })
-
   window.refreshTree = async listing => {
     if (!project) return
     const seq = ++request, id = project.id
@@ -91,7 +75,7 @@
     }
     try {
       const result = listing || await api('tree')
-      if (id !== project.id || seq !== request) return
+      if (id !== project?.id || seq !== request) return
       tree = result
       if (current !== file) {
         current = file
@@ -178,7 +162,7 @@
             if (picture(path)) await openFigure(null, path)
             else if (editable.has(path)) {
               if (file !== path) await load(project, path)
-              if (narrow.matches) setOpen(false)
+              window.showPane('sourcePane')
               cm.focus()
             } else notice('此文件只能管理，无法在文本编辑器中打开。')
           } catch (e) { notice(e.message, true) }
@@ -229,7 +213,7 @@
     const zip = uploads.length === 1 && /\.zip$/i.test(uploads[0].name)
     $('bundleOption').hidden = !zip
     $('unpack').checked = zip
-    if (zip) hints.upload += '\n适用于宏包或素材。不会覆盖同名文件。导入整篇论文请用顶部「导入 ZIP」。'
+    if (zip) hints.upload += '\n适用于宏包或素材。不会覆盖同名文件。导入整篇论文请返回主页。'
     operation = {action, path, trashId, uploads, project}
     $('treeTitle').textContent = titles[action]
     $('treeHint').textContent = hints[action]
@@ -311,7 +295,10 @@
     await refreshFiles(action !== 'mkdir')
     const next = action === 'create' ? to : movedFile
     if (original !== project) return
-    if (next && project.files.includes(next)) await load(project, next)
+    if (next && project.files.includes(next)) {
+      await load(project, next)
+      window.showPane('sourcePane')
+    }
     notice({upload:'已上传 ' + uploads.length + ' 个文件', restore:'已还原 ' + path,
       trash:'已移至回收站', mkdir:'已创建 ' + to, create:'已创建 ' + to, rename:'已移至 ' + to}[action])
   }

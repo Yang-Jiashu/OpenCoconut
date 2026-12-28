@@ -223,7 +223,7 @@
 
   const isFile = e => Array.from(e.dataTransfer.types).includes('Files')
   document.addEventListener('dragover', e => {
-    if (!isFile(e) || e.target.closest('#sidebar')) return
+    if (!project || !isFile(e) || e.target.closest('#sidebar')) return
     e.preventDefault()
     if (!document.querySelector('dialog[open]')) {
       $('dropOverlay').textContent = '松开鼠标，导入 ZIP 或插入图片'
@@ -235,7 +235,7 @@
   })
   document.addEventListener('drop', e => {
     $('dropOverlay').hidden = true
-    if (!isFile(e) || e.target.closest('#sidebar')) return
+    if (!project || !isFile(e) || e.target.closest('#sidebar')) return
     e.preventDefault()
     const item = e.dataTransfer.files[0]
     if (!item || writing) return

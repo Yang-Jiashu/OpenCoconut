@@ -11,6 +11,37 @@
   let active, down, request = 0, ready = false
   const hide = () => { popup.hidden = true }
 
+  let catalog = {skills:[], venues:[]}, defaultSkill = 'polish'
+  const skill = kind => catalog.skills.find(item => 'skill:' + item.id === kind)
+  const review = kind => ['ask','log'].includes(kind) || skill(kind)?.mode === 'review'
+  const resolve = id => skill('skill:' + id) ? 'skill:' + id : (id === 'concise' ? 'shorten' : 'polish')
+  window.configureSkills = (data, prefs) => {
+    catalog = data
+    defaultSkill = resolve(prefs.skill || 'polish')
+    const group = document.createElement('optgroup')
+    group.label = '写作 Skills'
+    const common = ['polish','abstract','concise','reviewer','evidence','latex','venue-check']
+    const rank = id => common.includes(id) ? common.indexOf(id) : 99
+    data.skills.sort((a,b)=>rank(a.id)-rank(b.id))
+    group.append(...data.skills.map(s=>new Option(s.title,'skill:' + s.id)))
+    const actions = [new Option('按要求修改','edit'),new Option('针对选区提问','ask'),new Option('分析编译日志','log')]
+    if (!data.skills.some(s=>s.id==='polish')) actions.push(new Option('学术润色','polish'))
+    if (!data.skills.some(s=>s.id==='concise')) actions.push(new Option('精简表达','shorten'))
+    $('task').replaceChildren(group,...actions)
+    $('targetVenue').replaceChildren(...data.venues.map(v=>new Option(v.title,v.id)))
+    if (data.venues.some(v=>v.id===prefs.venue)) $('targetVenue').value = prefs.venue
+  }
+
+  function instructions(kind) {
+    const item = skill(kind)
+    if (!item) return tasks[kind]
+    if (item.id !== 'venue-check') return item.prompt
+    const venue = catalog.venues.find(v=>v.id===$('targetVenue').value)
+    if (!venue) return '没有可用会议，请先更新本地会议指南。'
+    return [item.prompt, venue.title + ' · 核对日期 ' + venue.checked, venue.url,
+            ...venue.requirements].join('\n')
+  }
+
   function fromEditor() {
     if (cm.listSelections().length !== 1) return null
     const text = cm.getSelection()
@@ -81,12 +112,20 @@
   function controls() {
     const kind = $('task').value
     $('ask').disabled = !$('source').value.trim() ||
+      (kind === 'skill:venue-check' && !$('targetVenue').value) ||
       (['edit', 'ask'].includes(kind) && !$('instruction').value.trim())
-    $('apply').hidden = !active?.from || ['ask', 'log'].includes(kind)
+    $('apply').hidden = !active?.from || review(kind)
     $('apply').disabled = !ready || !$('answer').value.trim()
   }
   function material() {
     const kind = $('task').value, log = kind === 'log'
+    const venue = catalog.venues.find(v=>v.id===$('targetVenue').value)
+    $('venueOptions').hidden = kind !== 'skill:venue-check'
+    $('officialVenue').hidden = !venue
+    if (venue) $('officialVenue').href = venue.url
+    $('skillDetails').hidden = !skill(kind)
+    $('skillDetails').open = false
+    $('skillInstructions').textContent = instructions(kind)
     $('origin').textContent = log ? '编译日志' : active?.pdf
       ? (active.from ? 'PDF · 已在当前源码中定位' : 'PDF · 未唯一定位，仅供参考')
       : active ? file + ' · 第 ' + (active.from.line + 1) + ' 行' : '请先划选一段文字'
@@ -101,6 +140,8 @@
   function show(kind, target) {
     hide()
     active = target
+    if (kind === 'polish' || kind === 'shorten') kind = resolve(kind === 'polish' ? 'polish' : 'concise')
+    if (kind === 'default') kind = defaultSkill
     $('instruction').value = ''
     $('task').value = kind
     material()
@@ -112,13 +153,13 @@
   })
   $('ai').onclick = () => {
     const target = !popup.hidden ? active : fromPDF() || fromEditor()
-    show(!target && !$('errors').hidden ? 'log' : 'polish', target)
+    show(!target && !$('errors').hidden ? 'log' : 'default', target)
   }
-  $('task').onchange = material
+  $('targetVenue').onchange = $('task').onchange = material
   $('instruction').oninput = $('answer').oninput = controls
   $('closePanel').onclick = () => dialog.close()
   function lock(value) {
-    for (const id of ['task','ask','instruction','answer','apply']) $(id).disabled = value
+    for (const id of ['task','targetVenue','ask','instruction','answer','apply']) $(id).disabled = value
   }
   dialog.onclose = () => {
     request++
@@ -128,8 +169,8 @@
   }
   $('ask').onclick = async () => {
     const ticket = ++request, kind = $('task').value
-    const prompt = [tasks[kind], $('instruction').value,
-      ['log','ask'].includes(kind) ? '用中文作答。' :
+    const prompt = [instructions(kind), $('instruction').value,
+      review(kind) ? '用中文作答。' :
         '保留 LaTeX 结构、公式、引用和标签。仅输出可替换的选段，不添加说明或 Markdown 代码围栏。',
       '以下为待处理的材料：', $('source').value].join('\n')
     ready = false
@@ -139,7 +180,7 @@
       const reply = await api('ai', {prompt})
       if (ticket !== request) return
       const before = active?.text || ''
-      const preserve = !['ask', 'log'].includes(kind)
+      const preserve = !review(kind)
       $('answer').value = preserve
         ? before.match(/^\s*/)[0] + reply.trim() + before.match(/\s*$/)[0]
         : reply.trimEnd()
