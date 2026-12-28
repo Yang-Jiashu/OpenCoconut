@@ -160,17 +160,25 @@
       if (!visible(ticket) || text() !== draft || saving) throw Error('草稿有变化，请重新打开对比。')
     }
     const row = element('div', '', 'oc-row')
-    row.append(button('下载草稿并使用磁盘版本', async () => {
+    row.append(button('复制本地草稿', async () => {
       latest()
-      const result = await api('watch')
+      try {
+        await navigator.clipboard.writeText(draft)
+        if (visible(ticket)) message('本地草稿已复制。请粘贴到安全位置，再继续处理。')
+      } catch {
+        if (!visible(ticket)) return
+        const original = element('textarea')
+        original.value = draft
+        original.readOnly = true
+        body.append(original)
+        original.focus()
+        original.select()
+        message('无法自动复制，请手动复制下方选中的本地草稿。')
+      }
+    }), button('填入磁盘版本', () => {
       latest()
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(new Blob([draft], {type:'text/plain;charset=utf-8'}))
-      a.download = '草稿-' + file.split('/').pop()
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 30000)
-      replaceSource(result.text, '已同步')
-      dialog.close()
+      $('ocMerged').value = incoming.text
+      message('磁盘内容已填入合并结果。请确认已另存本地草稿，再点保存。')
     }), button('保存合并结果', async () => {
       latest()
       const value = $('ocMerged').value.replace(/\n/g, separator())
