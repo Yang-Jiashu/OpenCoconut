@@ -1,6 +1,6 @@
 # 🥥 OpenOverleaf 使用指南
 
-[项目首页](../README.md) · **简体中文** · [English](guide.en.md) · [贡献指南](../CONTRIBUTING.md)
+[项目首页](../README.md) · **简体中文** · [English](guide.en.md) · [贡献指南](../CONTRIBUTING.md) · [与 Overleaf 的功能对照](overleaf.md)
 
 **在本地写 LaTeX 论文，边改边看 PDF。** 支持 macOS、Windows 和 Linux。打开项目就能编辑和编译，无需注册、购买会员或配置 AI。适合准备会议投稿、管理多篇论文，以及从 Overleaf 源码包继续写作。
 
@@ -32,11 +32,31 @@ cd OpenOverleaf
 
 ## 编译速度
 
-### 从停笔到看到修改
+### 连续输入
+
+自动编译开启时，可见页上能唯一匹配的短文本会沿用 PDF 字形、基线和栏宽，在浏览器里重排最多五行。浅绿色区域标为「局部试排」。完整的常用公式用本地 KaTeX 试排。首次运行会尝试安装可选的 KaTeX，离线缺包不影响 TeX。跨段修改、位置不明确、超出版面、自定义宏等场景可能需要等正式编译。试排不写入 PDF，下载只用最后一次成功输出。
+
+在 Apple Silicon Mac 的 Chromium 中预热 PDF 后，使用 CodeMirror 连续插入和退格，每次修改后等两个动画帧，再间隔 35 毫秒。计时从触发修改到第二帧回调检查试排可见，包含浏览器调度。下表排除了恢复原文时无需试排的退格。
+
+| 操作 | 输入次数 | 有变化的试排 | 中位数 | P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 93 页 Llama 3 标题 | 112 | 108 | 30.4 ms | 31.4 ms |
+| 16 页 InstantGS 摘要 | 40 | 36 | 31.1 ms | 31.5 ms |
+| InstantGS 行内公式 | 36 | 36 | 31.0 ms | 31.8 ms |
+
+这三轮连续输入期间，预览没有出现空白帧，也没有触发整稿编译请求。另测三次独立修改 Llama 3 标题，同一版本的局部试排、TeX 首页快览、完整编译并绘制首页中位数分别为 33.3 毫秒、1.67 秒、6.86 秒。实际速度取决于文档、字体和设备。以上只测试 OpenOverleaf。
+
+### 论文导航
+
+展开文件树下方的「文件大纲」可跳到当前文件的章节。全文编译成功后，点「定位 PDF」从光标跳到对应排版位置，双击 PDF 正文返回源码，拖选文字仍可使用 AI。SyncTeX 按行近似定位，公式、图表、宏和参考文献可能存在偏差。首次跳转才解析定位数据。只有项目内的可编辑文件可作为目标，包括随稿提供的 `.bbl`。
+
+### 早期版本的编译对照
+
+下表记录 [c221ade](https://github.com/Yang-Jiashu/OpenOverleaf/commit/c221ade) 的整页快览和全文计时，未启用局部试排。
 
 在同一台 Apple Silicon Mac 的 Chromium 中打开源码副本，等首轮编译结束后修改标题三次，每次等首页绘制完成再继续。下表为三次中位数，包含自动保存、等待输入结束、编译、本机传输和绘制。旧版为 [bef82ac](https://github.com/Yang-Jiashu/OpenOverleaf/commit/bef82ac)。
 
-| 文档 | 旧版看到新首页 | 新版看到快览 | 新版全文编译成功且首页绘制完成 |
+| 文档 | 旧版看到新首页 | c221ade 快览 | c221ade 全文编译成功且首页绘制完成 |
 | --- | ---: | ---: | ---: |
 | [InstantGS](https://arxiv.org/abs/2612.29510) · 16 页 | 2.08 秒 | 0.85 秒 | 1.88 秒 |
 | [Llama 3](https://arxiv.org/abs/2407.21783) · 93 页 | 12.34 秒 | 1.63 秒 | 6.28 秒 |
@@ -167,6 +187,6 @@ python3 -X utf8 benchmark.py --pages 20 --runs 7
 
 ## 维护与许可
 
-欢迎[补充会议条目、模板和 Skills](../CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。可选用 Node.js 运行 `node --test tests/scheduling.test.js tests/preview.test.js tests/preview-images.test.js` 验证连续输入和编译调度。Windows 可用 `py -3` 替代 `python3`。
+欢迎[补充会议条目、模板和 Skills](../CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。可选用 Node.js 运行 `node --test` 验证连续输入和编译调度。Windows 可用 `py -3` 替代 `python3`。
 
 独立项目，与 Overleaf 无隶属关系，不提供多人实时协作或 Overleaf 云同步。应用代码采用 [MIT](../LICENSE) 许可。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。

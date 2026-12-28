@@ -8,7 +8,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-TEXT = set(('.tex .bib .cls .sty .bst .bbx .cbx .lbx .clo .cfg .def .fd .dtx .ins .ltx '
+TEXT = set(('.tex .bib .bbl .cls .sty .bst .bbx .cbx .lbx .clo .cfg .def .fd .dtx .ins .ltx '
             '.tikz .pgf .txt .md .csv .tsv .dat .json .yaml .yml .xml .toml .svg .eps '
             '.py .r .sh .lua .asy .m .c .cpp .h .jl .rs .java .js .css .html').split())
 MAX_TEXT = 8 * 1024 * 1024

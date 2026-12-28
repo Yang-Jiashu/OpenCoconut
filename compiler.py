@@ -15,11 +15,13 @@ from paths import engine_path
 from build_cache import BuildCache
 import tex_compat
 import raster
+import synctex
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
 _PROOF_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
+_SYNC_LOCK = threading.Lock()
 _AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm')
 _CACHE_LIMIT = 8 * 1024 * 1024
 _cache = BuildCache()
@@ -32,6 +34,7 @@ class Build(NamedTuple):
     notes: tuple = ()
     reused: bool = False
     refresh: bool = False
+    sync: Optional[str] = None
 
 
 class _LastBuild(NamedTuple):
@@ -40,6 +43,29 @@ class _LastBuild(NamedTuple):
     minute: int
     notes: tuple
     strict: bool
+    sync: Optional[synctex.Index] = None
+
+
+def sync_map(main: Path, token):
+    """Resolve the current project's opaque build token, independently of PDF bytes."""
+    if not isinstance(token, str) or len(token) != 32:
+        return {}
+    try:
+        main = main.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return {}
+    # Avoid concurrent large inflates. Never hold the build lock while parsing.
+    with _SYNC_LOCK:
+        with _CACHE_LOCK:
+            entry = _cache.lookup(main)
+        index = entry and entry.metadata.sync
+        if not index or token != index.token:
+            return {}
+        result = synctex.mapping(index, main)
+        if entry.metadata.stamp is not None and _stamp(main.parent) != entry.metadata.stamp:
+            return {}
+        with _CACHE_LOCK:
+            return result if _cache.lookup(main) is entry else {}
 
 
 def _stamp(root):
@@ -180,14 +206,15 @@ def _complete(pdf):
 def _can_compare(out, main, seed):
     # Only BibTeX runs require an unconditional second TeX pass. Leave the
     # normal convergence algorithm alone for all other document types.
+    outputs = {out / main.with_suffix(s).name for s in ('.pdf', '.synctex.gz')}
     return (Path(main.with_suffix('.aux').name) in seed
             and Path(main.with_suffix('.bbl').name) in seed
             and not main.with_suffix('.bbl').exists()
-            and all(p.relative_to(out) in seed or p == out / main.with_suffix('.pdf').name
+            and all(p.relative_to(out) in seed or p in outputs
                     for p in out.rglob('*') if p.is_file()))
 
 
-def _compile(main, warm, probe, deadline, work, overlay, job):
+def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
     # A single pass is conclusive only at a fixed point: ALL auxiliary files,
     # including the newly generated bibliography, must be byte-for-byte equal.
     # Otherwise run the normal multi-pass engine, with clean retry on failure.
@@ -203,6 +230,8 @@ def _compile(main, warm, probe, deadline, work, overlay, job):
         deps = tmp / 'deps'
         cwd = main.parent
         args = [str(_ENGINE), '--untrusted', '-k']
+        if sync:
+            args.append('--synctex')
         if mode == 'clean':
             for suffix in _AUX:
                 args.extend(['--hide', main.with_suffix(suffix).name])
@@ -228,7 +257,14 @@ def _compile(main, warm, probe, deadline, work, overlay, job):
                     warm = {}
                     continue
                 log.seek(max(0, log.tell() - 10000))
-                raise ValueError(log.read().decode(errors='replace') or '没有生成完整 PDF')
+                message = log.read().decode(errors='replace')
+                # Older binaries may reject the option. Retry in a fresh output
+                # directory only for SyncTeX failures, not ordinary TeX errors.
+                if sync and ('--synctex' in message.lower() or '.synctex.gz' in message.lower()):
+                    retry = work / 'without-sync'
+                    retry.mkdir()
+                    return _compile(main, {}, False, deadline, retry, overlay, job, sync=False)
+                raise ValueError(message or '没有生成完整 PDF')
         try:
             seed = _snapshot(out, main, deps)
             comparable = _can_compare(out, main, seed)
@@ -238,7 +274,8 @@ def _compile(main, warm, probe, deadline, work, overlay, job):
             # Newly computed labels are a better seed for the next pass.
             warm = seed
             continue
-        return pdf, seed, comparable
+        index = synctex.capture(pdf.with_suffix('.synctex.gz'), cwd) if sync else None
+        return pdf, seed, comparable, index
 
 
 def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False) -> Build:
@@ -261,7 +298,9 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 same = displayed == previous.etag
                 path = None if same else previous.export()
                 if same or path:
-                    return Build(path, previous.etag, previous.metadata.notes, True, refresh)
+                    index = previous.metadata.sync
+                    return Build(path, previous.etag, previous.metadata.notes, True, refresh,
+                                 index.token if index else None)
         overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
         native = overlay.copy()
         if not force and not strict:
@@ -271,7 +310,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
         with tempfile.TemporaryDirectory() as work:
             deadline = time.monotonic() + 600
             try:
-                pdf, seed, comparable = _compile(main, warm, probe, deadline, Path(work), overlay, job)
+                pdf, seed, comparable, index = _compile(main, warm, probe, deadline, Path(work), overlay, job)
             except ValueError:
                 if job:
                     job.check()
@@ -280,15 +319,15 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 # An unsupported driver or project can always retry with the original PNGs.
                 retry = Path(work) / 'native'
                 retry.mkdir()
-                pdf, seed, comparable = _compile(main, {}, False, deadline, retry, native, job)
+                pdf, seed, comparable, index = _compile(main, {}, False, deadline, retry, native, job)
             if job:
                 job.check()
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
-            info = _LastBuild(comparable, stamp, minute, notes, strict)
+            info = _LastBuild(comparable, stamp, minute, notes, strict, index)
             with _CACHE_LOCK:
                 entry = _cache.store(main, pdf if stamp is not None and seed else None, seed, info)
-            return Build(_export(pdf), entry.etag, notes)
+            return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None)
 
 
 # A prefix proof never supplies the download, auxiliary files or a cache entry.

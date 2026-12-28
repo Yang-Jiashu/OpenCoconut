@@ -19,3 +19,4 @@ output/playwright/
 !templates/**/*.tex
 !templates/**/*.bib
 engine.exe
+/katex/

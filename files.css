@@ -11,7 +11,7 @@
 #sidebar button:where(:not(#treeConfirm,#treeCancel)) {border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px;border-radius:6px}
 #sidebar button:where(:not(#treeConfirm,#treeCancel)):not(:disabled):hover {background:#e5edf1;color:#163648}
 #sidebar button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
-.tree-head,.tree-tools,label.tree-search,.tree-row,#treeBin summary {display:flex;align-items:center}
+.tree-head,.tree-tools,label.tree-search,.tree-row,#sidebar summary {display:flex;align-items:center}
 .tree-head {min-height:52px;border-bottom:1px solid var(--line);padding:0 10px 0 15px;gap:5px}
 .tree-head strong {font-size:14px}
 .tree-head button,label.tree-search,.tree-row>button:not(.tree-label) {color:var(--muted)}
@@ -48,10 +48,20 @@ label.tree-search:focus-within {border-color:var(--accent)}
 #treeNotice {max-height:90px;overflow:auto}
 #treeNotice:empty {display:none}
 #treeNotice.problem,#treeError {color:#aa3c29}
-#treeBin {border-top:1px solid var(--line)}
-#treeBin summary {list-style:none;padding:11px 14px;gap:8px;cursor:pointer;color:var(--muted)}
-#treeBin summary::-webkit-details-marker {display:none}
-#treeBin[open] summary>svg:last-child {transform:rotate(90deg)}
+#sidebar details {border-top:1px solid var(--line)}
+#sidebar:has(details[open]) {overflow-y:auto;overscroll-behavior:contain}
+#sidebar:has(details[open]) :is(.tree-tools,.tree-search,details) {flex:none}
+#sidebar summary {list-style:none;padding:10px 14px;gap:8px;cursor:pointer;color:var(--muted)}
+#sidebar summary::-webkit-details-marker {display:none}
+#sidebar details[open] summary>svg:last-child {transform:rotate(90deg)}
+#sidebar summary:hover {background:#edf2f5;color:var(--ink)}
+.outline-rows {max-height:min(28vh,252px);overflow:auto;overscroll-behavior:contain;overflow-anchor:none;padding:0 6px 7px}
+#sidebar:has(#treeBin[open]) .outline-rows,#treeOutline[open]+#treeBin #treeTrash {max-height:min(18vh,150px)}
+.outline-rows>div {color:var(--muted);font-size:12px;line-height:28px;text-align:center}
+#sidebar .outline-rows button {display:flex;height:28px;width:100%;padding:0 8px 0 calc(8px + 12px * var(--depth));text-align:left;font-size:13px;color:var(--ink)}
+#sidebar .outline-rows button[aria-current] {background:#d9f3ea;color:#08614c;font-weight:550}
+.outline-rows span {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.outline-rows small {color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 #treeTrash {max-height:25vh}
 #treeTrash .tree-row {padding-left:9px;gap:6px}
 #treeTrash span {flex:1}

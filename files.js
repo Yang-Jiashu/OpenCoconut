@@ -9,6 +9,7 @@
     mkdir:'M2 19V4h7l3 3h10v12H2m7-6h6m-3-3v6',
     upload:'M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6',
     search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+    outline:'M4 5h16M4 12h2m4 0h10M4 19h2m4 0h10',
     trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
     arrow:'M8 4l8 8-8 8',
     folder:'M2 19V4h7l3 3h10v12H2M2 10h20',
@@ -29,6 +30,10 @@
     <label class="tree-search">${icon('search')}<input id="treeQuery" type="search" placeholder="搜索文件名或路径" aria-label="搜索项目文件"></label>
     <div id="treeRows"><div id="treeWindow"></div></div>
     <div id="treeNotice" role="status"></div>
+    <details id="treeOutline" hidden>
+      <summary>${icon('outline')}文件大纲<span class="tree-count" hidden></span><i></i>${icon('arrow')}</summary>
+      <div class="outline-rows"><div></div></div>
+    </details>
     <details id="treeBin"><summary>${icon('trash')}回收站<span class="tree-count" id="trashCount"></span><i></i>${icon('arrow')}</summary><div id="treeTrash"></div></details>
     <input hidden type="file" multiple id="treePicker">
     <dialog id="treeDialog" aria-labelledby="treeTitle"><form id="treeForm">
@@ -41,6 +46,7 @@
       <div class="row"><i></i><button type="button" id="treeCancel">取消</button><button id="treeConfirm" class="primary">确定</button></div>
     </form></dialog>`
 
+  window.FileOutline?.attach(cm, $('treeOutline'), () => project && /\.tex$/i.test(file))
   const dialog = $('treeDialog'), search = $('treeQuery'), destination = $('treeDestination'), name = $('treeName')
   const parent = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
   const basename = path => path.split('/').pop()
@@ -108,6 +114,7 @@
       visible.clear()
       entries = []
       first = last = 0
+      $('treeOutline').open = false
       $('treeBin').open = false
       viewport.replaceChildren()
       viewport.style.paddingBlock = ''

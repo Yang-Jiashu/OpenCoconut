@@ -20,8 +20,10 @@ let project, file, old, saveTimer, compileTimer, saving, zoom = 1
 let dirty = false, busy = false, pending = false, revision = 0, compiled = -1
 const client = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
 const SAVE_DELAY = 120, SAVE_LIMIT = 1200
-let autoDelay = 200, unsavedSince = null, loadId = 0
+let autoDelay = 200, lastInput = -Infinity, unsavedSince = null, loadId = 0
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
+
+if (window.InstantPreview) preview.instant = new window.InstantPreview(preview)
 
 async function api(op, args = {}, upload = null, signal = undefined) {
   const headers = {'X-Session': sessionToken}
@@ -37,7 +39,11 @@ async function api(op, args = {}, upload = null, signal = undefined) {
     body: upload || JSON.stringify({op, id: project?.id, file, ...args})
   })
   if (!r.ok) throw Error('服务已断开，请重新启动')
-  if (op === 'build' && r.status === 204) return null
+  if (op === 'build' && r.status === 204) {
+    const info = r.headers.get('X-Compile')
+    if (info?.startsWith('{')) args.sync = JSON.parse(info).sync
+    return null
+  }
   const mime = r.headers.get('Content-Type')
   if (op === 'build' && mime === 'application/pdf') {
     const blob = await r.blob()
@@ -79,6 +85,7 @@ async function save() {
 
 function reportSaveError(error) {
   cancelAutoBuild()
+  preview.instant?.clear()
   $('saved').textContent = '未保存'
   status('保存失败', error.message)
 }
@@ -88,7 +95,8 @@ function cancelAutoBuild() {
   if (pending?.automatic) pending = false
 }
 
-function noteChange() {
+function noteChange(typing = false) {
+  if (!typing) preview.instant?.clear()
   revision++
   preview.clearProof()
   pending = false
@@ -153,7 +161,10 @@ async function requestProof(job, current) {
 async function build({force = false, automatic = false, resume = false, refresh = false} = {}) {
   if (!project || (automatic && !$('auto').checked)) return
   clearTimeout(compileTimer)
-  if (force) preview.clearProof()
+  if (force) {
+    preview.instant?.clear()
+    preview.clearProof()
+  }
   if (busy) {
     if (busy.owner === project && busy.version === revision) {
       // Upgrade an unsent request in place. Once sent, only an explicit
@@ -207,7 +218,11 @@ async function build({force = false, automatic = false, resume = false, refresh 
       download.href = URL.createObjectURL(blob)
       download.download = project.main.replace(/\.tex$/i, '.pdf')
       download.hidden = false
-    } else preview.clearProof()
+    } else {
+      preview.instant?.clear()
+      preview.clearProof()
+    }
+    preview.sync = blob?.info?.sync || opts.sync || null
     if (blob?.info?.refresh) {
       pending = pending?.force ? pending : {refresh:true}
       return
@@ -219,6 +234,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
       '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'
   } catch (e) {
     if (current()) {
+      preview.instant?.clear()
       preview.clearProof()
       if (project.strict) profileNotes()
       status(preview.numPages || compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
@@ -247,6 +263,7 @@ async function load(next, name) {
       if (busy) busy.controller.abort()
       busy = false
       autoDelay = 200
+      lastInput = -Infinity
       compiled = -1
       preview.clear()
       if ($('download').href) URL.revokeObjectURL($('download').href)
@@ -260,6 +277,7 @@ async function load(next, name) {
       next.positions.set(file, {cursor:cm.getCursor(), scroll:cm.getScrollInfo().top})
     }
     project = next
+    preview.instant?.clear()
     file = name
     old = content
     $('files').value = file
@@ -290,7 +308,7 @@ async function load(next, name) {
 
 cm.on('change', (_, change) => {
   if (change.origin === 'setValue') return
-  noteChange()
+  noteChange(true)
   dirty = true
   $('saved').textContent = '等待保存'
   clearTimeout(saveTimer)
@@ -300,7 +318,14 @@ cm.on('change', (_, change) => {
   saveTimer = setTimeout(() => save().catch(reportSaveError), delay)
   if ($('auto').checked) {
     status('等待编译…')
-    compileTimer = setTimeout(() => build({automatic:true}), preview.numPages >= 12 ? 200 : autoDelay)
+    if (preview.instant && !project?.strict && /\.tex$/i.test(file)) {
+      try { preview.instant.change(cm,change) } catch { preview.instant.clear() }
+    }
+    // A longer pause during sustained local typesetting avoids repeatedly
+    // starting two obsolete TeX processes between adjacent keystrokes.
+    const burst = preview.instant && !$('instant').hidden && now - lastInput < 400
+    lastInput = now
+    compileTimer = setTimeout(() => build({automatic:true}), burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay)
   } else status('已修改 · 待编译')
 })
 cm.on('cursorActivity', () => {
@@ -324,6 +349,7 @@ $('auto').onchange = () => {
   if ($('auto').checked && compiled !== revision) build({automatic:true})
   else if (!$('auto').checked) {
     cancelAutoBuild()
+    preview.instant?.clear()
     preview.clearProof()
     if (compiled !== revision && $('errors').hidden && !(busy?.sent && busy.version === revision))
       status('已修改 · 待编译')

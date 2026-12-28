@@ -119,6 +119,7 @@ class ProofTests(unittest.TestCase):
                 args, kwargs = run.call_args
                 self.assertIn('--only-cached', args[0])
                 self.assertIn('--untrusted', args[0])
+                self.assertNotIn('--synctex', args[0])
                 self.assertLessEqual(kwargs['timeout'], 3)
                 self.assertFalse(kwargs['cwd'].exists())
             self.assertEqual(run.call_count, 2)

@@ -4,7 +4,7 @@
 
 **Write LaTeX locally with a live PDF preview.** Automatic saves and builds keep the last good PDF visible on errors. No account or subscription required. The interface is in Simplified Chinese.
 
-**Quick preview**　In a [local test](docs/guide.en.md#build-performance), the edited title of the 93-page Llama 3 report appeared in about 1.6 seconds while the full build continued.
+**Live typesetting**　While typing in the 93-page Llama 3 report title, [local previews](docs/guide.en.md#build-performance) took about 30 ms at the median. Full builds run in the background.
 
 ![The file tree, LaTeX source and PDF preview side by side](docs/editor.png)
 
@@ -23,7 +23,7 @@ The first launch and build need internet access to download dependencies. The lo
 ## Start writing
 
 - **Create or import** a project from a [conference template](docs/guide.en.md#conference-templates) or drop a trusted Overleaf ZIP, arXiv source archive, folder or `.tex` file onto the home page.
-- **Preview** changes immediately with **⌘ Enter** or **Ctrl Enter**. Drop a PDF to select and crop a page while preserving vector graphics. Click 🥥 to return to your projects.
+- **Preview** changes immediately with **⌘ Enter** or **Ctrl Enter**. Use **定位 PDF** to jump to the output, or double-click the PDF to return to the source. Click 🥥 to return to your projects.
 - **Optional AI assistance** is available through [Skills](docs/guide.en.md#writing-skills). Select text in the source or PDF for polishing or review. Only **发送给 Codex** sends content to Codex and may use your account quota.
 
 Imports create a copy in `OpenOverleaf Projects` under your home directory. **直接打开本地主文件** (Open local main file) **edits the original files**.

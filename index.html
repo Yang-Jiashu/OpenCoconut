@@ -7,7 +7,10 @@
   <title>OpenOverleaf</title>
   <link rel="icon" href="coconut.svg">
   <link rel="stylesheet" href="codemirror.min.css">
+  <!--MATH_CSS-->
+  <!--MATH_JS-->
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="sync.css">
   <link rel="stylesheet" href="preview.css">
   <link rel="stylesheet" href="files.css">
   <link rel="stylesheet" href="home.css">
@@ -113,6 +116,7 @@
       <button data-edit="math" title="行内公式">∑</button>
       <button data-edit="comment" title="切换注释" data-shortcut="/">%</button>
       <i></i>
+      <button id="toPdf" title="定位光标在 PDF 中的位置，双击 PDF 可返回源码">定位 PDF</button>
       <button data-edit="find" title="查找替换" data-shortcut="F">查找替换</button>
     </div>
     <div id="findBar" hidden>
@@ -130,6 +134,7 @@
       <a id="download" hidden>下载 PDF</a>
     </nav>
     <div id="pages"></div>
+    <div id="instant" hidden><b></b> · 待核对<div class="instant-math"></div></div>
     <pre id="errors" hidden></pre>
   </section>
 </main>
@@ -190,7 +195,9 @@
 </dialog>
 <div id="dropOverlay" hidden>松开鼠标，预览并插入图片</div>
 <script src="cm.js"></script><script src="stex.js"></script><script src="pdf.min.js"></script>
+<script src="math-preview.js"></script><script src="instant.js"></script>
 <script src="preview-images.js"></script><script src="preview.js"></script><script src="app.js"></script><script src="selection.js"></script><script src="figures.js"></script>
-<script src="files.js"></script><script src="editor.js"></script>
+<script src="outline.js"></script><script src="files.js"></script><script src="editor.js"></script>
 <script src="layout.js"></script><script src="home.js"></script>
+<script src="sync.js"></script>
 </body></html>

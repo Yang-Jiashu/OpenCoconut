@@ -4,6 +4,7 @@ import threading
 from urllib.parse import unquote
 from figures import import_figure, list_figures, resolve_figure
 import compiler
+import bootstrap
 import jobs
 from package import import_zip, export_zip, add_bundle
 import workspace
@@ -25,6 +26,10 @@ TOKEN = secrets.token_urlsafe()
 assets = {'cm.js','codemirror.min.css','stex.js','worker.js','pdf.min.js','app.js','style.css',
           'preview.js','preview-images.js','preview.css','figures.js','selection.js','files.js','files.css','editor.js',
           'layout.js','layout.css','home.js','home.css','coconut.svg'}
+assets.update({'instant.js','math-preview.js','outline.js','sync.js','sync.css'})
+_HAS_MATH = bootstrap.katex_ready()
+if _HAS_MATH:
+    assets.update(bootstrap.KATEX_ASSETS)
 projects = {}
 file_lock = threading.Lock()
 
@@ -107,6 +112,8 @@ def action(data, displayed=None):
     if op == 'ai':
         return assistant(data['prompt'])
     main = projects[data['id']]
+    if op == 'sync':
+        return compiler.sync_map(main, data.get('token'))
     if op == 'tree':
         return workspace.tree(main)
     if op == 'manage':
@@ -175,7 +182,7 @@ def action(data, displayed=None):
 
 def response_type(path):
     # Windows file associations can label JS as text/plain and ZIP as x-zip.
-    fixed = {'.js':'application/javascript', '.css':'text/css', '.svg':'image/svg+xml',
+    fixed = {'.woff2':'font/woff2', '.js':'application/javascript', '.css':'text/css', '.svg':'image/svg+xml',
              '.pdf':'application/pdf', '.zip':'application/zip', '.jpg':'image/jpeg',
              '.jpeg':'image/jpeg', '.png':'image/png'}
     return fixed.get(path.suffix.lower()) or mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
@@ -191,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             if build.etag:
                 self.send_header('ETag', build.etag)
             self.send_header('X-Compile', json.dumps(dict(notes=build.notes, reused=build.reused,
-                                                          refresh=build.refresh)))
+                                                          refresh=build.refresh, sync=build.sync)))
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
         self.end_headers()
@@ -213,7 +220,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host') != host:
             return self.send_error(403)
         if self.path == '/':
-            return self.reply((BASE/'index.html').read_text(encoding='utf-8').replace('SESSION_TOKEN',TOKEN).encode(),'text/html; charset=utf-8')
+            page = (BASE/'index.html').read_text(encoding='utf-8').replace('SESSION_TOKEN', TOKEN)
+            if _HAS_MATH:
+                page = page.replace('<!--MATH_CSS-->', '<link rel="stylesheet" href="katex/katex.min.css">')
+                page = page.replace('<!--MATH_JS-->', '<script defer src="katex/katex.min.js"></script>')
+            return self.reply(page.encode(), 'text/html; charset=utf-8')
         if self.path[1:] in assets:
             p = BASE/self.path[1:]
             return self.reply(p.read_bytes(),response_type(p))

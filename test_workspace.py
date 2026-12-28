@@ -27,6 +27,11 @@ class WorkspaceTests(unittest.TestCase):
         manage(self.main, dict(action='restore', trashId=snapshot['trash'][0]['id']))
         self.assertEqual((self.main.parent/'pieces/font.ttf').read_bytes(), b'font')
 
+    def test_author_bibliography_is_editable(self):
+        text = br'\begin{thebibliography}{1}\end{thebibliography}'
+        upload(self.main, 'main.bbl', io.BytesIO(text), len(text))
+        self.assertIn('main.bbl', tree(self.main)['editable'])
+
     def test_guards(self):
         for name in ['../x', '/abs', '.git/config', 'main.tex', 'c:/drive.tex',
                      'c:relative.tex', 'chapter.tex:stream', 'dir\\x']:

@@ -357,3 +357,43 @@ test('opening a large source tree can preview page one before any successful bui
   assert.equal(e.preview.proof, null)
   assert.equal(e.ui.download.href, 'blob:complete')
 })
+
+test('live edits stay local during a burst, then converge on one full build', async () => {
+  const e = editor()
+  let calls = 0
+  e.run("$('instant').hidden = true")
+  e.preview.instant = {
+    change(){ calls++; e.ui.instant.hidden = false },
+    clear(){ e.ui.instant.hidden = true }
+  }
+  e.preview.numPages = 93
+  e.edit('a')
+  await e.tick(100)
+  for (let i=0; i<10; i++) {
+    e.edit('b'+i)
+    await e.tick(275)
+    assert.equal(e.builds.length, 0)
+  }
+  assert.equal(calls,11)
+  assert.equal(e.ui.instant.hidden,false)
+  await e.tick(145)
+  assert.equal(e.builds.length,1)
+  e.builds[0].fail(Error('invalid reference'))
+  await e.tick()
+  assert.equal(e.ui.instant.hidden,true)
+  assert.match(e.ui.errors.textContent,/invalid reference/)
+  e.auto(false)
+  e.edit('manual mode')
+  assert.equal(calls,11)
+})
+
+test('reused bytes may carry a new source map, and an unavailable map clears the old one', async () => {
+  const e = editor()
+  for (const [name,sync] of [['first','a'],[null,'b'],['next',null]]) {
+    e.enter()
+    await e.tick()
+    e.builds.at(-1).finish(name,{sync})
+    await e.tick()
+    assert.equal(e.preview.sync,sync)
+  }
+})

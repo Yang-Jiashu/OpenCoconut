@@ -1,0 +1,32 @@
+#tools #toPdf { font:inherit; font-size:13px; color:var(--accent) }
+#syncHint {
+  position:fixed;
+  bottom:36px;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:18;
+  padding:7px 14px;
+  border-radius:8px;
+  color:white;
+  background:#173b43;
+  pointer-events:none;
+}
+#syncHint:empty, body:not(.is-editor) #syncHint { display:none }
+.sync-line { background:#8de9c959; box-shadow:inset 3px 0 var(--accent) }
+.pdf-sheet.sync-target[data-state=ready]::after {
+  content:'';
+  position:absolute;
+  top:var(--sync-y);
+  left:var(--sync-x);
+  transform:translate(-8px,-70%);
+  width:18%;
+  height:clamp(13px,2.1%,30px);
+  border-left:3px solid var(--accent);
+  border-radius:3px;
+  background:#4bdeb360;
+  pointer-events:none;
+}
+.sync-line, .pdf-sheet.sync-target[data-state=ready]::after {
+  animation:sync-fade 1.6s ease-in forwards;
+}
+@keyframes sync-fade { 55% { opacity:1 } to { opacity:0 } }

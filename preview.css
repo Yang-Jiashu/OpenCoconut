@@ -93,3 +93,27 @@
 .pdf-sheet .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
 .pdf-sheet .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
 .pdf-sheet .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+
+/* The bitmap underneath a live edit remains the last verified document. */
+#previewPane { position:relative }
+.pdf-sheet[data-instant] .textLayer { pointer-events:none; user-select:none }
+.pdf-sheet .instant-run { position:absolute; inset:auto; pointer-events:none }
+#instant {
+  position:absolute; z-index:2; inset:auto 21px 14px auto;
+  max-width:calc(100% - 42px); border-radius:7px; font-size:12px;
+  background:#183f37; color:#cee9de; padding:5px 10px;
+  box-shadow:0 2px 9px #142b361a; user-select:none; pointer-events:none;
+}
+#instant b { color:#fff; font-weight:550 }
+#instant[data-kind=math] {
+  right:18px; left:18px; bottom:16px; padding:8px 13px;
+  border:1px solid #85c8b3; color:#4a6d66; background:#f7fffc;
+  box-shadow:0 3px 20px #12383924; border-radius:10px;
+}
+#instant[data-kind=math] b { color:#08765d }
+.instant-math:not(:empty) {
+  color:#172d38; text-align:center; margin:4px 0;
+  font-size:17px; max-height:18vh; overflow:auto;
+  pointer-events:auto; padding:3px 0;
+}
+.instant-math .katex-display { margin:.2em 0 }

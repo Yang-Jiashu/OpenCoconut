@@ -50,10 +50,10 @@ window.Preview = class Preview {
 
   get numPages() { return this.doc?.numPages || 0 }
 
-  openPDF(data) {
+  openPDF(data, editable = false) {
     this.worker ||= new pdfjsLib.PDFWorker()
     return pdfjsLib.getDocument({
-      data, worker:this.worker, isEvalSupported:false,
+      data, worker:this.worker, isEvalSupported:false, fontExtraProperties:editable,
       canvasMaxAreaInBytes:32 * 1024 * 1024
     })
   }
@@ -107,6 +107,7 @@ window.Preview = class Preview {
         this.root.style.setProperty('--paper-ratio', view.width / view.height)
         this.root.appendChild(proof.node)
       }
+      this.instant?.clear()
       proof.shown = true
       this.syncSheet(proof.node)
       this.schedule()
@@ -147,7 +148,7 @@ window.Preview = class Preview {
     try {
       const data = await previewBytes(blob)
       if (generation !== this.generation) return 0
-      loading = this.openPDF(data)
+      loading = this.openPDF(data, true)
       doc = await loading.promise
       first = (await doc.getPage(1)).getViewport({scale:1})
     } finally {
@@ -235,6 +236,8 @@ window.Preview = class Preview {
   }
 
   clear() {
+    this.sync = null
+    this.instant?.clear()
     this.remember()
     this.cancelPending()
     this.etag = null
@@ -251,6 +254,7 @@ window.Preview = class Preview {
   // During a resize or recompile, retain only the visible bitmaps. Never keep
   // stale text, PDF page objects or detached work in the replacement queue.
   invalidate(retain = true) {
+    this.instant?.clear()
     this.root.dataset.renderId = String(++this.renderId)
     const top = this.root.scrollTop, end = top + this.root.clientHeight
     const nodes = new Set([...this.active.keys(), ...this.fallback.keys()])
@@ -496,12 +500,14 @@ window.Preview = class Preview {
     layer.style.setProperty('--scale-factor', slot.view.scale)
     node.appendChild(layer)
     try {
+      const stream = slot.page.streamTextContent()
       slot.text = pdfjsLib.renderTextLayer({
         container:layer, viewport:slot.view,
-        textContentSource:slot.page.streamTextContent()
+        textContentSource:window.InstantPreview?.capture(stream,slot) || stream
       })
       await slot.text.promise
       slot.text = null
+      if (this.active.get(node) === slot) this.instant?.textReady()
     } catch (error) {
       if (this.active.get(node) === slot) this.onError(error)
     }

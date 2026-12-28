@@ -40,6 +40,37 @@ BROWSER = [
         'package/build/pdf.worker.min.js': 'worker.js'})
 ]
 
+KATEX_URL = 'https://registry.npmjs.org/katex/-/katex-0.19.4.tgz'
+KATEX_SHA256 = '7f8e10ce07b7eaf55bbe41e2e10e936fccbd153b936215c6cbf8b58f3ac4e9e7'
+KATEX_FILES_SHA256 = '1e64f46bc0a4e4c7a90081b0906bfe806b1eb9aa60ac8fdfe71a7961addcc20f'
+_FONTS = (
+    'AMS-Regular', 'Caligraphic-Bold', 'Caligraphic-Regular', 'Fraktur-Bold',
+    'Fraktur-Regular', 'Main-Bold', 'Main-BoldItalic', 'Main-Italic', 'Main-Regular',
+    'Math-BoldItalic', 'Math-Italic', 'SansSerif-Bold', 'SansSerif-Italic',
+    'SansSerif-Regular', 'Script-Regular', 'Size1-Regular', 'Size2-Regular',
+    'Size3-Regular', 'Size4-Regular', 'Typewriter-Regular',
+)
+KATEX_ASSETS = frozenset({'katex/katex.min.js', 'katex/katex.min.css'} |
+                         {f'katex/fonts/KaTeX_{font}.woff2' for font in _FONTS})
+KATEX_MEMBERS = {'package/dist/' + name.removeprefix('katex/'): name for name in KATEX_ASSETS}
+KATEX_MEMBERS['package/LICENSE'] = 'katex/LICENSE'
+
+
+def katex_ready():
+    # Hash installed files in sorted path order to detect incomplete installs
+    # and refresh older versions without contacting npm on every startup.
+    digest = hashlib.sha256()
+    try:
+        base = BASE.resolve()
+        for name in sorted(KATEX_MEMBERS.values()):
+            path = base / name
+            if path.resolve() != path or not path.is_file() or path.stat().st_size > 1024 * 1024:
+                return False
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    except (OSError, RuntimeError):
+        return False
+    return digest.hexdigest() == KATEX_FILES_SHA256
+
 
 def target(system, machine):
     machine = machine.lower()
@@ -50,41 +81,54 @@ def target(system, machine):
         raise RuntimeError(f'No prebuilt engine for {system}/{machine}. Install tectonic on PATH first.')
 
 
-def download(url, dest, expected):
+def download(url, dest, expected, *, optional=False):
     print('Downloading', url.rsplit('/', 1)[-1], flush=True)
-    for attempt in range(3):
+    attempts = 1 if optional else 3
+    for attempt in range(attempts):
         try:
             digest = hashlib.sha256()
-            with urllib.request.urlopen(url, timeout=60) as response, dest.open('wb') as f:
+            with urllib.request.urlopen(url, timeout=5 if optional else 60) as response, dest.open('wb') as f:
                 for chunk in iter(lambda: response.read(256 * 1024), b''):
+                    if optional and f.tell() + len(chunk) > 4 * 1024 * 1024:
+                        raise RuntimeError('Optional package exceeds the download limit')
                     digest.update(chunk)
                     f.write(chunk)
             if digest.hexdigest() != expected:
                 raise RuntimeError(f'Checksum mismatch: {url}. No files from this archive installed.')
             return
         except OSError:
-            if attempt == 2:
+            if attempt + 1 == attempts:
                 raise
             time.sleep(2 ** attempt)
 
 
-def install(url, digest, members):
+def install(url, digest, members, *, optional=False):
     # Only copy named members, never extract arbitrary archive paths.
+    base = BASE.resolve()
     with tempfile.TemporaryDirectory(dir=BASE) as tmp:
         folder = Path(tmp)
         archive = folder / 'download'
-        download(url, archive, digest)
+        download(url, archive, digest, optional=optional)
         zipped = url.endswith('.zip')
         pkg = zipfile.ZipFile(archive) if zipped else tarfile.open(archive, 'r:gz')
         with pkg:
             for name, output in members.items():
+                if Path(output).anchor or '..' in Path(output).parts:
+                    raise ValueError('Invalid asset destination')
+                if not zipped and not pkg.getmember(name).isfile():
+                    raise ValueError(f'Expected a regular file: {name}')
+                (folder/output).parent.mkdir(parents=True, exist_ok=True)
                 with (pkg.open(name) if zipped else pkg.extractfile(name)) as src:
                     with (folder/output).open('wb') as dest:
                         shutil.copyfileobj(src, dest, 256 * 1024)
                 if output == 'engine':
                     (folder/output).chmod(0o755)
         for output in members.values():
-            os.replace(folder/output, BASE/output)
+            parent = (base/output).parent
+            if parent.resolve() != parent:
+                raise ValueError('Refusing to install through a linked directory')
+            parent.mkdir(parents=True, exist_ok=True)
+            os.replace(folder/output, base/output)
 
 
 def ensure():
@@ -98,3 +142,11 @@ def ensure():
         binary = 'tectonic.exe' if sys.platform == 'win32' else 'tectonic'
         install(RELEASE + 'tectonic-' + VERSION + '-' + asset, digest, {binary:engine.name})
     subprocess.run([str(engine), '--version'], check=True, timeout=20)
+    if not katex_ready():
+        try:
+            install(KATEX_URL, KATEX_SHA256, KATEX_MEMBERS, optional=True)
+            if not katex_ready():
+                raise RuntimeError('Installed KaTeX files failed verification')
+        except Exception as error:
+            # Math hints are optional. Local editing and Tectonic still work offline.
+            print(f'Optional KaTeX preview unavailable ({error}). Continuing without it.', file=sys.stderr)

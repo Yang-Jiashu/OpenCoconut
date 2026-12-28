@@ -71,7 +71,7 @@
   }
   cm.setOption('extraKeys', Object.fromEntries(['Cmd','Ctrl'].flatMap(key =>
     Object.entries({B:actions.bold,I:actions.italic,'/':comment,F:find}).map(([k,fn])=>[key+'-'+k,fn]))))
-  $('tools').querySelectorAll('button').forEach(button => {
+  $('tools').querySelectorAll('button[data-edit]').forEach(button => {
     button.onclick = () => { cm.focus(); actions[button.dataset.edit]() }
   })
 })()

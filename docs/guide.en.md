@@ -29,7 +29,27 @@ Keep the terminal open. The browser should open a local address on `127.0.0.1`. 
 
 ## Build performance
 
-### From edit to visible change
+### Continuous typing
+
+With auto-build enabled, unambiguous text edits on visible pages reuse PDF glyphs, baselines and column widths. The browser reflows up to five lines on a tinted surface. Supported formulas are typeset locally with optional KaTeX. The launcher tries to install KaTeX on first use and falls back to TeX if unavailable. Multi-paragraph edits, ambiguous positions, overflow and custom macros may require the full build. Downloads always use the last successful PDF.
+
+In Chromium on an Apple Silicon Mac, we warmed up the first page, then inserted and deleted text through CodeMirror. We checked for a visible preview after two animation frames, waited 35 ms and repeated. The timing includes browser scheduling. Backspaces that restored the original text required no new preview and are excluded from the latency samples.
+
+| Operation | Edits | Preview samples | Median | P95 |
+| --- | ---: | ---: | ---: | ---: |
+| Llama 3 title, 93 pages | 112 | 108 | 30.4 ms | 31.4 ms |
+| InstantGS abstract, 16 pages | 40 | 36 | 31.1 ms | 31.5 ms |
+| InstantGS inline math | 36 | 36 | 31.0 ms | 31.8 ms |
+
+No sampled frame went blank and no full build started during these typing bursts. Three separate Llama 3 title edits produced median times of 33.3 ms for a local preview, 1.67 s for the TeX first-page proof and 6.86 s for the full build with the first page painted. Results depend on the document, fonts and hardware. These tests cover OpenOverleaf only.
+
+### Navigation
+
+Open **文件大纲** below the file tree to jump between sections in the current file. After a successful full build, **定位 PDF** jumps from the editor to the output. Double-click the PDF to return to source, or drag to select text for AI assistance. SyncTeX positions are approximate, especially for figures, math, macros and bibliographies. The index loads on demand and is limited to editable project files, including author-supplied `.bbl` files.
+
+### Previous build measurements
+
+These timings cover [c221ade](https://github.com/Yang-Jiashu/OpenOverleaf/commit/c221ade) before the live text preview was introduced.
 
 We edited each title three times in Chromium on the same Apple Silicon Mac after the first build. Each edit started after the previous first page had finished painting. These medians include autosave, the typing delay, compilation, local transfer and rendering. The baseline is [bef82ac](https://github.com/Yang-Jiashu/OpenOverleaf/commit/bef82ac).
 
@@ -159,6 +179,6 @@ To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sig
 
 ## Contributing and license
 
-[Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test tests/scheduling.test.js tests/preview.test.js tests/preview-images.test.js` for the editor scheduling tests.
+[Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test` for the editor scheduling tests.
 
 OpenOverleaf is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.
