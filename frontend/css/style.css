@@ -39,7 +39,7 @@ footer{height:32px;font-size:12px;border-top:1px solid var(--line)}
 .zoom{gap:0;border:1px solid var(--line);border-radius:8px}
 .zoom button{border:0;padding:5px 9px}
 #zoom{font:13px Menlo,monospace;padding:6px 3px}
-pre{white-space:pre-wrap;overflow:auto;max-height:34vh;background:#fff3ef;margin:0;padding:15px;color:#a23a2b}
+#errors{white-space:pre-wrap;overflow:auto;max-height:34vh;background:#fff3ef;margin:0;padding:15px;color:#a23a2b}
 dialog,#selection{border:1px solid #e0e6ea;border-radius:14px;box-shadow:0 10px 38px #1232442a;background:white;color:inherit}
 dialog{width:min(610px,94vw);padding:20px 24px;max-height:94vh}
 dialog::backdrop{background:#142b365c}
