@@ -153,7 +153,7 @@ async function requestProof(job, current) {
     if (!page) return
     const opts = {client:client + '.proof', page, opening:!preview.numPages}
     const blob = await api('proof', opts, null, job.controller.signal)
-    if (blob && current() && !job.rendering && !pending?.force && $('auto').checked) {
+    if (blob && current() && !job.rendering && !pending?.force && (!job.automatic || $('auto').checked)) {
       await preview.showProof(blob, page)
     }
   } catch {
@@ -208,7 +208,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
     job.timer = setTimeout(progress, 1000)
     const opts = {client, resume, strict:!!project.strict}
     if (job.force) opts.force = true
-    if ((job.automatic || resume) && !job.force && !refresh && $('auto').checked) requestProof(job, current)
+    if (!job.force && !refresh) requestProof(job, current)
     const blob = await api('build', opts, null, job.controller.signal)
     if (!current() || pending?.force) return
     const elapsed = Math.round(performance.now() - start)

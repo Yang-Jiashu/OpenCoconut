@@ -29,6 +29,8 @@ cd OpenCoconut
 
 The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0) packages from npm and GitHub, verifies their hashes and installs them in `vendor/`. An existing `tectonic` on your PATH also works. Try **新建项目** (New project) → **空白文档** (Blank document). Tectonic may download additional TeX packages as needed.
 
+At startup, Tectonic compiles a built-in sample in a temporary directory to cache common text, heading and math fonts. It may download missing dependencies. The background task does not read manuscripts. If it fails, you can still open the editor. Set `OPENCOCONUT_PREWARM=0` to skip this step. Running `python3 run.py --setup-only` waits up to 60 seconds for the sample to finish.
+
 ## Build performance
 
 Across 21 local edits to a [20-page test paper](../tools/benchmark.tex) on an Apple M5, the median time from clicking **编译** to seeing the updated first page of the full PDF was **371 ms**. See the [benchmark method and Overleaf test link](overleaf.md).
@@ -62,7 +64,7 @@ We edited each title three times in Chromium on the same Apple Silicon Mac after
 | [InstantGS](https://arxiv.org/abs/2612.29510) · 16 pages | 2.08 s | 0.85 s | 1.88 s |
 | [Llama 3](https://arxiv.org/abs/2407.21783) · 93 pages | 12.34 s | 1.63 s | 6.28 s |
 
-With automatic compilation enabled, opening a large or multi-file manuscript can show the first page early. On subsequent edits to documents of 12 pages or more, the preview covers the page at the center of the viewport if it falls in the first third and within pages 1–12. One extra Tectonic process uses locally cached packages with a 2.8-second timeout. Strict mode, missing packages, timeouts or resource constraints leave the full build in control.
+Opening a large or multi-file manuscript can show the first page early. Both manual and automatic builds support this preview. On subsequent edits to documents of 12 pages or more, the preview covers the page at the center of the viewport if it falls in the first third and within pages 1–12. One extra Tectonic process uses locally cached packages with a 2.8-second timeout. Strict mode, missing packages, timeouts or resource constraints leave the full build in control.
 
 **References and pagination can change after the preview.** Downloads always use the last successful full PDF. The browser downsamples supported bitmaps over 32 megapixels together with their transparency masks in a display copy, with a 16 MiB cache. Original images, vectors and downloads stay intact.
 
@@ -76,6 +78,8 @@ We imported three arXiv source archives on Apple Silicon running macOS 26.3.1, P
 | [GPT-4](https://arxiv.org/abs/2303.08774v6) | 25 | 100 | 4.98 s | 3.25 s | 2 ms |
 | [DeepSeek-V3](https://arxiv.org/abs/2412.19437v2) | 24 | 53 | 4.85 s | 3.35 s | 2 ms |
 
+- **Image cache.** For supported RGB and RGBA PNG files of at least one megapixel with an explicit display width, the compiler reuses lossless image objects in a temporary directory. It caches up to 32 images within 16 MiB and checks for replacements on every build. Sources stay untouched.
+- **Bibliographies.** When a supplied `.bbl` matches the previous BibTeX output byte for byte, the compiler can try one pass. It accepts the result only if all regenerated auxiliary files, including the bibliography and cross-references, are unchanged. Otherwise normal multi-pass compilation continues.
 - **Large images.** Two transparent PNGs in Llama 3 contain over 100 million pixels combined. Reusing losslessly encoded image objects reduced median warm build time from 12.02 to 6.02 seconds. Median peak Tectonic RSS fell from about 938 to 273 MiB over three trials per mode. Initial image preparation took about 1.9 seconds. After edits, text and 72 dpi renders matched a full rebuild with the same compatibility settings on all 246 pages across the three reports.
 - **Editing.** Saving new content cancels obsolete builds for the same project. Changes to labels, contents or bibliography trigger normal multi-pass compilation. Visible PDF pages get priority, with nearby pages prepared in the direction of scrolling. A labeled previous frame stays visible during updates and zoom changes. Only nearby file tree rows are mounted.
 - **Build dependencies.** After a successful full build, OpenCoconut records the files read by Tectonic. Within the same clock minute, undo, redo or a change to an unused `.tex` file may restore the complete PDF and matching SyncTeX map. File additions, deletions, renames and changes to figures, bibliographies or styles trigger new checks. Original mode skips revision replay.

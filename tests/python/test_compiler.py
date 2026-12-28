@@ -139,6 +139,39 @@ See Section~\ref{sec} and \cite{key}.
         self.addCleanup(fresh.unlink, missing_ok=True)
         self.assertEqual(incremental, compiler._cache.lookup(self.main).seed)
 
+    def test_supplied_bbl_requires_exact_input_and_stable_bibtex_output(self):
+        bib = self.root / 'refs.bib'
+        bib.write_text('@article{k,author={Test},title={Original},journal={J},year={2025}}')
+        self.main.write_text(r"""\documentclass{article}
+\begin{document}
+A citation \cite{k} and $x^2$.
+\bibliographystyle{plain}\bibliography{refs}
+\end{document}""")
+        self.compile()
+        bbl = self.main.with_suffix('.bbl')
+        generated = compiler._cache.lookup(self.main).seed[Path('paper.bbl')]
+        bbl.write_bytes(generated)
+        self.main.write_text(self.main.read_text().replace('x^2', 'x^3'))
+        with patch.object(compiler.subprocess, 'run', wraps=compiler.subprocess.run) as run:
+            self.compile()
+            run.assert_called_once()
+            self.assertIn('-r', run.call_args.args[0])
+            run.reset_mock()
+            bib.write_text(bib.read_text().replace('Original', 'Revised'))
+            self.compile()
+            run.assert_called_once()  # No wasted trial pass on a changed .bib.
+            self.assertNotIn('-r', run.call_args.args[0])
+            updated = compiler._cache.lookup(self.main).seed[Path('paper.bbl')]
+            self.assertIn(b'Revised', updated)
+            self.assertEqual(bbl.read_bytes(), generated)
+            run.reset_mock()
+            # Same length, different contents. Never shadow the supplied file.
+            edited = updated.replace(b'Revised', b'Changed')
+            bbl.write_bytes(edited)
+            self.compile()
+            self.assertNotIn('-r', run.call_args.args[0])
+            self.assertEqual(bbl.read_bytes(), edited)
+
     def test_concurrent_save_cannot_poison_cached_pdf(self):
         self.main.write_text(r'\documentclass{article}\begin{document}A\end{document}')
         self.compile()

@@ -45,9 +45,10 @@ class RasterTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        cache = patch.dict(raster._cache, clear=True)
-        cache.start()
-        self.addCleanup(cache.stop)
+        for mapping in (raster._cache, raster._files):
+            cache = patch.dict(mapping, clear=True)
+            cache.start()
+            self.addCleanup(cache.stop)
 
     def test_split_filters_and_channels_across_decoder_chunks(self):
         # Incompressible filtered bytes force at least one decoder input boundary.
@@ -76,9 +77,9 @@ class RasterTests(unittest.TestCase):
                 raster._split(1, 1, payload)
 
     def test_wrap_rejects_unsupported_headers_and_damaged_chunks_before_decode(self):
-        for kwargs in [dict(w=WIDTH - 1), dict(w=32769), dict(w=16384, h=8192),
-                       dict(color=2), dict(bits=16), dict(interlace=1),
-                       dict(dpi=None), dict(dpi=(200, 200, 1)), dict(dpi=(11811, 4000, 1))]:
+        for kwargs in [dict(w=499), dict(w=32769), dict(w=16384, h=8192),
+                       dict(color=3), dict(bits=16), dict(interlace=1),
+                       dict(dpi=(11811, 11811, 0)), dict(dpi=(200, 200, 1)), dict(dpi=(11811, 4000, 1))]:
             with self.subTest(kwargs=kwargs), patch.object(raster, '_split') as decode:
                 self.assertIsNone(raster._wrap(_png(b'ignored', **kwargs)))
                 decode.assert_not_called()
@@ -86,6 +87,38 @@ class RasterTests(unittest.TestCase):
         damaged[damaged.index(b'IDAT') + 5] ^= 1
         for data in (b'not a PNG', self.png[:-1], damaged):
             self.assertIsNone(raster._wrap(data))
+
+    def test_rgb_reuses_predictor_and_preserves_srgb_and_geometry(self):
+        raw = zlib.compress((b'\0' + b'\x11\x33\x55' * 1000) * 1000)
+        data = _png(raw, w=1000, h=1000, color=2, dpi=None)
+        pdf = raster._wrap(data[:33] + _chunk(b'sRGB', b'\0') + data[33:])
+        self.assertIn(b'/CalRGB', pdf)
+        self.assertIn(b'/Intent/Perceptual', pdf)
+        self.assertNotIn(b'/SMask', pdf)
+        self.assertIn(b'/MediaBox[0 0 1000.0000000 1000.0000000]', pdf)
+        self.assertIn(b'stream\n' + raw + b'\nendstream', pdf)
+        # A transparent colour key cannot be passed through as ordinary RGB.
+        for extra in (_chunk(b'tRNS', b'\0'*6), _chunk(b'sRGB', b'\xff')):
+            self.assertIsNone(raster._wrap(data[:33] + extra + data[33:]))
+        with self.assertRaises((ValueError, zlib.error)):
+            raster._wrap(_png(raw[:-2], w=1000, h=1000, color=2))
+
+    def test_fractional_dpi_and_stamp_invalidation(self):
+        image = self.root / 'chart.png'
+        raw = zlib.compress((b'\0' + b'\x11\x33\x55\xfe' * 1862) * 1325)
+        image.write_bytes(_png(raw, w=1862, h=1325, dpi=(5669, 5669, 1)))
+        first = raster._image(image, None, (1,))
+        self.assertIn(b'/MediaBox[0 0 931.0478455 662.5340469]', first[1])
+        self.assertIn(b'/SMask', first[1])
+        with patch.object(Path, 'open', side_effect=AssertionError('reread unchanged image')):
+            self.assertEqual(first, raster._image(image, None, (1,)))
+        image.write_bytes(_png(raw, w=1862, h=1325, dpi=(11811, 11811, 1)))
+        second = raster._image(image, None, (2,))
+        self.assertNotEqual(first, second)
+        raster._cache.clear()
+        with patch.object(raster, '_wrap', wraps=raster._wrap) as encode:
+            self.assertEqual(second, raster._image(image, None, (2,)))
+            encode.assert_called_once()
 
     def test_prepare_reuses_pdf_without_mutating_originals(self):
         (self.root/'fig').mkdir()

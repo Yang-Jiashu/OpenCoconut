@@ -1,8 +1,9 @@
-"""Wrap large, noninterlaced RGBA PNGs as reusable PDF image objects.
+"""Wrap large, noninterlaced RGB and RGBA PNGs as reusable PDF image objects.
 
 PNG filters operate on each color channel independently. Split the already
 filtered rows into RGB and a soft mask, carrying over each filter byte. PDF
-predictor 15 decodes both streams losslessly. Never expand a whole bitmap.
+predictor 15 decodes both streams losslessly. For RGB the validated IDAT
+stream already has the required format. Never expand a whole bitmap.
 """
 import hashlib
 import io
@@ -14,14 +15,23 @@ from pathlib import Path
 
 _MIB = 1024 ** 2
 _LIMIT = 16 * _MIB
+_MIN_PIXELS = 1_000_000
+_MAX_IMAGES = 32
 _cache = OrderedDict()
+# Only full builds touch these two LRUs, under compiler._LOCK.
+_files = OrderedDict()
+_INTENTS = (b'Perceptual', b'RelativeColorimetric', b'Saturation', b'AbsoluteColorimetric')
+# Match the CalRGB approximation used by the PDF driver for PNG sRGB.
+_SRGB = (b'[/CalRGB<</WhitePoint[.95046 1 1.08906]/Gamma[2.2 2.2 2.2]'
+         b'/Matrix[.41239 .21264 .01933 .35758 .71517 .11919 .18048 .07219 .95053]>>]')
 
 
-def _split(width, height, compressed, job=None):
-    stride = width * 4 + 1
-    rgb = bytearray(1 + 3 * width)
-    streams = [io.BytesIO(), io.BytesIO()]
-    encoders = [zlib.compressobj(4), zlib.compressobj(4)]
+def _split(width, height, compressed, job=None, *, alpha=True):
+    stride = width * (4 if alpha else 3) + 1
+    if alpha:
+        rgb = bytearray(1 + 3 * width)
+        streams = [io.BytesIO(), io.BytesIO()]
+        encoders = [zlib.compressobj(4), zlib.compressobj(4)]
     decoder = zlib.decompressobj()
     offset, count = 0, 0
     # Limit unconsumed_tail copies and handle arbitrary IDAT boundaries.
@@ -41,16 +51,21 @@ def _split(width, height, compressed, job=None):
             raise ValueError('Invalid PNG row')
         if job and count % 64 == 0:
             job.check()
+        count += 1
+        if not alpha:
+            row = b''
+            continue
         rgb[0] = row[0]
         rgb[1::3], rgb[2::3], rgb[3::3] = row[1::4], row[2::4], row[3::4]
         streams[0].write(encoders[0].compress(rgb))
         streams[1].write(encoders[1].compress(row[::4]))
         if sum(s.tell() for s in streams) > _LIMIT:
             raise ValueError('Image cache budget exceeded')
-        count += 1
         row = b''
     if count != height or not decoder.eof or decoder.unused_data:
         raise ValueError('Invalid PNG length')
+    if not alpha:
+        return compressed, None
     for stream, encoder in zip(streams, encoders):
         stream.write(encoder.flush())
     return streams[0].getvalue(), streams[1].getvalue()
@@ -60,9 +75,14 @@ def _stream(attrs, data):
     return (b'<<' + attrs + b' /Length %d>>\nstream\n' % len(data) + data + b'\nendstream')
 
 
-def _pdf(w, h, dpi, rgb, alpha, icc):
+def _pdf(w, h, dpi, rgb, alpha, icc, intent=None):
     size = b'%.7f %.7f' % (w * 72 / dpi, h * 72 / dpi)
-    cs = b'[/ICCBased 7 0 R]' if icc else b'/DeviceRGB'
+    cs = b'/DeviceRGB'
+    if icc:
+        cs = b'[/ICCBased %d 0 R]' % (7 if alpha else 6)
+    elif intent is not None:
+        cs = _SRGB + b'/Intent/' + _INTENTS[intent]
+    mask = b'/SMask 6 0 R' if alpha else b''
     attrs = (b'/Type/XObject/Subtype/Image/Width %d/Height %d/BitsPerComponent 8'
              b'/Filter/FlateDecode/DecodeParms<</Columns %d/BitsPerComponent 8'
              b'/Predictor 15/Colors ' % (w, h, w))
@@ -72,8 +92,9 @@ def _pdf(w, h, dpi, rgb, alpha, icc):
             b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 ' + size +
             b']/Resources<</XObject<</Figure 5 0 R>>>>/Contents 4 0 R>>',
             _stream(b'', b'q ' + x + b' 0 0 ' + y + b' 0 0 cm /Figure Do Q'),
-            _stream(attrs + b'3>>/SMask 6 0 R/ColorSpace ' + cs, rgb),
-            _stream(attrs + b'1>>/ColorSpace/DeviceGray', alpha)]
+            _stream(attrs + b'3>>' + mask + b'/ColorSpace ' + cs, rgb)]
+    if alpha:
+        objs.append(_stream(attrs + b'1>>/ColorSpace/DeviceGray', alpha))
     if icc:
         objs.append(_stream(b'/N 3/Filter/FlateDecode', zlib.compress(icc)))
     f = io.BytesIO()
@@ -94,7 +115,8 @@ def _wrap(data, job=None):
     """Only the supported subset is cached. All other assets stay native."""
     if data[:8] != b'\x89PNG\r\n\x1a\n':
         return
-    offset, dpi, icc, chunks = 8, None, None, []
+    # In the absence of pHYs, XeTeX takes one pixel to be one big point.
+    offset, dpi, icc, intent, chunks = 8, 72, None, None, []
     w = h = 0
     while offset + 12 <= len(data):
         size, typ = struct.unpack_from('>I4s', data, offset)
@@ -103,17 +125,28 @@ def _wrap(data, job=None):
             return
         part = data[offset+8:end]
         offset = end + 4
+        if not w and typ != b'IHDR':
+            return
         if typ == b'IHDR':
+            if w or size != 13:
+                return
             w, h, bits, color, comp, filter_type, interlace = struct.unpack('>IIBBBBB', part)
-            if ((bits, color, comp, filter_type, interlace) != (8, 6, 0, 0, 0)
-                    or max(w, h) > 32768 or not 8_000_000 <= w*h <= 128_000_000):
+            if (color not in (2, 6) or (bits, comp, filter_type, interlace) != (8, 0, 0, 0)
+                    or max(w, h) > 32768 or not _MIN_PIXELS <= w*h <= 128_000_000):
                 return
         elif typ == b'pHYs':
             x, y, unit = struct.unpack('>IIB', part)
-            if not unit or x != y:
+            if unit != 1 or x != y:
                 return
-            dpi = round(x * .0254)
+            # Rounding to integer DPI shifts column baselines in XeTeX.
+            dpi = x * .0254
+        elif typ == b'sRGB':
+            if size != 1 or part[0] >= len(_INTENTS) or icc:
+                return
+            intent = part[0]
         elif typ == b'iCCP':
+            if intent is not None:
+                return
             raw = part.split(b'\0', 1)[1]
             if not raw.startswith(b'\0'):
                 return
@@ -126,29 +159,38 @@ def _wrap(data, job=None):
         elif typ == b'IEND':
             if not w or not dpi or not 36 <= dpi <= 2400 or not 0 < len(chunks) <= 8192:
                 return
-            return _pdf(w, h, dpi, *_split(w, h, b''.join(chunks), job), icc)
-        elif typ not in (b'tEXt', b'tIME', b'iTXt', b'zTXt'):
+            rgb, alpha = _split(w, h, b''.join(chunks), job, alpha=color == 6)
+            return _pdf(w, h, dpi, rgb, alpha, icc, intent)
+        elif typ not in (b'tEXt', b'tIME', b'iTXt', b'zTXt', b'eXIf'):
             return
 
 
-def _image(path, job):
+def _cached(digest):
+    _cache.move_to_end(digest)
+    return Path('oo-image-' + digest[:24] + '.pdf'), _cache[digest]
+
+
+def _image(path, job, stamp=None):
+    if stamp is not None and path in _files:
+        previous, digest = _files[path]
+        if stamp == previous and digest in _cache:
+            _files.move_to_end(path)
+            return _cached(digest)
     size = path.stat().st_size
     if size > _LIMIT:
         return
     with path.open('rb') as f:
         header = f.read(33)
-        if len(header) < 33 or header[24:29] != b'\x08\x06\0\0\0':
+        if len(header) < 33 or header[24:29] not in (b'\x08\x02\0\0\0', b'\x08\x06\0\0\0'):
             return
         w, h = struct.unpack_from('>II', header, 16)
-        if w*h < 8_000_000:
+        if w*h < _MIN_PIXELS:
             return
         data = header + f.read(size - len(header))
         if len(data) != size or f.read(1):
             return
     digest = hashlib.sha256(data).hexdigest()
-    if digest in _cache:
-        _cache.move_to_end(digest)
-    else:
+    if digest not in _cache:
         try:
             pdf = _wrap(data, job)
         except (ValueError, IndexError, struct.error, zlib.error):
@@ -157,10 +199,17 @@ def _image(path, job):
             return
         if not pdf or len(pdf) > _LIMIT:
             return
-        while _cache and (len(_cache) >= 8 or sum(map(len, _cache.values())) + len(pdf) > _LIMIT):
+        while _cache and (len(_cache) >= _MAX_IMAGES or sum(map(len, _cache.values())) + len(pdf) > _LIMIT):
             _cache.popitem(last=False)
         _cache[digest] = pdf
-    return Path('oo-image-' + digest[:24] + '.pdf'), _cache[digest]
+    # Windows stamps already contain a digest. A concurrent replacement
+    # between the scan and the read must not poison that mapping.
+    if stamp is not None and (not isinstance(stamp[-1], bytes) or stamp[-1].hex() == digest):
+        _files[path] = (stamp, digest)
+        _files.move_to_end(path)
+        if len(_files) > 128:
+            _files.popitem(last=False)
+    return _cached(digest)
 
 
 _GRAPHICS = re.compile(rb'(?m)^([ \t]*\\includegraphics\[\s*width\s*=\s*[.0-9]*(?:\\(?:textwidth|linewidth|columnwidth)|pt|cm|mm|in|bp)\s*\]\{)([a-zA-Z0-9_./-]+\.png)\}')
@@ -179,9 +228,9 @@ def prepare(root, stamp, overlay, job=None):
         if name.startswith('/') or '..' in path.parts or str(path) not in stamp:
             return m[0]
         if path not in replacements:
-            if len(replacements) >= 32 or left <= 0 or not path.is_file():
+            if len(replacements) >= _MAX_IMAGES or left <= 0 or not path.is_file():
                 return m[0]
-            result = _image(path, job)
+            result = _image(path, job, stamp[str(path)])
             if result and result[0] not in overlay:
                 if len(result[1]) > left:
                     return m[0]

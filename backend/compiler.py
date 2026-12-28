@@ -221,13 +221,38 @@ def _complete(pdf):
         return stream.read().rstrip().endswith(b'%%EOF')
 
 
+def _can_probe(main, seed, overlay, before, now):
+    """Skip a speculative pass after a change to BibTeX inputs."""
+    if not before or not now:
+        return False
+    for path in before.keys() | now.keys():
+        if path.lower().endswith(('.bib', '.bst')) and before.get(path) != now.get(path):
+            return False
+    # TeX reads a supplied .bbl in preference to the seed. Compare it
+    # before the probe as well as checking all regenerated files afterward.
+    source = main.with_suffix('.bbl')
+    name = Path(source.name)
+    if name in overlay:
+        return overlay[name] == seed.get(name)
+    if not source.exists():
+        return True
+    expected = seed.get(name)
+    try:
+        if (not expected or source.is_symlink() or not source.is_file()
+                or source.stat().st_size != len(expected)):
+            return False
+        with source.open('rb') as stream:
+            return stream.read(len(expected) + 1) == expected
+    except OSError:
+        return False
+
+
 def _can_compare(out, main, seed):
     # Only BibTeX runs require an unconditional second TeX pass. Leave the
     # normal convergence algorithm alone for all other document types.
     outputs = {out / main.with_suffix(s).name for s in ('.pdf', '.synctex.gz')}
     return (Path(main.with_suffix('.aux').name) in seed
             and Path(main.with_suffix('.bbl').name) in seed
-            and not main.with_suffix('.bbl').exists()
             and all(p.relative_to(out) in seed or p in outputs
                     for p in out.rglob('*') if p.is_file()))
 
@@ -249,7 +274,7 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
     for mode in ('probe', 'warm', 'clean'):
         if mode != 'clean' and not warm:
             continue
-        if mode == 'probe' and (not probe or main.with_suffix('.bbl').exists()):
+        if mode == 'probe' and not probe:
             continue
         tmp = work / mode
         tmp.mkdir()
@@ -373,7 +398,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
         if not force and not strict:
             raster.prepare(main.parent, stamp, overlay, job)
         warm = previous.seed if previous and notes == previous.metadata.notes else {}
-        probe = previous is not None and previous.metadata.comparable
+        probe = (bool(warm) and previous.metadata.comparable
+                 and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
         with tempfile.TemporaryDirectory() as work:
             deadline = time.monotonic() + 600
             try:
