@@ -45,3 +45,4 @@ jobs:
           python tests/browser/layout.py
           python tests/browser/writing.py
           python tests/browser/workspace.py
+          python tests/browser/ai_settings.py

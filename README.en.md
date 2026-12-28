@@ -6,6 +6,7 @@
 
 - **While typing** in the title of the 93-page Llama 3 report, [local previews](docs/guide.en.md#build-performance) took about 30 ms at the median.
 - **Full builds** took a median of **1.12 s** across seven local edits on an Apple M5, from clicking Compile to seeing the updated first page of a [20-page test document](tools/benchmark.tex). [Method and Overleaf test link](docs/overleaf.md)
+- **Undo and redo** can restore a recent full PDF and its source map when the inputs match. [Benchmark details](docs/guide.en.md#build-performance)
 
 ![The file tree, LaTeX source and PDF preview side by side](docs/editor.png)
 
@@ -25,7 +26,7 @@ In browser mode, keep the terminal open. Press **Ctrl+C** to exit. [Launch help]
 
 1. Begin with a [conference template](docs/guide.en.md#conference-templates) or drop a trusted ZIP, arXiv source archive, folder or `.tex` file onto the library. Imports create a copy. Opening a local main file directly edits the original.
 2. Type `\cite{` or `\ref{` for suggestions. Click **语法提示** to jump to a marked line. Compile with **⌘ Enter** or **Ctrl Enter**. Double-click the PDF to return to the source.
-3. Select text for [writing skills](docs/guide.en.md#writing-skills) or click an error for a suggested fix. Only confirming **发送给 Codex** sends content to Codex and may use your account quota.
+3. Open **模型设置** to choose local Ollama, DeepSeek, OpenAI, a compatible endpoint or Codex. [Polish selected text](docs/guide.en.md#writing-skills) or review a suggested fix. Only a confirmed send invokes the model.
 4. Open [**项目工具** (Project tools)](docs/guide.en.md#project-tools) for word counts, version history, reviews, one-file collaboration, Zotero, GitHub sync and ZIP export. Click the coconut to go home.
 
 OpenCoconut is an independent local editor with no affiliation to Overleaf.

@@ -55,7 +55,7 @@ class GuestTests(unittest.TestCase):
         for headers in [{'X-Invite':''}, {'X-Invite':'wrong'}, {'Origin':'https://example.com'},
                         {'Host':'example.com'}]:
             self.request({'op':'read'}, headers=headers, status=403)
-        for op in ('ai', 'build', 'history', 'restore', 'accept', 'reject', 'resolve', 'share',
+        for op in ('ai', 'aiSettings', 'build', 'history', 'restore', 'accept', 'reject', 'resolve', 'share',
                    'version', 'manage', 'integration', 'tree', 'projects', 'export'):
             self.request(dict(op=op), status=403)
         for name in ('private.tex', '../another.tex', '.opencoconut/index.json'):

@@ -161,7 +161,7 @@ window.Preview = class Preview {
     const anchor = saved?.anchor || this.anchor()
     if (this.proof?.shown) this.proof.replacing = true
     else this.clearProof()
-    this.invalidate()
+    this.invalidate(true, blob)
     this.doc?.destroy().catch(this.onError)
     this.doc = doc
     this.etag = blob.etag
@@ -253,15 +253,34 @@ window.Preview = class Preview {
 
   // During a resize or recompile, retain only the visible bitmaps. Never keep
   // stale text, PDF page objects or detached work in the replacement queue.
-  invalidate(retain = true) {
+  invalidate(retain = true, replacement) {
     this.instant?.clear()
     this.root.dataset.renderId = String(++this.renderId)
+    // Keep a single detached page only for a server-verified undo/redo.
+    // Never carry this cache through a project switch, resize or collapse.
+    this.outgoing = null
+    if (this.cachedPage && (replacement?.info?.replay !== 'revision' ||
+        replacement.etag !== this.cachedPage.etag)) {
+      freePDFCanvas(this.cachedPage.canvas)
+      this.cachedPage = null
+    }
     const top = this.root.scrollTop, end = top + this.root.clientHeight
     const nodes = new Set([...this.active.keys(), ...this.fallback.keys()])
     const keep = new Set()
     if (retain && end > top) {
+      let best = 0
       for (const n of nodes) {
-        if (n.offsetTop < end && n.offsetTop + n.offsetHeight > top) keep.add(n)
+        const overlap = Math.min(end, n.offsetTop + n.offsetHeight) - Math.max(top, n.offsetTop)
+        if (overlap <= 0) continue
+        keep.add(n)
+        const slot = this.active.get(n)
+        if (overlap > best && replacement?.etag && this.etag && replacement.etag !== this.etag &&
+            !this.proof?.shown && slot?.ready && slot.canvas.dataset.state === 'ready') {
+          best = overlap
+          const {scale, width, height} = slot.view
+          this.outgoing = {etag:this.etag, number:n.dataset.pageNumber, scale, width, height,
+            density:slot.density}
+        }
       }
     }
     for (const node of nodes) this.evict(node, keep.has(node))
@@ -403,6 +422,7 @@ window.Preview = class Preview {
     const wanted = new Set(visible)
     let budget = PDF_BUFFER_PIXELS - visible.reduce((sum, n) => sum + this.pixels(n), 0)
     if (this.proof) budget -= PDF_PROOF_PIXELS
+    if (this.cachedPage) budget -= this.cachedPage.canvas.width * this.cachedPage.canvas.height
     for (const n of this.fallback.keys()) {
       if (!wanted.has(n)) this.evict(n)
     }
@@ -476,13 +496,25 @@ window.Preview = class Preview {
       this.restore(anchor)
       this.schedule()
     }
-    this.paint(slot, page, view, this.density(view.height))
+    const density = slot.density = this.density(view.height)
+    const cached = this.cachedPage
+    if (cached && cached.etag === this.etag && cached.number === node.dataset.pageNumber &&
+        cached.scale === view.scale && cached.width === view.width && cached.height === view.height &&
+        cached.density === density && cached.canvas.width === Math.max(1, Math.floor(view.width * density)) &&
+        cached.canvas.height === Math.max(1, Math.floor(view.height * density))) {
+      // Reuse pixels only. The new page and viewport own a fresh text layer.
+      this.cachedPage = null
+      slot.canvas = cached.canvas
+      slot.canvas.removeAttribute('aria-hidden')
+    } else {
+      this.paint(slot, page, view, density)
+      await slot.paint.promise
+      if (this.active.get(node) !== slot) return
+      slot.paint = null
+    }
     const canvas = slot.canvas
     canvas.dataset.documentId = this.root.dataset.documentId
     canvas.dataset.renderId = this.root.dataset.renderId
-    await slot.paint.promise
-    if (this.active.get(node) !== slot) return
-    slot.paint = null
     // Drop the page's image buffers and graphics operators immediately.
     // PDF.js fetches selectable text through an independent stream.
     page.cleanup()
@@ -490,7 +522,12 @@ window.Preview = class Preview {
     canvas.dataset.state = 'ready'
     if (this.proof?.replacing && this.proof.node === node) this.clearProof()
     else this.syncSheet(node)
-    freePDFCanvas(this.fallback.get(node))
+    const old = this.fallback.get(node)
+    if (old?.dataset.state === 'fallback' && this.outgoing?.number === node.dataset.pageNumber) {
+      freePDFCanvas(this.cachedPage?.canvas)
+      this.cachedPage = {...this.outgoing, canvas:old}
+      this.outgoing = null
+    } else freePDFCanvas(old)
     this.fallback.delete(node)
   }
 

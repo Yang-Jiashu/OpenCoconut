@@ -1,4 +1,5 @@
 """HTTP cancellation tests use disposable Python children and synthetic files."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,19 @@ class JobTests(unittest.TestCase):
         state.start()
         self.addCleanup(state.stop)
 
+    def watch_timers(self):
+        timers = []
+        timer = threading.Timer
+
+        def track(*args, **kwargs):
+            timers.append(timer(*args, **kwargs))
+            return timers[-1]
+
+        tracker = patch.object(threading, 'Timer', track)
+        tracker.start()
+        self.addCleanup(tracker.stop)
+        return timers
+
     def test_replace_only_requests_from_same_client(self):
         with jobs.register(self.main, 'page-a') as first, jobs.register(self.main, 'page-b') as second:
             with jobs.register(self.other, 'page-a') as latest:
@@ -43,6 +57,7 @@ class JobTests(unittest.TestCase):
 
     def test_save_stops_running_and_queued_jobs_only_for_same_main(self):
         started = threading.Event()
+        timers = self.watch_timers()
         children = []
         communicate = subprocess.Popen.communicate
 
@@ -66,6 +81,7 @@ class JobTests(unittest.TestCase):
                 with self.assertRaises(jobs.Cancelled):
                     result.result(timeout=4)
                 self.assertIsNotNone(children[0].returncode)
+                self.assertFalse(any(t.is_alive() for t in timers))
                 with self.assertRaises(jobs.Cancelled):
                     queued.check()
                 other.check()
@@ -85,6 +101,7 @@ class JobTests(unittest.TestCase):
 
     def test_cancel_during_process_start(self):
         spawn = subprocess.Popen
+        timers = self.watch_timers()
         children = []
 
         def late_start(args, **kwargs):
@@ -96,15 +113,44 @@ class JobTests(unittest.TestCase):
             with self.assertRaises(jobs.Cancelled):
                 job.run(SLEEP, timeout=8)
         self.assertIsNotNone(children[0].returncode)
+        self.assertEqual(timers, [])
+
+    def test_file_log_uses_blocking_posix_wait_only_with_a_deadline(self):
+        timers = self.watch_timers()
+        communicate = subprocess.Popen.communicate
+        deadlines = []
+
+        def observe(child, timeout=None):
+            deadlines.append(timeout)
+            return communicate(child, timeout=timeout)
+
+        with jobs.register(self.main) as job, tempfile.TemporaryFile() as log, patch.object(
+                subprocess.Popen, 'communicate', observe):
+            for timeout in (None, 8):
+                result = job.run([sys.executable, '-c', 'print("ok")'], stdout=log,
+                                 stderr=subprocess.STDOUT, timeout=timeout)
+                self.assertEqual(result.returncode, 0)
+                self.assertIsNone(result.stdout)
+                self.assertFalse(any(t.is_alive() for t in timers))
+            log.seek(0)
+            self.assertEqual(log.read().splitlines(), [b'ok', b'ok'])
+        self.assertEqual(deadlines, [None, None if os.name == 'posix' else 8])
+        self.assertEqual(len(timers), int(os.name == 'posix'))
 
     def test_return_codes_and_timeouts(self):
+        timers = self.watch_timers()
         with jobs.register(self.main) as job:
             run = job.run([sys.executable, '-c', 'import sys; print("bad"); sys.exit(2)'],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=8)
             self.assertEqual(run.returncode, 2)
             self.assertEqual(run.stdout.strip(), b'bad')
-            with self.assertRaises(subprocess.TimeoutExpired):
+            self.assertEqual(timers, [])
+            with self.assertRaises(subprocess.TimeoutExpired) as ctx:
                 job.run(SLEEP, timeout=.01)
+            self.assertEqual(ctx.exception.cmd, SLEEP)
+            if os.name == 'posix':
+                self.assertEqual(ctx.exception.timeout, .01)
+            self.assertFalse(any(t.is_alive() for t in timers))
             job.check()
 
     def test_save_racing_pdf_export(self):

@@ -1,6 +1,7 @@
 """Platform paths, installer integrity and localhost smoke tests."""
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -29,6 +30,19 @@ class DesktopTests(unittest.TestCase):
             self.assertRegex(digest, r'^[a-f0-9]{64}$')
         with self.assertRaises(RuntimeError):
             bootstrap.target('unknown', 'unknown')
+
+    def test_cli_model_and_secret_isolation(self):
+        def fake(args, **opts):
+            self.assertEqual(args[args.index('--model') + 1], 'test-model')
+            self.assertNotIn('OPENCOCONUT_AI_KEY', opts['env'])
+            self.assertTrue(opts['input'].endswith('sample'))
+            self.assertNotIn('sample', args)
+            Path(args[args.index('-o') + 1]).write_text('suggestion', encoding='utf8')
+            return server.sp.CompletedProcess(args, 0)
+        with patch.dict(os.environ, OPENCOCONUT_AI_KEY='test-only'), \
+                patch.object(desktop, 'codex_cli', return_value='codex'), \
+                patch.object(server.sp, 'run', side_effect=fake):
+            self.assertEqual(server.assistant('sample', 'test-model'), 'suggestion')
 
     def test_asset_hash_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bootstrap,'VENDOR',Path(tmp)):

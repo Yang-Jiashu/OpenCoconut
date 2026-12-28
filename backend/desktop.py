@@ -56,4 +56,4 @@ def codex_cli():
         bundled = Path('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
         if bundled.is_file():
             return str(bundled)
-    raise ValueError('未找到 Codex CLI。请安装并登录 Codex，确认终端中可运行 codex，再重启编辑器。')
+    raise ValueError('未找到 Codex CLI。可在「模型设置」选择本地模型或兼容接口，也可安装并登录 Codex 后重启。')

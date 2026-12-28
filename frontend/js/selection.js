@@ -12,7 +12,7 @@
     ask: '回答关于所选内容的问题，不要改写正文。',
     log: '解释编译报错，指出文件、行号和最小修复建议。'
   }
-  let active, down, request = 0, ready = false
+  let active, down, model, request = 0, ready = false
   const hide = () => { popup.hidden = true }
 
   let catalog = {skills:[], venues:[]}, defaultSkill = 'polish'
@@ -125,12 +125,46 @@
 
   function controls() {
     const kind = $('task').value
-    $('ask').disabled = !$('source').value.trim() ||
+    $('ask').disabled = !model || model.needsKey || !$('source').value.trim() ||
       (kind === 'skill:venue-check' && !$('targetVenue').value) ||
       (['edit', 'ask'].includes(kind) && !$('instruction').value.trim())
     $('apply').hidden = !active?.from || review(kind)
-    $('apply').disabled = !ready || !$('answer').value.trim()
+    $('apply').disabled = !model || !ready || !$('answer').value.trim()
   }
+  // Settings may change in a second window while a request is in flight.
+  // Never resend an excerpt automatically, even after a revision mismatch.
+  async function checkModel(ticket, previous = model?.revision) {
+    try {
+      const current = await window.readAISettings()
+      if (ticket !== request || !dialog.open) return false
+      model = current
+      $('aiTarget').textContent = current.target
+      $('ask').textContent = current.provider === 'compatible' && current.name === 'OpenAI 兼容'
+        ? '确认发送' : '发送给 ' + current.name
+      if (!previous || previous === current.revision) return true
+      $('aiState').textContent = '模型设置已更新，请核对发送目标。'
+    } catch (e) {
+      if (ticket !== request || !dialog.open) return false
+      model = null
+      $('aiTarget').textContent = '请打开模型设置'
+      $('ask').textContent = '确认发送'
+      $('aiState').textContent = e.message
+    }
+    ready = false
+    $('answer').value = ''
+    return false
+  }
+  async function refreshModel() {
+    if (!dialog.open) return
+    const ticket = ++request, previous = model?.revision
+    model = null
+    $('aiTarget').textContent = '正在读取模型设置…'
+    $('ask').textContent = '确认发送'
+    controls()
+    await checkModel(ticket, previous)
+    if (ticket === request) controls()
+  }
+  $('aiSettings').addEventListener('close', refreshModel)
   function material() {
     const kind = $('task').value, log = kind === 'log'
     const fix = kind === 'edit' && active?.issue
@@ -166,6 +200,7 @@
     $('task').value = kind
     material()
     dialog.showModal()
+    refreshModel()
     $('instruction').focus()
   }
   // Show exactly what a repair would send and replace. No API call until
@@ -206,16 +241,17 @@
   $('instruction').oninput = $('answer').oninput = controls
   $('closePanel').onclick = () => dialog.close()
   function lock(value) {
-    for (const id of ['task','targetVenue','ask','instruction','answer','apply']) $(id).disabled = value
+    for (const id of ['task','targetVenue','ask','instruction','answer','apply','panelAI']) $(id).disabled = value
   }
   dialog.onclose = () => {
     request++
     lock(false)
-    active = null
+    active = model = null
     diagnostic.textContent = ''
     $('answer').value = $('source').value = ''
   }
   $('ask').onclick = async () => {
+    if (!dialog.open || !model || $('ask').disabled) return
     const ticket = ++request, kind = $('task').value
     const fix = kind === 'edit' && active?.issue
     const prompt = [instructions(kind), $('instruction').value,
@@ -225,11 +261,12 @@
         diagnostic.textContent + '\n源码从第 ' + (active.from.line + 1) + ' 行开始。' :
         '以下为待处理的材料：', $('source').value].join('\n')
     ready = false
+    $('answer').value = ''
     lock(true)
-    $('aiState').textContent = '正在请求 Codex…'
+    $('aiState').textContent = '正在等待 ' + model.name + ' 回复…'
     try {
-      const reply = await api('ai', {prompt})
-      if (ticket !== request) return
+      const reply = await api('ai', {prompt, revision:model.revision})
+      if (ticket !== request || !await checkModel(ticket)) return
       const before = active?.text || ''
       const preserve = !review(kind)
       $('answer').value = preserve
@@ -238,12 +275,20 @@
       ready = true
       $('aiState').textContent = $('apply').hidden ? '已返回，正文未改动' : '核对后再替换，可用 ' + modifier + ' Z 撤销'
     } catch (e) {
-      if (ticket === request) $('aiState').textContent = e.message
+      if (ticket === request && await checkModel(ticket)) $('aiState').textContent = e.message
     } finally {
       if (ticket === request) { lock(false); controls() }
     }
   }
-  $('apply').onclick = () => {
+  $('apply').onclick = async () => {
+    if (!dialog.open || !model || $('apply').disabled) return
+    const ticket = ++request
+    lock(true)
+    const valid = await checkModel(ticket)
+    if (ticket !== request) return
+    lock(false)
+    controls()
+    if (!valid) return
     if (!ready || !active?.from || active.file !== file || active.revision !== revision ||
         (active.issue && active.owner !== project) ||
         cm.getRange(active.from, active.to) !== active.text) {

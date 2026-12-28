@@ -42,7 +42,11 @@ async function api(op, args = {}, upload = null, signal = undefined) {
   if (!r.ok) throw Error('服务已断开，请重新启动')
   if (op === 'build' && r.status === 204) {
     const info = r.headers.get('X-Compile')
-    if (info?.startsWith('{')) args.sync = JSON.parse(info).sync
+    if (info?.startsWith('{')) {
+      const result = JSON.parse(info)
+      args.sync = result.sync
+      args.replay = result.replay
+    }
     return null
   }
   const mime = r.headers.get('Content-Type')
@@ -231,8 +235,11 @@ async function build({force = false, automatic = false, resume = false, refresh 
     }
     compiled = job.version
     const reused = blob === null || blob.info?.reused
-    status((reused ? '已复用 PDF' : '编译成功') + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
-    $('status').title = (blob === null ? 'PDF 未变化，已复用预览。' : '') +
+    const replay = blob?.info?.replay || opts.replay
+    const label = replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
+    status(label + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
+    $('status').title = (replay ? '编译依赖与已编译版本一致，直接复用该版本的完整 PDF 和源码定位。'
+      : blob === null ? 'PDF 未变化，已复用预览。' : '') +
       '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'
   } catch (e) {
     if (current()) {
@@ -327,7 +334,11 @@ cm.on('change', (_, change) => {
     // starting two obsolete TeX processes between adjacent keystrokes.
     const burst = preview.instant && !$('instant').hidden && now - lastInput < 400
     lastInput = now
-    compileTimer = setTimeout(() => build({automatic:true}), burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay)
+    // Undo and redo often restore an already typeset input graph. Coalesce
+    // adjacent changes in this operation without waiting for a typing pause.
+    const history = change.origin === 'undo' || change.origin === 'redo'
+    const wait = history ? 16 : burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay
+    compileTimer = setTimeout(() => build({automatic:true}), wait)
   } else status('已修改 · 待编译')
 })
 cm.on('cursorActivity', () => {

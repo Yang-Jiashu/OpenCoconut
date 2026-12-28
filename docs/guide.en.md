@@ -78,7 +78,10 @@ We imported three arXiv source archives on Apple Silicon running macOS 26.3.1, P
 
 - **Large images.** Two transparent PNGs in Llama 3 contain over 100 million pixels combined. Reusing losslessly encoded image objects reduced median warm build time from 12.02 to 6.02 seconds. Median peak Tectonic RSS fell from about 938 to 273 MiB over three trials per mode. Initial image preparation took about 1.9 seconds. After edits, text and 72 dpi renders matched a full rebuild with the same compatibility settings on all 246 pages across the three reports.
 - **Editing.** Saving new content cancels obsolete builds for the same project. Changes to labels, contents or bibliography trigger normal multi-pass compilation. Visible PDF pages get priority, with nearby pages prepared in the direction of scrolling. A labeled previous frame stays visible during updates and zoom changes. Only nearby file tree rows are mounted.
-- **Reopening.** The service caches up to four projects. Temporary PDFs share a 96 MiB budget with a 32 MiB per-file limit. Auxiliary files and lossless image objects each have a 16 MiB total budget. The browser keeps up to three reduced page snapshots. Restoration requires matching project files and the same PDF identifier. Reopening across a clock-minute boundary triggers a background recheck. The server cache is released on shutdown.
+- **Build dependencies.** After a successful full build, OpenCoconut records the files read by Tectonic. Within the same clock minute, undo, redo or a change to an unused `.tex` file may restore the complete PDF and matching SyncTeX map. File additions, deletions, renames and changes to figures, bibliographies or styles trigger new checks. Original mode skips revision replay.
+- **Cache limits.** Projects and recent revisions share four slots. Temporary PDFs share a 96 MiB budget with a 32 MiB per-file limit. Auxiliary files and lossless image objects each have a 16 MiB total budget. The browser keeps up to three reduced page snapshots. Restoration requires matching project files and the same PDF identifier. Reopening across a clock-minute boundary triggers a background recheck. The server cache is released on shutdown.
+
+**Measured on an Apple M5.** We alternated six title edits per version of the editor using the [16-page InstantGS source](https://arxiv.org/abs/2612.29510), then checked the revised title in each PDF. Reusing the `.brf` file reduced warm builds from two TeX passes to one. The median fell from 1,660 ms on [da37e70](https://github.com/Yang-Jiashu/OpenCoconut/commit/da37e70) to 1,004 ms. All six undo and six redo operations hit the revision cache, with a median of 7.8 ms. Times cover the backend through complete PDF export and exclude saves, HTTP and painting. New inputs, expired or evicted entries and uncertain dependencies require fresh builds.
 
 ### Import and benchmark arXiv reports
 
@@ -86,8 +89,8 @@ Download **TeX Source** from the paper page. Drop the `.tar.gz`, `.tgz` or ZIP o
 
 ```sh
 python3 -X utf8 tools/benchmark.py --archive "2407.21783.tar.gz" --runs 3
-python3 -X utf8 tools/benchmark.py --archive "2612.29510.tar.gz" --proof-page 1 --runs 3
-python3 -X utf8 tools/benchmark.py --pages 20 --runs 7
+python3 -X utf8 tools/benchmark.py --archive "2612.29510.tar.gz" --runs 6 --replay
+python3 -X utf8 tools/benchmark.py --pages 20 --runs 7 --replay
 ```
 
 The first command needs a literal `\title{...}` at the beginning of a line in the main file. Replace the filename with your local archive path. The second command generates a multi-file paper.
@@ -213,9 +216,20 @@ Use an existing, trusted Git clone with a GitHub `origin` and the main `.tex` fi
 
 ## Writing skills
 
-To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sign in and make sure the terminal launching OpenCoconut can find `codex`. Select text in the source or the PDF and click **✦ Skills**. Choose polishing, rewriting, reviewing, LaTeX troubleshooting or a conference checklist. Review the response before clicking **替换选区** (Replace selection). Replacement from the PDF requires a current preview and a unique match in the active source file.
+Open **模型设置** on the home screen, in project tools or in the assistant. The selected model handles all writing skills, questions and error fixes across projects. The initial setting preserves the Codex CLI option.
 
-**Privacy.** The server listens on the local loopback interface. Saving and compiling do not invoke AI. **发送给 Codex** sends the selected content or log, instructions and additional request to Codex and may count against your account usage. Review any confidential text, paths and applicable conference policies first.
+| Service | Configuration |
+| --- | --- |
+| [Ollama](https://docs.ollama.com/api/chat) | Start Ollama locally. Keep `http://127.0.0.1:11434` and enter the name of an installed local model. The default local server needs no key. |
+| [DeepSeek](https://api-docs.deepseek.com/) or [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) | Choose the service. Enter a Chat Completions model ID and your own API key. |
+| Custom OpenAI-compatible endpoint | Enter a base URL, model ID and an optional key. The app appends `/chat/completions`. Remote endpoints require HTTPS. |
+| [Codex CLI](https://developers.openai.com/codex/cli/) | Install and sign in. Leave the model field empty to use its default. |
+
+Select text in the source or the PDF and click **✦ Skills**. Choose polishing, rewriting, reviewing, LaTeX troubleshooting or a conference checklist. Review the response before clicking **替换选区** (Replace selection). Replacement from the PDF requires a current preview and a unique match in the active source file.
+
+**Sending and credentials.** Saving settings, selecting text and compiling never invoke a model. After confirmation the instructions, excerpt or log and extra request go to the displayed destination. Cloud services may charge for usage. Review confidential text and applicable conference policies first.
+
+The app stores service, address and model name locally. A manually entered key lives only in the server process. Reenter it after quitting or switching providers or base URLs. Alternatively, save the target first, set `OPENCOCONUT_AI_KEY` and restart. The environment key stays bound to its initial provider and address. Clearing the key disables automatic loading.
 
 ## Troubleshooting
 

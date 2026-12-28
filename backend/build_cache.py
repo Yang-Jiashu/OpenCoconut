@@ -90,11 +90,31 @@ class BuildCache:
             self._entries.move_to_end(main)
         return entry
 
-    def store(self, main, pdf: Optional[Path], seed: dict, metadata) -> _Entry:
+    def variants(self, main):
+        """Older full builds compete for the same LRU slots as active builds."""
+        return [v for k, v in reversed(self._entries.items())
+                if isinstance(k, tuple) and k[0] == main]
+
+    def activate(self, main, entry):
+        if self._entries.get(main) is not entry:
+            del self._entries[main, entry]
+            current = self._entries.pop(main, None)
+            if current:
+                self._entries[main, current] = current
+            self._entries[main] = entry
+
+    def store(self, main, pdf: Optional[Path], seed: dict, metadata, *, retain=False) -> _Entry:
         """Keep the original build output untouched, even when caching fails."""
         old = self._entries.pop(main, None)
         if old is not None:
-            old._discard_pdf()
+            if retain and old.etag:
+                self._entries[main, old] = old
+            else:
+                old._discard_pdf()
+        if not retain:
+            for variant in self.variants(main):
+                del self._entries[main, variant]
+                variant._discard_pdf()
         if not self._limit:
             return _Entry({}, metadata)
 

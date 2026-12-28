@@ -13,7 +13,7 @@ from typing import NamedTuple, Optional
 
 from .paths import engine_path
 from .build_cache import BuildCache
-from . import tex_compat
+from . import build_graph, tex_compat
 from . import raster
 from . import synctex
 
@@ -22,7 +22,7 @@ _LOCK = threading.Lock()
 _PROOF_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
 _SYNC_LOCK = threading.Lock()
-_AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm')
+_AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm', '.brf')
 _CACHE_LIMIT = 8 * 1024 * 1024
 _cache = BuildCache()
 
@@ -35,6 +35,7 @@ class Build(NamedTuple):
     reused: bool = False
     refresh: bool = False
     sync: Optional[str] = None
+    replay: str = ""
 
 
 class _LastBuild(NamedTuple):
@@ -44,6 +45,7 @@ class _LastBuild(NamedTuple):
     notes: tuple
     strict: bool
     sync: Optional[synctex.Index] = None
+    graph: Optional[build_graph.Graph] = None
 
 
 def sync_map(main: Path, token):
@@ -88,8 +90,7 @@ def _stamp(root):
                         # A directory's membership is represented by its children.
                         # Windows can refresh a stale directory timestamp mid-run.
                         folders.append(entry.path)
-                        if os.name == 'nt':
-                            key = ('dir',)
+                        key = ('dir',)
                     elif os.name == 'nt':
                         # Read size, identity and mtime from the same open handle
                         # as the contents. FindFirstFile metadata can lag a save.
@@ -118,7 +119,7 @@ def _local_dependencies(out, deps):
     if not deps.is_file() or deps.stat().st_size > 1024 * 1024:
         return False
     raw = deps.read_bytes().replace(b'\\', b'/')
-    if b'../' in raw or b' : ' not in raw:
+    if b'../' in raw or b' : ' not in raw or b'/.opencoconut/' in raw.lower():
         return False
     prefix = (out.as_posix() + '/').encode('utf8')
     return all(line.strip().startswith(prefix) for line in raw.splitlines()[1:] if line.strip())
@@ -161,7 +162,12 @@ def _shadow(root, shadow, files, overlay=None):
     budget = 48 * 1024 * 1024
     while folders:
         rel = folders.pop()
-        for source in (root / rel).iterdir():
+        sources = list((root / rel).iterdir())
+        # A flat workspace can exceed the link limit before a single link is
+        # made. Don't create thousands of entries only to tear them all down.
+        if len(sources) + links > 2048 + len(files) + len(overlay or {}) + 1:
+            raise OSError('Too many links for incremental compilation')
+        for source in sources:
             if rel == Path('.') and source.name == '.opencoconut':
                 continue
             dest = shadow / rel / source.name
@@ -226,6 +232,16 @@ def _can_compare(out, main, seed):
                     for p in out.rglob('*') if p.is_file()))
 
 
+def _hidden(main, seed):
+    # Never use a leftover auxiliary file when the previous build didn't
+    # produce one. An old .brf can inject stale page numbers after a nocite.
+    for suffix in _AUX:
+        sidecar = main.with_suffix(suffix).name
+        if Path(sidecar) not in seed:
+            yield '--hide'
+            yield sidecar
+
+
 def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
     # A single pass is conclusive only at a fixed point: ALL auxiliary files,
     # including the newly generated bibliography, must be byte-for-byte equal.
@@ -244,9 +260,7 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
         args = [str(_ENGINE), '--untrusted', '-k']
         if sync:
             args.append('--synctex')
-        if mode == 'clean':
-            for suffix in _AUX:
-                args.extend(['--hide', main.with_suffix(suffix).name])
+        args.extend(_hidden(main, {} if mode == 'clean' else warm))
         if mode != 'clean' or overlay:
             try:
                 cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay)
@@ -287,7 +301,32 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
             warm = seed
             continue
         index = synctex.capture(pdf.with_suffix('.synctex.gz'), cwd) if sync else None
-        return pdf, seed, comparable, index
+        try:
+            rules = build_graph.inputs(main, out, deps) if seed else None
+        except (OSError, ValueError):
+            rules = None
+        return pdf, seed, comparable, index, rules
+
+
+def _replay(main, stamp, minute):
+    """Reuse a full PDF only for a verified input graph, never a partial proof."""
+    if not stamp:
+        return None
+    with _CACHE_LOCK:
+        candidates = [_cache.lookup(main), *_cache.variants(main)]
+    hashes = {}
+    for i, candidate in enumerate(candidates):
+        if not candidate or not candidate.etag:
+            continue
+        info = candidate.metadata
+        if not info.graph or info.strict or info.minute != minute:
+            continue
+        try:
+            if info.graph.matches(info.stamp, stamp, hashes):
+                return candidate, 'revision' if i else 'inputs'
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False) -> Build:
@@ -313,6 +352,22 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     index = previous.metadata.sync
                     return Build(path, previous.etag, previous.metadata.notes, True, refresh,
                                  index.token if index else None)
+        replay = _replay(main, stamp, minute) if previous and not strict else None
+        if replay:
+            entry, reason = replay
+            if stamp != _stamp(main.parent):
+                raise ValueError('项目在编译期间发生变化，请重新编译。')
+            if job:
+                job.check()
+            with _CACHE_LOCK:
+                same = displayed == entry.etag
+                path = None if same else entry.export()
+                if same or path:
+                    _cache.activate(main, entry)
+                    # Bind the original SyncTeX map to this filesystem snapshot.
+                    info = entry.metadata = entry.metadata._replace(stamp=stamp)
+                    return Build(path, entry.etag, info.notes, True, False,
+                                 info.sync.token if info.sync else None, reason)
         overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
         native = overlay.copy()
         if not force and not strict:
@@ -322,7 +377,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
         with tempfile.TemporaryDirectory() as work:
             deadline = time.monotonic() + 600
             try:
-                pdf, seed, comparable, index = _compile(main, warm, probe, deadline, Path(work), overlay, job)
+                pdf, seed, comparable, index, rules = _compile(main, warm, probe, deadline, Path(work), overlay, job)
             except ValueError:
                 if job:
                     job.check()
@@ -331,14 +386,23 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 # An unsupported driver or project can always retry with the original PNGs.
                 retry = Path(work) / 'native'
                 retry.mkdir()
-                pdf, seed, comparable, index = _compile(main, {}, False, deadline, retry, native, job)
+                pdf, seed, comparable, index, rules = _compile(main, {}, False, deadline, retry, native, job)
             if job:
                 job.check()
+            graph = None
+            if not strict and stamp and rules:
+                try:
+                    graph = build_graph.capture(main, rules, stamp, previous.metadata if previous else None)
+                except (OSError, ValueError):
+                    pass  # The optimization must never turn a valid PDF into an error.
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
-            info = _LastBuild(comparable, stamp, minute, notes, strict, index)
+            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph)
             with _CACHE_LOCK:
-                entry = _cache.store(main, pdf if stamp is not None and seed else None, seed, info)
+                retain = bool(graph and previous and previous.metadata.graph
+                              and previous.metadata.minute == minute)
+                entry = _cache.store(main, pdf if stamp is not None and seed else None,
+                                     seed, info, retain=retain)
             return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None)
 
 
@@ -370,6 +434,8 @@ def proof(main, page, *, job, opening=False):
         stamp = _stamp(main.parent)
         if not stamp or (previous and stamp == previous.metadata.stamp):
             return None
+        if previous and _replay(main, stamp, int(time.time() // 60)):
+            return None
         overlay, notes = tex_compat.prepare(main, stamp)
         if previous and notes != previous.metadata.notes:
             return None
@@ -384,7 +450,7 @@ def proof(main, page, *, job, opening=False):
             shadow = _shadow(main.parent, Path(work) / 'in', seed, overlay)
             out = Path(work) / 'out'
             out.mkdir()
-            run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0',
+            run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0', *_hidden(main, seed),
                            '-o', str(out), '--', main.name], cwd=shadow,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.8)
             pdf = out / main.with_suffix('.pdf').name

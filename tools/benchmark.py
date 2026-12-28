@@ -61,10 +61,14 @@ def revise(main, index):
         f'We repeat the experiment on sample {index}.\n', encoding='utf8')
 
 
-def measure(main, page=None):
+def measure(main, page=None, *, record=None):
     start = time.perf_counter()
     if page is None:
-        pdf = compiler.compile_pdf(main)
+        with jobs.register(main) as job:
+            result = compiler.build(main, job=job)
+        pdf = result.path
+        if record is not None:
+            record.append((result.etag, result.replay))
     else:
         with jobs.register(main) as job:
             proof = compiler.proof(main, page, job=job)
@@ -112,6 +116,8 @@ def main():
     mode.add_argument('--archive', type=Path, help='trusted ZIP, .tar.gz or .tgz with a literal title')
     mode.add_argument('--pages', type=int, default=20, help='generated pages (default: 20)')
     parser.add_argument('--runs', type=int, default=3, help='trials per repeated case (default: 3)')
+    parser.add_argument('--replay', action='store_true',
+                        help='also restore the prior and current inputs and check for exact PDF reuse')
     parser.add_argument('--proof-page', type=int, choices=range(1, 13),
                         help='also time the prefix preview alongside each edited build')
     args = parser.parse_args()
@@ -129,19 +135,35 @@ def main():
             def edit(index):
                 revise(source, index)
             print(f'Synthetic paper: {args.pages} pages, {args.runs} trials per repeated case')
-        print(f'First build:      {measure(source):.4f} s', flush=True)
+        if args.replay:
+            edit(0)
+        trace, replays = [], []
+        print(f'First build:      {measure(source, record=trace):.4f} s', flush=True)
         edits, unchanged, proofs = [], [], []
         with ThreadPoolExecutor(max_workers=1) as pool:
             for index in range(1, args.runs + 1):
                 edit(index)
                 if args.proof_page:
                     pending = pool.submit(measure, source, args.proof_page)
-                edits.append(measure(source))
+                previous = trace[-1][0]
+                edits.append(measure(source, record=trace))
                 if args.proof_page:
                     elapsed = pending.result()
                     if elapsed is not None:
                         proofs.append(elapsed)
                 unchanged.append(measure(source))
+                if args.replay:
+                    for number, expected in ((index - 1, previous), (index, trace[-1][0])):
+                        edit(number)
+                        elapsed = measure(source, record=trace)
+                        actual, reason = trace[-1]
+                        if reason == 'revision':
+                            if not actual or actual != expected:
+                                raise ValueError('Replay selected a different PDF.')
+                            replays.append(elapsed * 1000)
+        if args.replay:
+            timing = f'{statistics.median(replays):.2f} ms' if replays else 'no hits'
+            print(f'Revision median:  {timing} ({len(replays)}/{args.runs * 2} hits, undo + redo)')
         if args.proof_page:
             timing = f'{statistics.median(proofs):.4f} s' if proofs else 'skipped'
             print(f'Prefix median:    {timing} ({len(proofs)}/{args.runs} returned)')

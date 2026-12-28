@@ -21,6 +21,7 @@ function viewer(width = 640) {
     }
     addEventListener(){}
     setAttribute(key, value){ this[key] = value }
+    removeAttribute(key){ delete this[key] }
     scrollTo(x, y){ this.scrollLeft = x; this.scrollTop = y }
     appendChild(el) {
       if (el.tag === 'fragment') this.children.push(...el.children)
@@ -63,7 +64,7 @@ function viewer(width = 640) {
       async getPage(n) {
         return {
           getViewport:({scale}) => ({scale, width:500 * scale, height:(heights[n] || 700) * scale}),
-          streamTextContent(){}, cleanup(){},
+          streamTextContent:() => { this.lastTextPage = n }, cleanup(){},
           render({canvasContext}) {
             const job = {n, etag, canvas:canvasContext.canvas, cancel(){ this.cancelled = true }}
             job.promise = new Promise((resolve, reject) => { job.finish = resolve; job.fail = reject })
@@ -171,6 +172,96 @@ test('mixed page sizes preserve a relative position across zoom and a shorter re
   await preview.show(pdf('shorter', 25))
   assert.equal(preview.anchor().index, 24)
   assert.equal(preview.anchor().offset, .25)
+})
+
+test('verified undo and redo swap one complete bitmap, but re-read text from each new document', async () => {
+  const {preview, jobs, pdf, frame, root, errors} = viewer()
+  const node = () => root.children[0]
+  const painted = []
+  for (const tag of ['a','b']) {
+    await preview.show(pdf(tag, 31))
+    await frame()
+    const job = jobs.find(j => j.etag === tag && j.n === 1)
+    job.finish()
+    await frame()
+    painted.push(job.canvas)
+  }
+  assert.equal(preview.cachedPage.canvas, painted[0])
+  for (const i of [0,1,0,1]) {
+    const before = node().children[1]
+    const doc = pdf(i ? 'b' : 'a', 31)
+    doc.info = {replay:'revision'}
+    await preview.show(doc)
+    await frame()
+    const [canvas, layer] = node().children
+    assert.equal(canvas, painted[i])
+    assert.equal(canvas.dataset.documentId, root.dataset.documentId)
+    assert.equal(canvas.dataset.renderId, root.dataset.renderId)
+    assert.equal(canvas.dataset.state, 'ready')
+    assert.equal(canvas['aria-hidden'], undefined)
+    assert.notEqual(layer, before)
+    assert.equal(doc.lastTextPage, 1)
+    assert.equal(preview.cachedPage.canvas, painted[1-i])
+    assert.equal(jobs.filter(j => j.n === 1).length, 2)
+    assert.ok(jobs.reduce((sum,j) => sum + j.canvas.width * j.canvas.height, 0) <= 12_000_000)
+  }
+  assert.deepEqual(errors, [])
+  preview.clear()
+  assert.ok(painted.every(c => c.width === 0))
+})
+
+test('a missing replay flag, wrong tag, scale, aspect ratio or resolution forces a real paint', async () => {
+  for (const mismatch of ['flag','tag','scale','ratio','resolution','density']) {
+    const {preview, jobs, pdf, frame, root} = viewer()
+    for (const tag of ['a','b']) {
+      await preview.show(pdf(tag, 1))
+      await frame()
+      jobs.at(-1).finish()
+      await frame()
+    }
+    const doc = pdf(mismatch === 'tag' ? 'other' : 'a', 1, mismatch === 'ratio' ? {1:500} : {})
+    if (mismatch !== 'flag') doc.info = {replay:'revision'}
+    if (mismatch === 'scale') preview.setZoom(1.25)
+    if (mismatch === 'resolution') jobs[0].canvas.width--
+    if (mismatch === 'density') root.clientHeight = 2500
+    await preview.show(doc)
+    await frame()
+    assert.equal(jobs.length, 3, mismatch)
+    jobs[2].finish()
+    await frame()
+    assert.equal(root.children[0].children[0], jobs[2].canvas)
+    assert.equal(jobs[0].canvas.width, 0)
+  }
+})
+
+test('a different visible page and a cancelled recompile cannot promote an unrelated bitmap', async () => {
+  const {preview, jobs, pdf, frame, jump, root} = viewer()
+  await preview.show(pdf('a', 31))
+  await frame()
+  jobs[0].finish()
+  await frame()
+  await preview.show(pdf('b', 31))
+  await frame()
+  jobs.find(j => j.etag === 'b').finish()
+  await frame()
+  const sheet = await jump(27)
+  jobs.find(j => j.etag === 'b' && j.n === 27).finish()
+  await frame()
+  const undo = pdf('a', 31)
+  undo.info = {replay:'revision'}
+  await preview.show(undo)
+  await frame()
+  const slow = jobs.find(j => j.etag === 'a' && j.n === 27)
+  assert.ok(slow)
+  assert.notEqual(sheet.children[0], jobs[0].canvas)
+  await preview.show(pdf('c', 31))
+  await frame()
+  slow.finish()
+  jobs.find(j => j.etag === 'c' && j.n === 27).finish()
+  await frame()
+  assert.equal(slow.canvas.width, 0)
+  assert.equal(sheet.children[0].dataset.documentId, root.dataset.documentId)
+  assert.equal(preview.cachedPage, null)
 })
 
 test('large high-DPI pages stay within the bitmap budget and release on collapse', async () => {

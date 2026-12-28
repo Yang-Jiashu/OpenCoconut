@@ -1,4 +1,5 @@
 """Short-lived, per-browser-page jobs for the local HTTP compiler."""
+import os
 import re
 import subprocess
 import threading
@@ -11,6 +12,35 @@ _lock = threading.Lock()
 
 class Cancelled(ValueError):
     """A newer edit or build superseded this request."""
+
+
+def _communicate(child, timeout):
+    # POSIX wait(timeout) can sleep up to 50 ms past the child's exit.
+    # Logs go straight to disk, so we can block in waitpid and only wake
+    # a watchdog at the deadline. Keep normal pipe I/O and Windows waits.
+    if (os.name != 'posix' or timeout is None or timeout <= 0
+            or any(stream is not None for stream in (child.stdin, child.stdout, child.stderr))):
+        return child.communicate(timeout=timeout)
+
+    expired = False
+
+    def expire():
+        nonlocal expired
+        if child.poll() is None:
+            expired = True
+            with suppress(OSError):
+                child.kill()
+
+    timer = threading.Timer(timeout, expire)
+    timer.start()
+    try:
+        result = child.communicate()
+    finally:
+        timer.cancel()
+        timer.join()
+    if expired:
+        raise subprocess.TimeoutExpired(child.args, timeout)
+    return result
 
 
 class Job:
@@ -28,8 +58,8 @@ class Job:
             _active.discard(self)
 
     def _cancel(self):
-        # Called under _lock. Only the thread running communicate() reaps the
-        # process. Target our own Tectonic child, never a PID or process group.
+        # Called under _lock. Target our own Tectonic child, never a PID
+        # or process group. The worker finishes the wait and stops its timer.
         if not self._cancelled.is_set():
             self._cancelled.set()
             if self._process is not None:
@@ -51,7 +81,7 @@ class Job:
                     self._process = child
                     # The file may have changed while Popen was starting.
                     self.check()
-                stdout, stderr = child.communicate(timeout=timeout)
+                stdout, stderr = _communicate(child, timeout)
             except BaseException:
                 child.kill()
                 child.wait()

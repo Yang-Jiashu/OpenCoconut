@@ -83,7 +83,7 @@ function editor() {
   run("project = {id:'a',main:'main.tex'}; file = 'main.tex'; old = ''")
   return {run, ui, builds, proofs, shown, preview, tick,
     saves:() => requests.filter(r => r.op === 'save'),
-    edit(value){ text = value; events.change(cm, {origin:'+input'}) },
+    edit(value, origin = '+input'){ text = value; events.change(cm, {origin}) },
     auto(enabled){ ui.auto.checked = enabled; ui.auto.onchange() },
     enter(shiftKey = false){ events.keydown({key:'Enter',ctrlKey:true,shiftKey,preventDefault(){}}) },
     ctrlS(){ events.keydown({key:'s',ctrlKey:true,preventDefault(){}}) },
@@ -396,4 +396,25 @@ test('reused bytes may carry a new source map, and an unavailable map clears the
     await e.tick()
     assert.equal(e.preview.sync,sync)
   }
+})
+
+test('undo and redo request replay promptly, while the auto toggle still wins', async () => {
+  const e = editor()
+  e.edit('a', 'undo')
+  e.edit('b', 'undo')
+  await e.tick(17)
+  assert.equal(e.builds.length, 1)
+  e.builds[0].finish('old', {reused:true, replay:'revision'})
+  await e.tick(1)
+  assert.match(e.ui.status.textContent, /已恢复版本 PDF/)
+  e.edit('c', 'redo')
+  await e.tick(17)
+  assert.equal(e.builds.length, 2)
+  e.builds[1].finish(null, {reused:true, replay:'inputs'})
+  await e.tick(1)
+  assert.match(e.ui.status.textContent, /已复用 PDF/)
+  e.auto(false)
+  e.edit('a', 'undo')
+  await e.tick(500)
+  assert.equal(e.builds.length, 2)
 })

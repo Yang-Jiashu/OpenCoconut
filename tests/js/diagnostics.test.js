@@ -44,14 +44,21 @@ function editor(ai = true) {
   }
   const ctx = {
     document:{createElement:element, addEventListener(){}},
-    window:{addEventListener(){}, showPane:name => panes.push(name)},
+    window:{workspaceTools:{}, addEventListener(){}, showPane:name => panes.push(name)},
     $:id => ui[id] ||= element(), cm, revision:1, loadId:0, modifier:'Ctrl',
     file:'main.tex', project:{files:['main.tex','sections/part.tex','space dir/name.tex']},
     async load(owner, name) { ctx.loadId++; loads.push(name); ctx.file = name },
-    async api(op, {prompt}) { assert.equal(op, 'ai'); sends.push(prompt); return excerpt.replace('badmacro','textit') }
+    config:{provider:'ollama',baseUrl:'http://127.0.0.1:11434',model:'local',revision:'model-one'},
+    async api(op, {prompt,revision,command}) {
+      if (op === 'aiSettings') { assert.equal(command,'get'); return ctx.config }
+      assert.equal(op, 'ai')
+      assert.equal(revision, ctx.config.revision)
+      sends.push(prompt)
+      return excerpt.replace('badmacro','textit')
+    }
   }
   vm.createContext(ctx)
-  if (ai) vm.runInContext(script('selection'), ctx)
+  if (ai) for (const name of ['ai-settings','selection']) vm.runInContext(script(name), ctx)
   vm.runInContext(script('diagnostics'), ctx)
   function render(text) {
     ui.errors.hidden = !text
@@ -100,12 +107,14 @@ test('repair previews only the reported error and three lines, then requires Sen
   const w = editor()
   const [, repair] = w.render(log)
   await repair.onclick()
+  await new Promise(setImmediate)
   assert.equal(w.ui.panel.open, true)
   assert.equal(w.ui.source.value, excerpt)
   assert.equal(w.ui.task.value, 'edit')
   assert.match(w.ui.diagnosticIssue.textContent, /Undefined control sequence/)
   assert.match(w.ui.apply.textContent, /2–4/)
   assert.equal(w.ui.ask.disabled, false)
+  assert.match(w.ui.aiTarget.textContent, /Ollama .*local .*127\.0\.0\.1:11434\/api\/chat/)
   assert.deepEqual(w.sends, [])
   assert.deepEqual(w.changes, [])
   await w.ui.ask.onclick()
@@ -115,7 +124,7 @@ test('repair previews only the reported error and three lines, then requires Sen
   assert.doesNotMatch(w.sends[0], /unrelated|unrecoverable|XeTeX/)
   assert.deepEqual(w.changes, [])
   assert.equal(w.ui.apply.disabled, false)
-  w.ui.apply.onclick()
+  await w.ui.apply.onclick()
   assert.deepEqual(w.changes, [[excerpt.replace('badmacro','textit'),1,3,'ai']])
   assert.equal(w.ui.panel.open, false)
 })
@@ -133,11 +142,31 @@ test('late navigation, edits and stale suggestions cannot change another file', 
   for (const invalidate of [w => w.ctx.revision++, w => w.ctx.project = {}, w => w.lines[2] = 'new text']) {
     const w = editor()
     await w.render(log)[1].onclick()
+    await new Promise(setImmediate)
     await w.ui.ask.onclick()
     invalidate(w)
-    w.ui.apply.onclick()
+    await w.ui.apply.onclick()
     assert.deepEqual(w.changes, [])
     assert.match(w.ui.aiState.textContent, /已变化/)
+  }
+})
+
+test('repair discards a late reply or a pending replacement after another window changes models', async () => {
+  for (const switchDuringSend of [true,false]) {
+    const w = editor()
+    await w.render(log)[1].onclick()
+    await new Promise(setImmediate)
+    const sent = w.ui.ask.onclick()
+    if (!switchDuringSend) await sent
+    w.ctx.config = {provider:'codex',baseUrl:'',model:'new',revision:'model-two'}
+    await sent
+    if (!switchDuringSend) await w.ui.apply.onclick()
+    assert.equal(w.sends.length, 1)
+    assert.equal(w.ui.answer.value, '')
+    assert.equal(w.ui.apply.disabled, true)
+    assert.match(w.ui.aiState.textContent, /请核对发送目标/)
+    assert.equal(w.ui.aiTarget.textContent, 'Codex CLI · new')
+    assert.deepEqual(w.changes, [])
   }
 })
 

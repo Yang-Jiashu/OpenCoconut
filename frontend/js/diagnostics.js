@@ -124,7 +124,7 @@
       actions.append(goto)
       if (window.reviewCompileFix) {
         const repair = button('✦ AI 修复建议', () => jump(issue, true))
-        repair.title = '预览报错及附近源码，确认后发送给 Codex'
+        repair.title = '预览报错及附近源码，确认后发送给所选模型'
         actions.append(repair)
       }
       if (issue === hits[0]) actions.append(toggle)
