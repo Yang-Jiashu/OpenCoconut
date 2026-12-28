@@ -1,0 +1,74 @@
+main.tree-open {grid-template-columns:clamp(226px,18vw,278px) minmax(0,1fr) minmax(0,1fr)}
+#treeToggle[aria-expanded=true] {color:var(--accent);background:#e7f8f2;border-color:#c2e5da}
+#sidebar {
+  min-width:0;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  background:#f9fbfc;
+  font-size:13px;
+}
+#sidebar.dragging {outline:2px dashed var(--accent);outline-offset:-5px;background:#e6faf2}
+#sidebar svg {width:16px;height:16px;flex:none}
+#sidebar button:where(:not(#treeConfirm,#treeCancel)) {border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px;border-radius:6px}
+#sidebar button:where(:not(#treeConfirm,#treeCancel)):not(:disabled):hover {background:#e5edf1;color:#163648}
+#sidebar button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.tree-head,.tree-tools,label.tree-search,.tree-row,#treeBin summary {display:flex;align-items:center}
+.tree-head {min-height:52px;border-bottom:1px solid var(--line);padding:0 10px 0 15px;gap:5px}
+.tree-head strong {font-size:14px}
+.tree-head button,label.tree-search,.tree-row>button:not(.tree-label) {color:var(--muted)}
+.tree-count {font-size:12px;color:var(--muted);padding:1px 6px;background:#eaf0f4;border-radius:5px}
+.tree-tools {margin:11px 11px 9px;gap:4px}
+#sidebar .tree-tools button {flex:1;gap:4px;border:1px solid var(--line);background:white;font-size:12px}
+#sidebar .tree-tools svg {color:var(--accent)}
+label.tree-search {margin:0 11px 7px;border:1px solid var(--line);padding:0 8px;gap:6px;background:white;border-radius:7px}
+label.tree-search input {min-width:0;flex:1;padding:5px 0;border:0;outline:none;background:transparent;color:var(--ink)}
+label.tree-search:focus-within {border-color:var(--accent)}
+#treeRows,#treeTrash {overflow:auto;overscroll-behavior:contain;padding:2px 6px 10px}
+#treeRows {flex:1;min-height:60px}
+.tree-row {padding-right:2px;border-radius:6px}
+.tree-row:hover,.tree-row:focus-within {background:#edf2f5}
+.tree-row.active {background:#d9f3ea;color:#08614c}
+.tree-row.target {font-weight:550}
+#sidebar button.tree-label {border-radius:6px;text-align:left;justify-content:flex-start;flex:1;min-width:0;padding:6px 5px 6px var(--indent,6px)}
+#sidebar button.tree-label:hover {background:transparent;color:inherit}
+.tree-label span,#treeTrash span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree-label svg {color:#50728c}
+.tree-label .tree-folder {color:#b17830}
+.tree-label .tree-image {color:#7864b2}
+.tree-label .tree-text {color:var(--accent)}
+#sidebar .tree-label .tree-arrow {width:10px;height:10px;margin-right:-3px}
+.tree-label[aria-expanded=true] .tree-arrow {transform:rotate(90deg)}
+.tree-label small {font-size:11px;color:var(--accent)}
+.tree-label:not([aria-expanded]) {margin-left:13px}
+#sidebar .tree-row .tree-danger:hover {color:#ac422e;background:#fae6e1}
+@media(hover:hover) {
+  #sidebar .tree-row:not(:hover):not(:focus-within) .tree-action {width:0;padding:0;overflow:hidden}
+}
+#treeNotice,.tree-empty {font-size:12px;color:var(--muted);padding:8px 12px;overflow-wrap:anywhere;white-space:pre-line}
+#treeNotice {max-height:90px;overflow:auto}
+#treeNotice:empty {display:none}
+#treeNotice.problem,#treeError {color:#aa3c29}
+#treeBin {border-top:1px solid var(--line)}
+#treeBin summary {list-style:none;padding:11px 14px;gap:8px;cursor:pointer;color:var(--muted)}
+#treeBin summary::-webkit-details-marker {display:none}
+#treeBin[open] summary>svg:last-child {transform:rotate(90deg)}
+#treeTrash {max-height:25vh}
+#treeTrash .tree-row {padding-left:9px;gap:6px}
+#treeTrash span {flex:1}
+#treeTrash button {color:var(--accent);font-size:12px}
+#treeDialog {width:min(440px,92vw)}
+#treeDialog label {display:block;font-size:13px;margin-top:15px;color:var(--muted)}
+#treeDialog input,#treeDialog select {display:block;width:100%;margin:5px 0;color:var(--ink);font-size:14px}
+#treeHint,#treeError {white-space:pre-line;overflow-wrap:anywhere;max-height:26vh;overflow:auto;font-size:13px}
+#treeHint {color:var(--muted)}
+#treeDialog button.destructive {background:#b53f2c}
+@media(max-width:1199px) {
+  main.tree-open section>nav {padding:0 10px;gap:7px}
+  main.tree-open #files {min-width:60px;flex:1}
+}
+@media(max-width:1119px) {
+  main.tree-open {grid-template-columns:minmax(0,1fr) minmax(0,1fr);position:relative}
+  #sidebar {position:absolute;inset:0 auto 0 0;width:min(278px,92vw);z-index:16;box-shadow:5px 0 20px #10293926}
+}
+#treeDialog #unpack{display:inline;width:auto;margin:0 5px 0 0}

@@ -11,3 +11,8 @@ __pycache__/
 !示例/main.tex
 *.bib
 .env*
+*.zip
+.openoverleaf-trash/
+示例/figures/
+output/playwright/
+.playwright-cli/

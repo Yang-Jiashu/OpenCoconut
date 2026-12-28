@@ -1,4 +1,11 @@
 import json
+import os
+import threading
+from urllib.parse import unquote
+from figures import import_figure, list_figures, resolve_figure
+from compiler import compile_pdf
+from package import import_zip, export_zip, project_root, add_bundle
+import workspace
 import mimetypes
 import secrets
 import shutil
@@ -10,21 +17,47 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe()
-assets = {'cm.js','codemirror.min.css','stex.js','worker.js','pdf.min.js','app.js','style.css'}
+assets = {'cm.js','codemirror.min.css','stex.js','worker.js','pdf.min.js','app.js','style.css',
+          'preview.js','preview.css','figures.js','selection.js','files.js','files.css','editor.js'}
 projects = {}
+file_lock = threading.Lock()
+
+
+STATE = Path.home() / 'Library/Application Support/OpenOverleaf/last.json'
 
 
 def project(main):
+    main = main.resolve(strict=True)
+    if main.suffix.lower() != '.tex' or not workspace.editable(main):
+        raise ValueError('请选择项目目录下的主 .tex 文件（最多 8 MiB）')
+    if main.parent in {Path.home(), Path.home()/'Desktop', Path.home()/'Downloads',
+                       Path.home()/'Documents', Path('/'), BASE}:
+        raise ValueError('请将论文与相关材料放在单独的项目文件夹中')
     key = secrets.token_hex(16)
-    root = main.parent
-    files = {str(p.relative_to(root)): p for p in root.rglob('*')
-             if p.suffix.lower() in {'.tex','.bib','.cls','.sty','.bst'}
-             and p.is_file() and p.resolve() == p
-             and not any(i.startswith('.') for i in p.relative_to(root).parts)}
+    files = workspace.tree(main)['editable']
     if main.name not in files:
-        raise ValueError('请选择项目目录下的主 .tex 文件')
-    projects[key] = main, files
-    return dict(id=key, files=sorted(files), main=main.name, title=root.name)
+        raise ValueError('请选择非隐藏的主文件')
+    projects[key] = main
+    return dict(id=key, files=files, main=main.name, title=main.parent.name)
+
+
+def startup():
+    if STATE.is_file():
+        try:
+            last = json.loads(STATE.read_text())
+            main = Path(last['main'])
+            saved_root = Path(last.get('root', main.parent))
+            if saved_root in main.parents and saved_root.parent == Path.home() / 'OpenOverleaf Projects':
+                from package import _import_roots
+                _import_roots[main] = saved_root
+            return project(main)
+        except (ValueError, KeyError, OSError, TypeError):
+            pass
+    demo = Path.home() / 'OpenOverleaf Projects/示例/main.tex'
+    demo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not demo.exists():
+        shutil.copyfile(BASE/'示例/main.tex', demo)
+    return project(demo)
 
 
 def assistant(prompt):
@@ -43,46 +76,80 @@ def assistant(prompt):
 def action(data):
     op = data['op']
     if op == 'demo':
-        return project(BASE/'示例/main.tex')
+        return startup()
     if op == 'open':
         choice = sp.run(['osascript','-e','POSIX path of (choose file with prompt "选择论文主文件" of type {"tex"})'],
                         capture_output=True, text=True)
         return project(Path(choice.stdout.strip()).resolve()) if not choice.returncode else None
     if op == 'ai':
         return assistant(data['prompt'])
-    main, files = projects[data['id']]
+    main = projects[data['id']]
+    if op == 'remember':
+        STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        STATE.write_text(json.dumps(dict(main=str(main), root=str(project_root(main)))))
+        return True
+    if op == 'tree':
+        return workspace.tree(main)
+    if op == 'manage':
+        with file_lock:
+            return workspace.manage(main, data)
+    if op == 'export':
+        with file_lock:
+            return export_zip(main)
     if op == 'build':
-        with tempfile.TemporaryDirectory() as folder:
-            run = sp.run([str(BASE/'engine'),'--untrusted','-o',folder,main.name],
-                         cwd=main.parent, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=600)
-            pdf = Path(folder)/main.with_suffix('.pdf').name
-            if run.returncode or not pdf.exists():
-                raise ValueError(run.stdout.decode(errors='replace')[-10000:])
-            return pdf.read_bytes()
-    path = files[data['file']]
-    if path.resolve() != path:
-        raise ValueError('文件路径已变化')
-    with path.open('r+' if op == 'save' else 'r',encoding='utf8',newline='') as f:
-        old = f.read()
-        if op == 'save':
-            if old != data['old']:
-                raise ValueError('磁盘文件已变化，已暂停保存。请复制编辑内容后重新打开文件。')
-            f.seek(0)
-            f.write(data['text'])
-            f.truncate()
-            return True
-        return old
+        return compile_pdf(main)
+    if op == 'figures':
+        return list_figures(main)
+    if op == 'figure':
+        return resolve_figure(main, data['path'])
+    if op not in ('read', 'save'):
+        raise ValueError('未知操作')
+    with file_lock:
+        path = workspace.location(main, data['file'])
+        if not workspace.editable(path):
+            raise ValueError('请选择 8 MiB 以内的 UTF-8 文本文件')
+        with path.open('r', encoding='utf8', newline='') as f:
+            old = f.read()
+        if op == 'read':
+            return old
+        if old != data['old']:
+            raise ValueError('磁盘文件已变化，已暂停保存。请复制编辑内容后重新打开文件。')
+        if len(data['text'].encode('utf8')) > workspace.MAX_TEXT:
+            raise ValueError('单个文本文件不能超过 8 MiB')
+        if old != data['text']:
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.openoverleaf-',
+                                             delete=False) as tmp:
+                try:
+                    tmp.write(data['text'].encode('utf8'))
+                    tmp.close()
+                    shutil.copymode(path, tmp.name)
+                    os.replace(tmp.name, path)
+                finally:
+                    Path(tmp.name).unlink(missing_ok=True)
+        return True
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, body, mime):
+    def headers_for(self, size, mime):
         self.send_response(200)
         self.send_header('Content-Type', mime)
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
-        self.send_header('Content-Length',str(len(body)))
+        self.send_header('Content-Length',str(size))
         self.end_headers()
+
+    def reply(self, body, mime):
+        self.headers_for(len(body), mime)
         self.wfile.write(body)
+
+    def send_path(self, path, temporary):
+        try:
+            with path.open('rb') as f:
+                self.headers_for(os.fstat(f.fileno()).st_size, mimetypes.guess_type(path)[0])
+                shutil.copyfileobj(f, self.wfile, length=128 * 1024)
+        finally:
+            if temporary:
+                path.unlink(missing_ok=True)
 
     def do_GET(self):
         if self.headers.get('Host') != host:
@@ -98,10 +165,30 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host') != host or self.headers.get('X-Session') != TOKEN:
             return self.send_error(403)
         try:
-            value = action(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            if isinstance(value, bytes):
-                return self.reply(value,'application/pdf')
+            size = int(self.headers['Content-Length'])
+            if self.path in ('/upload', '/import', '/file', '/bundle'):
+                name = unquote(self.headers['X-Filename'])
+                if self.path == '/import':
+                    value = project(import_zip(name, self.rfile, size))
+                else:
+                    main = projects[self.headers['X-Project']]
+                    with file_lock:
+                        if self.path == '/bundle':
+                            folder = unquote(self.headers.get('X-Folder', ''))
+                            value = add_bundle(main, folder, name, self.rfile, size)
+                        else:
+                            fn = import_figure if self.path == '/upload' else workspace.upload
+                            value = fn(main, name, self.rfile, size)
+            else:
+                if not 0 < size <= 32 * 1024 * 1024:
+                    raise ValueError('文本请求过大')
+                data = json.loads(self.rfile.read(size))
+                value = action(data)
+                if isinstance(value, Path):
+                    return self.send_path(value, data['op'] in ('build', 'export'))
             response = dict(value=value)
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except Exception as exc:
             response = dict(error=str(exc))
         self.reply(json.dumps(response).encode(),'application/json')
