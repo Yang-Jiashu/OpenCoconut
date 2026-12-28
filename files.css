@@ -23,7 +23,8 @@ label.tree-search {margin:0 11px 7px;border:1px solid var(--line);padding:0 8px;
 label.tree-search input {min-width:0;flex:1;padding:5px 0;border:0;outline:none;background:transparent;color:var(--ink)}
 label.tree-search:focus-within {border-color:var(--accent)}
 #treeRows,#treeTrash {overflow:auto;overscroll-behavior:contain;padding:2px 6px 10px}
-#treeRows {flex:1;min-height:60px}
+#treeRows {flex:1;min-height:60px;overflow-anchor:none}
+#treeWindow>.tree-row {height:32px}
 .tree-row {padding-right:2px;border-radius:6px}
 .tree-row:hover,.tree-row:focus-within {background:#edf2f5}
 .tree-row.active {background:#d9f3ea;color:#08614c}

@@ -78,15 +78,15 @@
 </dialog>
 <dialog id="imports">
   <nav><strong>导入项目</strong><i></i><button data-close aria-label="关闭">×</button></nav>
-  <p>支持拖入 ZIP、单个 .tex 或整个项目文件夹。</p>
+  <p>可拖入项目压缩包、单个 .tex 或整个文件夹。支持 arXiv 的 .tar.gz 和 .tgz 源码包。</p>
   <div class="importGrid">
-    <button id="importZip"><b>ZIP 压缩包</b><small>保留原有目录和素材</small></button>
+    <button id="importZip"><b>项目压缩包</b><small>ZIP · .tar.gz · .tgz</small></button>
     <button id="importFolder"><b>项目文件夹</b><small>复制所有非隐藏文件</small></button>
     <button id="importTex"><b>单个 .tex</b><small>复制为独立项目</small></button>
   </div>
   <p>以上操作会在 <code>~/OpenOverleaf Projects/</code> 创建副本。</p>
   <button id="openFile">直接打开本地主文件…</button><p>直接打开会在原目录中编辑和保存。</p>
-  <input type="file" id="zipPicker" accept=".zip" hidden>
+  <input type="file" id="zipPicker" accept=".zip,.tar.gz,.tgz" hidden>
   <input type="file" id="texPicker" accept=".tex" hidden>
   <input type="file" id="folderPicker" webkitdirectory multiple hidden>
   <div id="importState" role="status"></div>
@@ -124,7 +124,8 @@
   </section>
   <section id="previewPane">
     <nav>
-      <b id="status" role="status">正在启动</b><i></i>
+      <b id="status" role="status">正在启动</b>
+      <button id="profile" aria-haspopup="dialog" title="查看排版兼容设置" hidden>兼容排版</button><i></i>
       <div class="zoom"><button id="minus" aria-label="缩小">−</button><button id="zoom" title="重置 PDF 缩放">100%</button><button id="plus" aria-label="放大">＋</button></div>
       <a id="download" hidden>下载 PDF</a>
     </nav>
@@ -132,6 +133,13 @@
     <pre id="errors" hidden></pre>
   </section>
 </main>
+<dialog id="profileDialog">
+  <nav><strong>排版兼容设置</strong><i></i><button type="button" data-close aria-label="关闭">×</button></nav>
+  <p>为让本地 XeTeX 读取这份源码包，兼容模式只调整临时编译副本。项目文件与导出的源码保持原样。字体、分页和原稿可能有差异。</p>
+  <ul id="profileNotes"></ul>
+  <p>原始模式会直接使用项目中的排版指令。依赖 pdfTeX 的文档可能报错，请核对参考文献和图表。</p>
+  <div class="row"><i></i><button class="primary" id="toggleProfile">使用原始模式重编</button></div>
+</dialog>
 <div id="selection" role="dialog" aria-label="选区操作" hidden>
   <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
   <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button data-action="default">✦ Skills</button></div>

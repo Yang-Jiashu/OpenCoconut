@@ -1,6 +1,8 @@
-"""ZIP round trips and rejection cases using only synthetic projects."""
+"""Archive round trips and rejection cases using only synthetic projects."""
 
+import gzip
 import os
+import tarfile
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,7 +28,23 @@ def unpack(entries, filename='test.zip'):
     return package.import_zip(filename, BytesIO(data), len(data))
 
 
-class ZipTests(TestCase):
+def tar_bundle(entries):
+    data = BytesIO()
+    with tarfile.open(fileobj=data, mode='w:gz') as archive:
+        for name, value in entries:
+            info = name if isinstance(name, tarfile.TarInfo) else tarfile.TarInfo(name)
+            if info.name.endswith('/'):
+                info.type = tarfile.DIRTYPE
+            info.size = len(value)
+            archive.addfile(info, BytesIO(value))
+    return data.getvalue()
+
+
+def unpack_tar(data, filename='source.tar.gz'):
+    return package.import_zip(filename, BytesIO(data), len(data))
+
+
+class ArchiveTests(TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -36,6 +54,83 @@ class ZipTests(TestCase):
                       mock.patch.dict(package._import_roots, clear=True)]:
             patch.start()
             self.addCleanup(patch.stop)
+
+    def test_tar_project_and_export(self):
+        script = tarfile.TarInfo('paper/scripts/convert.sh')
+        script.mode = 0o755
+        entries = [('./', b''), ('paper/', b''), ('paper/empty/', b''),
+                   ('paper/main.tex', b'% no document'), ('paper/src/article.tex', TEX),
+                   ('paper/.git/config', b'ignored'), ('paper/fig/图.pdf', b'%PDF'),
+                   (script, b'test'), ('paper/'+ 'long-'*22 + '.bib', b'refs')]
+        body = tar_bundle(entries)
+        main = unpack_tar(body)
+        self.assertEqual(main, self.projects/'source/src/article.tex')
+        self.assertEqual(main.read_bytes(), TEX)
+        self.assertEqual(unpack_tar(body, 'source.TGZ'), self.projects/'source (2)/src/article.tex')
+        self.assertFalse((self.projects/'source/.git').exists())
+        if os.name != 'nt':
+            self.assertFalse((self.projects/'source/scripts/convert.sh').stat().st_mode & 0o111)
+        out = package.export_zip(main)
+        self.addCleanup(out.unlink)
+        with ZipFile(out) as z:
+            self.assertIn('empty/', z.namelist())
+            self.assertEqual(z.read('fig/图.pdf'), b'%PDF')
+            self.assertEqual(z.read('long-'*22 + '.bib'), b'refs')
+
+    def test_tar_rejects_special_entries_and_traversal(self):
+        bad = ['/absolute', '../other.tex', 'dir/../../sibling', '..\\other.tex', 'C:/file.tex',
+               '.hidden/../hidden', 'main.tex', 'main.tex/child', 'x/'*65 + 'part.tex']
+        for kind in [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE, tarfile.CHRTYPE,
+                     tarfile.BLKTYPE, tarfile.GNUTYPE_SPARSE]:
+            special = tarfile.TarInfo('.hidden/link')
+            special.type = kind
+            special.linkname = 'main.tex'
+            bad.append(special)
+        for name in bad:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                unpack_tar(tar_bundle([('main.tex', TEX), (name, b'')]))
+        self.assertFalse(self.projects.exists() and list(self.projects.iterdir()))
+
+    def test_tar_limits_truncation_and_cleanup(self):
+        body = tar_bundle([('main.tex', TEX), ('.hidden', b'abcdef')])
+        for attr, limit in [('MAX_ENTRIES', 1), ('MAX_ZIP_BYTES', 2),
+                            ('MAX_EXPANDED_BYTES', len(TEX)), ('MAX_TEXT', 1)]:
+            with mock.patch.object(package, attr, limit), self.assertRaises(ValueError):
+                unpack_tar(body)
+        with mock.patch.object(package, '_MAX_TAR_OVERHEAD', 512), \
+                mock.patch.object(package, 'MAX_EXPANDED_BYTES', 512), self.assertRaises(ValueError):
+            unpack_tar(body)
+        huge = tarfile.TarInfo('main.tex')
+        huge.pax_headers = {'comment':'X'*70000}
+        for item in [body[:-1], body + body, gzip.compress(gzip.decompress(body)[:1024]),
+                     tar_bundle([(huge, TEX)]), tar_bundle([('readme.txt', b'no tex')]),
+                     b'invalid', bundle({'main.tex': TEX})]:
+            with self.assertRaises(ValueError):
+                unpack_tar(item)
+        with self.assertRaises(ValueError):
+            unpack_tar(body, '../foo.tar.gz')
+        self.assertFalse(self.projects.exists() and list(self.projects.iterdir()))
+
+    def test_tar_chunked_upload_and_binary_integrity(self):
+        class BoundedStream(BytesIO):
+            def read(self, size=-1):
+                if size < 0 or size > package._CHUNK:
+                    raise AssertionError('Expected a bounded request read')
+                return super().read(size)
+
+        image = os.urandom(package._CHUNK + 1)
+        body = tar_bundle([('main.tex', TEX), ('fig/chart.pdf', image)])
+        main = package.import_zip('example.tgz', BoundedStream(body), len(body))
+        self.assertEqual((main.parent/'fig/chart.pdf').read_bytes(), image)
+        with self.assertRaises(ValueError):
+            package.import_zip('example.tgz', BoundedStream(body), len(body) + 1)
+
+    def test_tar_not_accepted_as_zip_dependency(self):
+        main = unpack({'main.tex': TEX})
+        body = tar_bundle([('extra.sty', b'example')])
+        with self.assertRaises(ValueError):
+            package.add_bundle(main, '', 'extra.tgz', BytesIO(body), len(body))
+        self.assertEqual(list(main.parent.iterdir()), [main])
 
     def test_roundtrip_and_dedup(self):
         script = ZipInfo('wrapper/scripts/run.sh')

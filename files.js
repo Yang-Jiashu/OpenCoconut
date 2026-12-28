@@ -27,7 +27,7 @@
       <button id="treeMkdir" title="新建文件夹">${icon('mkdir')}文件夹</button>
       <button id="treeUpload" title="上传文件，也可拖到文件栏">${icon('upload')}上传</button></div>
     <label class="tree-search">${icon('search')}<input id="treeQuery" type="search" placeholder="搜索文件名或路径" aria-label="搜索项目文件"></label>
-    <div id="treeRows"></div>
+    <div id="treeRows"><div id="treeWindow"></div></div>
     <div id="treeNotice" role="status"></div>
     <details id="treeBin"><summary>${icon('trash')}回收站<span class="tree-count" id="trashCount"></span><i></i>${icon('arrow')}</summary><div id="treeTrash"></div></details>
     <input hidden type="file" multiple id="treePicker">
@@ -49,7 +49,12 @@
   const picture = path => /\.(pdf|png|jpe?g)$/i.test(path)
   const collator = new Intl.Collator('zh', {numeric:true, sensitivity:'base'})
   const expanded = new Set()
-  let tree, treeProject, request = 0, target = '', current, operation
+  const scroller = $('treeRows'), viewport = $('treeWindow')
+  const groups = new Map(), visible = new Map()
+  const rowHeight = 32, overscan = 8
+  let tree, treeProject, request = 0, target = '', current, operation, editable
+  let entries = [], filter = '', filterFrame = 0, scrollFrame = 0, pendingSelection
+  let first = 0, last = 0, unfilteredTop = 0, unfilteredFile
 
   function notice(message = '', error = false) {
     $('treeNotice').textContent = message
@@ -60,33 +65,73 @@
     for (; dir; dir = parent(dir)) expanded.add(dir)
   }
 
+  // Build the sorted folder index once per directory listing, never per keystroke.
+  function indexTree() {
+    editable = new Set(tree.editable || project.files)
+    groups.clear()
+    function add(path, dir) {
+      const folder = parent(path)
+      if (!groups.has(folder)) groups.set(folder, [])
+      groups.get(folder).push({path, dir, key:path.toLowerCase(), depth:path.split('/').length - 1})
+    }
+    for (const path of tree.dirs) add(path, true)
+    for (const path of tree.files) add(path, false)
+    for (const children of groups.values()) {
+      children.sort((a,b) => b.dir - a.dir || collator.compare(a.key,b.key))
+    }
+    $('treeCount').textContent = tree.files.length
+  }
+
   window.refreshTree = async listing => {
     if (!project) return
-    const seq = ++request, id = project.id
-    if (treeProject !== id) {
-      treeProject = id
-      tree = current = null
-      search.value = ''
+    const owner = project, switched = treeProject !== owner
+    // load() also calls refreshTree on simple tab changes. Other calls (e.g.
+    // inserting a figure) still retrieve assets, even if file names look unchanged.
+    if (!switched && !listing && tree && current !== file) {
+      current = file
+      target = parent(file)
+      reveal(target)
+      if (!visible.has(file)) {
+        search.value = ''
+        render()
+      }
+      showRow(file)
+      return
+    }
+    const seq = ++request
+    if (switched) {
+      treeProject = owner
+      tree = current = pendingSelection = null
+      search.value = filter = target = ''
       expanded.clear()
+      groups.clear()
+      visible.clear()
+      entries = []
+      first = last = 0
       $('treeBin').open = false
-      $('treeRows').replaceChildren()
+      viewport.replaceChildren()
+      viewport.style.paddingBlock = ''
+      scroller.scrollTop = 0
       $('treeTrash').replaceChildren()
       notice()
     }
     try {
       const result = listing || await api('tree')
-      if (id !== project?.id || seq !== request) return
+      if (owner !== project || seq !== request) return
       tree = result
-      if (current !== file) {
+      const changed = current !== file
+      if (changed) {
         current = file
         target = parent(file)
         reveal(target)
       }
       if (!tree.dirs.includes(target)) target = ''
+      indexTree()
       render()
       renderTrash()
+      if (changed) showRow(file)
     } catch (e) {
-      if (seq === request) notice(e.message, true)
+      if (seq === request && owner === project) notice(e.message, true)
     }
   }
 
@@ -100,84 +145,144 @@
     return button
   }
 
+  function createRow({path, dir, depth}) {
+    const row = document.createElement('div')
+    row.className = 'tree-row'
+    row.dataset.path = path
+    row.style.setProperty('--indent', (6 + Math.min(depth, 8) * 13) + 'px')
+    const label = document.createElement('button')
+    label.className = 'tree-label'
+    label.title = path
+    label.innerHTML = dir ? icon('arrow') + icon('folder')
+      : icon(picture(path) ? 'image' : editable.has(path) ? 'text' : 'file')
+    const text = document.createElement('span')
+    text.textContent = basename(path)
+    label.append(text)
+    if (dir) label.setAttribute('aria-expanded', Boolean(filter || expanded.has(path)))
+    if (path === project.main) {
+      const badge = document.createElement('small')
+      badge.textContent = '主文件'
+      label.append(badge)
+    }
+    label.onclick = async () => {
+      notice()
+      if (dir) {
+        target = path
+        if (filter) { search.value = ''; reveal(path) }
+        else if (expanded.has(path)) { expanded.delete(path); target = parent(path) }
+        else expanded.add(path)
+        render()
+        showRow(path, true)
+        return
+      }
+      if (cm.getOption('readOnly')) return
+      try {
+        if (picture(path)) await openFigure(null, path)
+        else if (editable.has(path)) {
+          if (file !== path) await load(project, path)
+          window.showPane('sourcePane')
+          cm.focus()
+        } else notice('此文件只能管理，无法在文本编辑器中打开。')
+      } catch (e) { notice(e.message, true) }
+    }
+    row.append(label)
+    if (!contains(path, project.main)) {
+      row.append(actionButton(path, 'rename', '重命名'), actionButton(path, 'trash', '移至回收站'))
+    }
+    return row
+  }
+
   function render() {
-    if (!tree) return
-    $('treeCount').textContent = tree.files.length
-    const query = search.value.trim().toLowerCase()
-    const groups = new Map(), editable = new Set(project.files)
-    function add(path, dir) {
-      const folder = parent(path)
-      if (!groups.has(folder)) groups.set(folder, [])
-      groups.get(folder).push({path, dir})
+    if (!tree || project !== treeProject) return
+    const previous = filter
+    filter = search.value.trim().toLowerCase()
+    if (filter && !previous) {
+      unfilteredTop = scroller.scrollTop
+      unfilteredFile = file
     }
-    const dirs = new Set()
-    for (const path of tree.files) {
-      if (query && !path.toLowerCase().includes(query)) continue
-      add(path, false)
-      for (let d = parent(path); d; d = parent(d)) dirs.add(d)
-    }
-    for (const path of tree.dirs) {
-      if (query && !path.toLowerCase().includes(query)) continue
-      for (let d = path; d; d = parent(d)) dirs.add(d)
-    }
-    for (const d of dirs) add(d, true)
-    const list = document.createDocumentFragment()
-    function rows(folder, depth) {
-      const children = groups.get(folder) || []
-      children.sort((a, b) => b.dir - a.dir || collator.compare(a.path, b.path))
-      for (const {path, dir} of children) {
-        const row = document.createElement('div')
-        row.className = 'tree-row'
-        row.dataset.path = path
-        row.classList.toggle('active', file === path)
-        row.classList.toggle('target', dir && path === target)
-        row.style.setProperty('--indent', (6 + depth * 13) + 'px')
-        const label = document.createElement('button')
-        label.className = 'tree-label'
-        label.title = path
-        label.innerHTML = dir ? icon('arrow') + icon('folder')
-          : icon(picture(path) ? 'image' : editable.has(path) ? 'text' : 'file')
-        const text = document.createElement('span')
-        text.textContent = basename(path)
-        label.append(text)
-        const open = query || expanded.has(path)
-        if (dir) label.setAttribute('aria-expanded', Boolean(open))
-        if (path === project.main) {
-          const badge = document.createElement('small')
-          badge.textContent = '主文件'
-          label.append(badge)
-        }
-        label.onclick = async () => {
-          notice()
-          if (dir) {
-            target = path
-            if (query) { search.value = ''; reveal(path) }
-            else if (open) { expanded.delete(path); target = parent(path) }
-            else expanded.add(path)
-            render()
-            return
-          }
-          if (cm.getOption('readOnly')) return
-          try {
-            if (picture(path)) await openFigure(null, path)
-            else if (editable.has(path)) {
-              if (file !== path) await load(project, path)
-              window.showPane('sourcePane')
-              cm.focus()
-            } else notice('此文件只能管理，无法在文本编辑器中打开。')
-          } catch (e) { notice(e.message, true) }
-        }
-        row.append(label)
-        if (!contains(path, project.main)) {
-          row.append(actionButton(path, 'rename', '重命名'), actionButton(path, 'trash', '移至回收站'))
-        }
-        list.append(row)
-        if (dir && open) rows(path, depth + 1)
+    const top = filter !== previous ? (filter ? 0 : unfilteredTop) : scroller.scrollTop
+    visible.clear()
+    entries = []
+    function append(folder) {
+      for (const item of groups.get(folder) || []) {
+        const i = entries.push(item) - 1
+        if (item.dir && (filter || expanded.has(item.path))) append(item.path)
+        // A matching descendant also keeps the ancestor chain visible.
+        if (filter && entries.length === i+1 && !item.key.includes(filter)) entries.pop()
+        else visible.set(item.path, i)
       }
     }
-    rows('', 0)
-    if (list.childElementCount) $('treeRows').replaceChildren(list)
-    else $('treeRows').innerHTML = '<div class="tree-empty">没有匹配的文件</div>'
+    append('')
+    draw(true, top)
+    if (!filter && previous && file !== unfilteredFile) showRow(file)
+  }
+
+  // Scroller coordinates and the row height are both in unscaled CSS pixels.
+  // Padding keeps the native scrollbar accurate without allocating every row.
+  function draw(reset = false, top = scroller.scrollTop) {
+    if (!tree || project !== treeProject) return
+    const height = scroller.clientHeight
+    top = Math.max(0, Math.min(top, entries.length * rowHeight - height + 12))
+    const from = Math.max(0, Math.floor(top / rowHeight) - overscan)
+    const to = Math.min(entries.length, Math.ceil((top + height) / rowHeight) + overscan)
+    if (reset || from !== first || to !== last) {
+      if (reset || from >= last || to <= first) {
+        viewport.replaceChildren(...entries.slice(from,to).map(createRow))
+      } else {
+        // Preserve overlapping rows and focus during ordinary scrolling.
+        for (let i = first; i < from; i++) viewport.firstElementChild.remove()
+        for (let i = last; i > to; i--) viewport.lastElementChild.remove()
+        if (from < first) viewport.prepend(...entries.slice(from,first).map(createRow))
+        if (to > last) viewport.append(...entries.slice(last,to).map(createRow))
+      }
+      first = from
+      last = to
+      viewport.style.paddingBlock = first * rowHeight + 'px ' + (entries.length - last) * rowHeight + 'px'
+      if (!entries.length) viewport.innerHTML = '<div class="tree-empty">没有匹配的文件</div>'
+      scroller.scrollTop = top
+    }
+    for (const row of viewport.children) {
+      const selected = row.dataset.path === current
+      row.classList.toggle('active', selected)
+      if (selected) row.firstElementChild.setAttribute('aria-current', 'true')
+      else row.firstElementChild?.removeAttribute('aria-current')
+      row.classList.toggle('target', row.dataset.path === target)
+    }
+  }
+
+  function showRow(path, focus = false) {
+    if (treeProject !== project || !visible.has(path)) return
+    const index = visible.get(path)
+    if (!scroller.clientHeight) {
+      pendingSelection = path
+      // The pane can close and reopen within one layout frame.
+      requestAnimationFrame(() => {
+        if (pendingSelection === path && scroller.clientHeight) showRow(path)
+      })
+      return
+    }
+    pendingSelection = null
+    const start = index * rowHeight, end = start + rowHeight + 2
+    if (start < scroller.scrollTop) scroller.scrollTop = start
+    else if (end > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = end - scroller.clientHeight
+    draw()
+    if (focus) viewport.children[index-first]?.querySelector('.tree-label')?.focus({preventScroll:true})
+  }
+
+  scroller.onscroll = () => {
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; draw() })
+  }
+  new ResizeObserver(() => {
+    if (pendingSelection && scroller.clientHeight && visible.has(pendingSelection)) showRow(pendingSelection)
+    else draw()
+  }).observe(scroller)
+  scroller.onkeydown = e => {
+    const index = visible.get(e.target.closest('.tree-row')?.dataset.path)
+    if (index == null) return
+    const next = {ArrowUp:index-1, ArrowDown:index+1, Home:0, End:entries.length-1}[e.key]
+    if (!Number.isInteger(next)) return
+    e.preventDefault()
+    if (entries[next]) showRow(entries[next].path, true)
   }
 
   function renderTrash() {
@@ -327,7 +432,14 @@
     notice()
     try { await refreshFiles() } catch (e) { notice(e.message, true) }
   }
-  search.oninput = render
+  search.oninput = () => {
+    if (!filterFrame) filterFrame = requestAnimationFrame(() => { filterFrame = 0; render() })
+  }
+  search.onkeydown = e => {
+    if (e.isComposing || e.key !== 'ArrowDown' || !entries.length) return
+    e.preventDefault()
+    showRow(entries[0].path, true)
+  }
   $('treeUpload').onclick = () => $('treePicker').click()
   $('treePicker').onchange = e => {
     const files = Array.from(e.target.files)

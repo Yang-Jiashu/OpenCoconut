@@ -122,7 +122,7 @@
     const container = $('projectRows')
     if (!shown.length) {
       container.replaceChildren(el('div','emptyRow',q ? '没有匹配的项目' : filter === 'all'
-        ? '拖入一个 ZIP、文件夹或 .tex 文件，也可以点击「新建项目」开始写作。'
+        ? '拖入 ZIP、.tar.gz、.tgz、文件夹或 .tex 文件，也可以点击「新建项目」开始写作。'
         : filter === 'archived' ? '暂无归档项目' : '点击项目右侧的图钉，即可将常用论文置顶。'))
     } else container.replaceChildren(head,...shown.map(row))
   }
@@ -414,9 +414,9 @@
     return uploadDirectory(root.name,files)
   }
   function single(blob) {
-    if (/\.zip$/i.test(blob.name) && blob.size <= 256*1024**2) return api('import',{},blob)
+    if (/\.(zip|tar\.gz|tgz)$/i.test(blob.name) && blob.size <= 256*1024**2) return api('import',{},blob)
     if (/\.tex$/i.test(blob.name) && blob.size <= 8*1024**2) return api('tex',{},blob)
-    throw Error('请选择 ZIP（最多 256 MiB）或 .tex（最多 8 MiB）')
+    throw Error('请选择 ZIP、.tar.gz 或 .tgz（最多 256 MiB）或 .tex（最多 8 MiB）')
   }
   // Dragging a ZIP onto the editor also switches projects after saving.
   window.importPackage = blob => transfer(()=>single(blob))
@@ -439,7 +439,7 @@
     if (project || !Array.from(e.dataTransfer.types).includes('Files')) return
     e.preventDefault()
     if (!document.querySelector('dialog[open]')) {
-      $('dropOverlay').textContent = '松开鼠标，导入项目文件夹、ZIP 或 .tex'
+      $('dropOverlay').textContent = '松开鼠标，导入文件夹、ZIP、.tar.gz、.tgz 或 .tex'
       $('dropOverlay').hidden = false
     }
   })

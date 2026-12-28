@@ -11,28 +11,32 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from paths import engine_path
+from build_cache import BuildCache
+import tex_compat
+import raster
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
 _AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm')
 _CACHE_LIMIT = 8 * 1024 * 1024
-_seed = {}
-_result = None
+_cache = BuildCache()
 
 
 class Build(NamedTuple):
     # A missing path means the browser already displays these exact bytes.
     path: Optional[Path]
     etag: Optional[str]
+    notes: tuple = ()
+    reused: bool = False
+    refresh: bool = False
 
 
 class _LastBuild(NamedTuple):
-    main: Path
     comparable: bool
     stamp: Optional[dict]
     minute: int
-    pdf: Optional[bytes]
-    etag: Optional[str]
+    notes: tuple
+    strict: bool
 
 
 def _stamp(root):
@@ -100,15 +104,15 @@ def _snapshot(out, main, deps):
     return files
 
 
-def _shadow(root, shadow, files):
+def _shadow(root, shadow, files, overlay=None):
     # Tectonic reads auxiliary files beside the input, never in --outdir.
     # Link sources and large figures without copying or writing to them.
     shadow.mkdir()
-    for rel, data in files.items():
+    for rel, data in {**files, **(overlay or {})}.items():
         dest = shadow / rel
         if not (root / rel.parent).is_dir():
             continue
-        if rel.suffix == '.bbl' and (root / rel).exists():
+        if rel.suffix == '.bbl' and (root / rel).exists() and not (overlay and rel in overlay):
             continue  # Respect manuscripts with an author-supplied bibliography.
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
@@ -153,10 +157,7 @@ def _export(pdf):
     with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
         path = Path(tmp.name)
     try:
-        if isinstance(pdf, bytes):
-            path.write_bytes(pdf)
-        else:
-            os.replace(pdf, path)
+        os.replace(pdf, path)
     except OSError:
         path.unlink(missing_ok=True)
         raise
@@ -183,7 +184,7 @@ def _can_compare(out, main, seed):
                     for p in out.rglob('*') if p.is_file()))
 
 
-def _compile(main, warm, probe, deadline, work):
+def _compile(main, warm, probe, deadline, work, overlay, job):
     # A single pass is conclusive only at a fixed point: ALL auxiliary files,
     # including the newly generated bibliography, must be byte-for-byte equal.
     # Otherwise run the normal multi-pass engine, with clean retry on failure.
@@ -202,18 +203,21 @@ def _compile(main, warm, probe, deadline, work):
         if mode == 'clean':
             for suffix in _AUX:
                 args.extend(['--hide', main.with_suffix(suffix).name])
-        else:
+        if mode != 'clean' or overlay:
             try:
-                cwd = _shadow(cwd, tmp / 'inputs', warm)
+                cwd = _shadow(cwd, tmp / 'inputs', {} if mode == 'clean' else warm, overlay)
             except (OSError, NotImplementedError):
+                if mode == 'clean':
+                    raise ValueError('无法创建兼容排版临时目录，请检查可用空间或使用原始模式。')
                 warm = {}
                 continue
-            if mode == 'probe':
-                args.extend(['-r', '0'])
+        if mode == 'probe':
+            args.extend(['-r', '0'])
         args.extend(['--makefile-rules', str(deps), '-o', str(out), '--', main.name])
         with tempfile.TemporaryFile() as log:
-            run = subprocess.run(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
-                                 timeout=deadline - time.monotonic())
+            execute = job.run if job else subprocess.run
+            run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                          timeout=deadline - time.monotonic())
             pdf = out / main.with_suffix('.pdf').name
             if run.returncode or not _complete(pdf):
                 if mode != 'clean':
@@ -234,31 +238,52 @@ def _compile(main, warm, probe, deadline, work):
         return pdf, seed, comparable
 
 
-def build(main: Path, *, force=False, displayed=None) -> Build:
+def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False) -> Build:
     """A forced build bypasses both caches. The caller unlinks nonempty paths."""
-    global _seed, _result
     main = main.resolve(strict=True)
     with _LOCK:
+        if job:
+            job.check()
         stamp = _stamp(main.parent)
         minute = int(time.time() // 60)
-        previous = _result if not force and _result and _result.main == main else None
-        if (previous and previous.pdf and stamp is not None and stamp == previous.stamp
-                and minute == previous.minute):
-            return Build(None if displayed == previous.etag else _export(previous.pdf), previous.etag)
-        warm = _seed if previous else {}
-        probe = previous is not None and previous.comparable
+        previous = None if force else _cache.lookup(main)
+        if previous and previous.metadata.strict != strict:
+            previous = None
+        if previous and previous.etag and stamp is not None and stamp == previous.metadata.stamp:
+            refresh = minute != previous.metadata.minute
+            if not refresh or resume:
+                if job:
+                    job.check()
+                same = displayed == previous.etag
+                path = None if same else previous.export()
+                if same or path:
+                    return Build(path, previous.etag, previous.metadata.notes, True, refresh)
+        overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
+        native = overlay.copy()
+        if not force and not strict:
+            raster.prepare(main.parent, stamp, overlay, job)
+        warm = previous.seed if previous and notes == previous.metadata.notes else {}
+        probe = previous is not None and previous.metadata.comparable
         with tempfile.TemporaryDirectory() as work:
-            pdf, seed, comparable = _compile(main, warm, probe, time.monotonic() + 600, Path(work))
+            deadline = time.monotonic() + 600
+            try:
+                pdf, seed, comparable = _compile(main, warm, probe, deadline, Path(work), overlay, job)
+            except ValueError:
+                if job:
+                    job.check()
+                if native == overlay:
+                    raise
+                # An unsupported driver or project can always retry with the original PNGs.
+                retry = Path(work) / 'native'
+                retry.mkdir()
+                pdf, seed, comparable = _compile(main, {}, False, deadline, retry, native, job)
+            if job:
+                job.check()
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
-            cached = tag = None
-            if stamp is not None and seed and pdf.stat().st_size <= _CACHE_LIMIT:
-                cached = pdf.read_bytes()
-                tag = '"' + hashlib.sha256(cached).hexdigest() + '"'
-            result = Build(_export(pdf), tag)
-            _seed = seed
-            _result = _LastBuild(main, comparable, stamp, minute, cached, tag)
-            return result
+            info = _LastBuild(comparable, stamp, minute, notes, strict)
+            entry = _cache.store(main, pdf if stamp is not None and seed else None, seed, info)
+            return Build(_export(pdf), entry.etag, notes)
 
 
 def compile_pdf(main: Path, *, force=False) -> Path:

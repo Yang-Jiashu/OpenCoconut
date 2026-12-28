@@ -241,7 +241,7 @@
     if (!item || writing) return
     if (dialog.open) return choose(item)
     if (document.querySelector('dialog[open]')) return
-    if (/\.zip$/i.test(item.name)) return importPackage(item)
+    if (/\.(zip|tar\.gz|tgz)$/i.test(item.name)) return importPackage(item)
     if ($('editor').contains(e.target)) cm.setCursor(cm.coordsChar({left:e.clientX,top:e.clientY}, 'window'))
     openFigure(item)
   })

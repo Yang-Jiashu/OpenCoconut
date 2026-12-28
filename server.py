@@ -4,6 +4,7 @@ import threading
 from urllib.parse import unquote
 from figures import import_figure, list_figures, resolve_figure
 import compiler
+import jobs
 from package import import_zip, export_zip, add_bundle
 import workspace
 import library
@@ -115,7 +116,24 @@ def action(data, displayed=None):
         with file_lock:
             return export_zip(main)
     if op == 'build':
-        return compiler.build(main, force=data.get('force') is True, displayed=displayed)
+        force = data.get('force', False)
+        if not isinstance(force, bool):
+            raise ValueError('无效的编译选项')
+        # Order registration with saves, never hold file_lock while compiling.
+        with file_lock:
+            if not workspace.editable(main) or main.resolve() != main:
+                raise ValueError('主文件不存在或已改变')
+            job = jobs.register(main, data.get('client'))
+        with job:
+            result = compiler.build(main, force=force, displayed=displayed, job=job,
+                                    strict=data.get('strict') is True, resume=data.get('resume') is True)
+        try:
+            job.check()  # A save may have won the race with final PDF export.
+        except jobs.Cancelled:
+            if result.path is not None:
+                result.path.unlink(missing_ok=True)
+            raise
+        return result
     if op == 'figures':
         return list_figures(main)
     if op == 'figure':
@@ -142,6 +160,7 @@ def action(data, displayed=None):
                     tmp.close()
                     shutil.copymode(path, tmp.name)
                     os.replace(tmp.name, path)
+                    jobs.invalidate(main)
                 finally:
                     Path(tmp.name).unlink(missing_ok=True)
         return True
@@ -156,13 +175,16 @@ def response_type(path):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def headers_for(self, size, mime, etag=None):
+    def headers_for(self, size, mime, build=None):
         self.send_response(204 if size is None else 200)
         if size is not None:
             self.send_header('Content-Type', mime)
             self.send_header('Content-Length', str(size))
-        if etag:
-            self.send_header('ETag', etag)
+        if build:
+            if build.etag:
+                self.send_header('ETag', build.etag)
+            self.send_header('X-Compile', json.dumps(dict(notes=build.notes, reused=build.reused,
+                                                          refresh=build.refresh)))
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
         self.end_headers()
@@ -171,10 +193,10 @@ class Handler(BaseHTTPRequestHandler):
         self.headers_for(len(body), mime)
         self.wfile.write(body)
 
-    def send_path(self, path, temporary, etag=None):
+    def send_path(self, path, temporary, build=None):
         try:
             with path.open('rb') as f:
-                self.headers_for(os.fstat(f.fileno()).st_size, response_type(path), etag)
+                self.headers_for(os.fstat(f.fileno()).st_size, response_type(path), build)
                 shutil.copyfileobj(f, self.wfile, length=128 * 1024)
         finally:
             if temporary:
@@ -219,8 +241,8 @@ class Handler(BaseHTTPRequestHandler):
                 value = action(data, self.headers.get('X-Preview-ETag'))
                 if isinstance(value, compiler.Build):
                     if value.path is None:
-                        return self.headers_for(None, None, value.etag)
-                    return self.send_path(value.path, True, value.etag)
+                        return self.headers_for(None, None, value)
+                    return self.send_path(value.path, True, value)
                 if isinstance(value, Path):
                     return self.send_path(value, data['op'] == 'export')
             response = dict(value=value)

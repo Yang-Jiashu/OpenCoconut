@@ -1,22 +1,34 @@
-// Keep a lightweight paper-sized placeholder for every page. Only the viewport
-// and a small scroll margin have a bitmap and a selectable text layer.
+// PDF.js pages are cheap placeholders. Only nearby pages own raster buffers,
+// and only pages that have entered the viewport need a selectable text layer.
+const PDF_PAGE_PIXELS = 4_000_000
+const PDF_BUFFER_PIXELS = 12_000_000
+const PDF_PARALLEL_PAINTS = 2
+
+function freePDFCanvas(canvas) {
+  if (canvas) canvas.width = canvas.height = 0
+}
+
 window.Preview = class Preview {
   constructor(container, onError = console.error) {
     this.root = container
     this.onError = onError
-    this.root.classList.add('pdf-preview')
+    container.classList.add('pdf-preview')
     this.generation = 0
+    this.renderId = 0
     this.zoom = 1
     this.uiScale = 1
     this.active = new Map()
-    this.drawing = 0
+    this.recent = new Map()
+    this.fallback = new Map()
+    this.direction = 1
+    this.lastTop = 0
     this.schedule = () => {
       if (!this.frame) this.frame = requestAnimationFrame(() => {
         this.frame = 0
         if (this.doc) this.layout()
       })
     }
-    container.addEventListener('scroll', this.schedule, {passive: true})
+    container.addEventListener('scroll', this.schedule, {passive:true})
     this.resize = new ResizeObserver(this.schedule)
     this.resize.observe(container)
   }
@@ -27,35 +39,56 @@ window.Preview = class Preview {
     const generation = ++this.generation
     const data = await blob.arrayBuffer()
     if (generation !== this.generation) return 0
-    // Reuse the parser worker across builds, but release the old PDF and fonts.
     this.worker ||= new pdfjsLib.PDFWorker()
     const loading = pdfjsLib.getDocument({
-      data, worker: this.worker, isEvalSupported: false,
-      canvasMaxAreaInBytes: 32 * 1024 * 1024
+      data, worker:this.worker, isEvalSupported:false,
+      canvasMaxAreaInBytes:32 * 1024 * 1024
     })
     let doc, first
     try {
       doc = await loading.promise
-      first = (await doc.getPage(1)).getViewport({scale: 1})
+      first = (await doc.getPage(1)).getViewport({scale:1})
     } finally {
       if (!first || generation !== this.generation) await loading.destroy()
     }
     if (generation !== this.generation) return 0
 
-    const anchor = this.anchor()
-    this.release()
+    const saved = !this.doc && this.recent.get(blob.etag)
+    const anchor = saved?.anchor || this.anchor()
+    this.invalidate()
+    this.doc?.destroy().catch(this.onError)
     this.doc = doc
     this.etag = blob.etag
-    this.root.style.setProperty('--paper-ratio', first.width / first.height)
-    const pages = document.createDocumentFragment()
-    for (let n = 1; n <= doc.numPages; n++) {
-      const node = document.createElement('div')
-      node.className = 'pdf-sheet'
-      node.dataset.pageNumber = n
-      pages.appendChild(node)
+    const root = this.root
+    root.dataset.documentId = String(generation)
+    root.style.setProperty('--paper-ratio', first.width / first.height)
+    // Keep existing sheet boxes (including their measured aspect ratios) in
+    // place so a rebuild doesn't recreate thousands of nodes or reset scroll.
+    while (root.children.length > doc.numPages) {
+      this.evict(root.lastElementChild)
+      root.lastElementChild.remove()
     }
-    this.root.replaceChildren(pages)
-    this.layout(anchor)
+    if (root.children.length < doc.numPages) {
+      const pages = document.createDocumentFragment()
+      for (let n = root.children.length + 1; n <= doc.numPages; n++) {
+        const node = document.createElement('div')
+        node.className = 'pdf-sheet'
+        node.dataset.pageNumber = String(n)
+        pages.appendChild(node)
+      }
+      root.appendChild(pages)
+    }
+    if (saved) {
+      // Only restore a bitmap when the server confirms identical PDF bytes.
+      this.recent.delete(blob.etag)
+      const node = root.children[saved.page]
+      if (node && root.clientWidth) {
+        node.style.aspectRatio = saved.ratio
+        node.replaceChildren(saved.canvas)
+        this.fallback.set(node, saved.canvas)
+      } else freePDFCanvas(saved.canvas)
+    }
+    this.layout(anchor, true)
     return doc.numPages
   }
 
@@ -73,18 +106,83 @@ window.Preview = class Preview {
     this.generation++
   }
 
+  remember() {
+    if (!this.etag || !this.doc || !this.root.clientWidth) return
+    const middle = this.root.scrollTop + this.root.clientHeight / 2
+    const sheet = this.firstAt(middle)
+    const slot = this.active.get(sheet)
+    if (!slot?.ready) return
+    const source = slot.canvas
+    const scale = Math.min(1, Math.sqrt(1_000_000 / (source.width * source.height)))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.floor(source.width * scale))
+    canvas.height = Math.max(1, Math.floor(source.height * scale))
+    const ctx = canvas.getContext('2d', {alpha:false})
+    if (!ctx?.drawImage) return
+    try { ctx.drawImage(source, 0, 0, canvas.width, canvas.height) } catch { return }
+    canvas.dataset.state = 'restored'
+    canvas.setAttribute('aria-hidden','true')
+    this.recent.set(this.etag, {anchor:this.anchor(), page:Number(sheet.dataset.pageNumber)-1,
+      ratio:sheet.offsetWidth / sheet.offsetHeight, canvas})
+    if (this.recent.size > 3) {
+      const key = this.recent.keys().next().value
+      freePDFCanvas(this.recent.get(key).canvas)
+      this.recent.delete(key)
+    }
+  }
+
   clear() {
+    this.remember()
     this.cancelPending()
     this.etag = null
-    this.release()
+    this.invalidate(false)
+    this.doc?.destroy().catch(this.onError)
+    this.doc = null
+    this.direction = 1
+    this.lastTop = 0
+    delete this.root.dataset.documentId
     this.root.replaceChildren()
     this.root.scrollTo(0, 0)
   }
 
-  release() {
-    for (const node of this.active.keys()) this.evict(node)
-    this.doc?.destroy().catch(this.onError)
-    this.doc = null
+  // During a resize or recompile, retain only the visible bitmaps. Never keep
+  // stale text, PDF page objects or detached work in the replacement queue.
+  invalidate(retain = true) {
+    this.root.dataset.renderId = String(++this.renderId)
+    const top = this.root.scrollTop, end = top + this.root.clientHeight
+    const nodes = new Set([...this.active.keys(), ...this.fallback.keys()])
+    const keep = new Set()
+    if (retain && end > top) {
+      for (const n of nodes) {
+        if (n.offsetTop < end && n.offsetTop + n.offsetHeight > top) keep.add(n)
+      }
+    }
+    for (const node of nodes) this.evict(node, keep.has(node))
+  }
+
+  evict(node, keep = false) {
+    const slot = this.active.get(node)
+    this.active.delete(node)
+    slot?.paint?.cancel()
+    slot?.text?.cancel()
+    if (slot?.page && !slot.ready && !slot.error) slot.page.cleanup()
+    if (keep && slot?.ready) {
+      slot.canvas.dataset.state = 'fallback'
+      slot.canvas.setAttribute('aria-hidden','true')
+      this.fallback.set(node, slot.canvas)
+    } else freePDFCanvas(slot?.canvas)
+    if (!keep) {
+      freePDFCanvas(this.fallback.get(node))
+      this.fallback.delete(node)
+    }
+    const held = this.fallback.get(node)
+    if (held) {
+      if (slot?.ready) node.replaceChildren(held)
+      node.dataset.state = 'fallback'
+    } else {
+      node.replaceChildren()
+      delete node.dataset.state
+    }
   }
 
   firstAt(y) {
@@ -93,35 +191,51 @@ window.Preview = class Preview {
     while (low < high) {
       const mid = Math.floor((low + high) / 2)
       const node = nodes[mid]
-      if (node.offsetTop + node.offsetHeight < y) low = mid + 1
+      if (node.offsetTop + node.offsetHeight <= y) low = mid + 1
       else high = mid
     }
     return nodes[low]
   }
 
-  // Preserve page number and relative offset across recompile, zoom and resize.
   anchor() {
     const node = this.firstAt(this.root.scrollTop)
     if (!node?.offsetHeight) return
+    const y = this.root.scrollTop - node.offsetTop
     return {
-      index: Number(node.dataset.pageNumber) - 1,
-      offset: (this.root.scrollTop - node.offsetTop) / node.offsetHeight,
-      left: this.root.scrollLeft / node.offsetWidth
+      index:Number(node.dataset.pageNumber) - 1,
+      // Scale the position within a page, but not the gap above it.
+      offset:Math.max(0, y) / node.offsetHeight,
+      gap:Math.min(0, y),
+      left:this.root.scrollLeft / node.offsetWidth
     }
   }
 
   restore(anchor) {
     if (!anchor) return
     const node = this.root.children[anchor.index] || this.root.lastElementChild
-    this.root.scrollTop = node.offsetTop + node.offsetHeight * anchor.offset
+    this.root.scrollTop = node.offsetTop + node.offsetHeight * anchor.offset + anchor.gap
     this.root.scrollLeft = node.offsetWidth * anchor.left
+    this.lastTop = this.root.scrollTop
   }
 
-  layout(anchor) {
+  density(height) {
+    // A viewport contains at most one full screen of interior sheets and
+    // two partial edge sheets. Scale down extremely tall or wide bitmaps.
+    return Math.min(2, Math.max(1.5, devicePixelRatio),
+      Math.sqrt(PDF_PAGE_PIXELS / (this.width * Math.max(height, this.root.clientHeight))),
+      8192 / Math.max(this.width, height))
+  }
+
+  pixels(node) {
+    const canvas = this.active.get(node)?.canvas
+    if (canvas) return canvas.width * canvas.height
+    return this.width * node.offsetHeight * this.density(node.offsetHeight) ** 2
+  }
+
+  layout(anchor, fresh = false) {
     const root = this.root
     if (!root.clientWidth || !root.clientHeight) {
-      // No layout boxes while collapsed. Retain the document, release bitmaps.
-      for (const node of this.active.keys()) this.evict(node)
+      if (this.active.size || this.fallback.size) this.invalidate(false)
       return
     }
     const style = getComputedStyle(root)
@@ -129,81 +243,131 @@ window.Preview = class Preview {
     const paperWidth = Math.round(width * this.zoom * this.uiScale)
     if (paperWidth !== this.width) {
       anchor ||= this.anchor()
-      for (const node of this.active.keys()) this.evict(node)
+      if (!fresh) this.invalidate()
       this.width = paperWidth
       root.style.setProperty('--paper-width', paperWidth + 'px')
     }
     this.restore(anchor)
-
-    const wanted = new Set()
-    const end = root.scrollTop + root.clientHeight + 140
-    for (let node = this.firstAt(root.scrollTop - 140); node && node.offsetTop < end; node = node.nextElementSibling) {
-      wanted.add(node)
+    const top = root.scrollTop, end = top + root.clientHeight
+    if (top !== this.lastTop) this.direction = Math.sign(top - this.lastTop)
+    this.lastTop = top
+    const visible = []
+    for (let node = this.firstAt(top); node && node.offsetTop < end; node = node.nextElementSibling) {
+      visible.push(node)
     }
-    for (const node of this.active.keys()) if (!wanted.has(node)) this.evict(node)
-    for (const node of wanted) {
-      if (this.drawing >= 2) break
+    if (!visible.length) {
+      if (this.active.size || this.fallback.size) this.invalidate(false)
+      return
+    }
+    // Paint the most visible sheet first. Queue two sheets in the direction
+    // of travel and one behind, only when those buffers fit the pixel budget.
+    const low = visible[0], high = visible[visible.length - 1]
+    const ahead = this.direction > 0 ? 'nextElementSibling' : 'previousElementSibling'
+    const next = this.direction > 0 ? high.nextElementSibling : low.previousElementSibling
+    const back = this.direction > 0 ? low.previousElementSibling : high.nextElementSibling
+    const overlap = n => Math.min(end, n.offsetTop + n.offsetHeight) - Math.max(top, n.offsetTop)
+    visible.sort((a,b) => overlap(b) - overlap(a))
+    const wanted = new Set(visible)
+    let budget = PDF_BUFFER_PIXELS - visible.reduce((sum, n) => sum + this.pixels(n), 0)
+    for (const n of this.fallback.keys()) {
+      if (!wanted.has(n)) this.evict(n)
+    }
+    if (!this.fallback.size) {
+      for (const n of [next, back, next?.[ahead]]) {
+        if (!n) continue
+        const size = this.pixels(n)
+        if (size <= budget) {
+          wanted.add(n)
+          budget -= size
+        }
+      }
+    }
+
+    // Superseded getPage promises and text layout must not block a jump.
+    const queue = [...wanted].filter(n => {
+      const slot = this.active.get(n)
+      return !slot || (!slot.ready && !slot.error)
+    }).slice(0, PDF_PARALLEL_PAINTS)
+    for (const [node, slot] of this.active) {
+      if (!wanted.has(node)) this.evict(node)
+      else if (!slot.ready && !slot.error && !queue.includes(node)) this.evict(node, visible.includes(node))
+    }
+    for (const node of queue) {
       if (this.active.has(node)) continue
       const slot = {}
+      if (!this.fallback.has(node)) node.dataset.state = 'loading'
       this.active.set(node, slot)
-      this.drawing++
       this.draw(node, slot).catch(error => {
-        if (this.active.get(node) === slot) this.onError(error)
-      }).finally(() => {
-        this.drawing--
-        this.schedule()
-      })
+        if (this.active.get(node) !== slot) return
+        slot.paint = null
+        slot.error = error
+        freePDFCanvas(slot.canvas)
+        slot.page?.cleanup()
+        freePDFCanvas(this.fallback.get(node))
+        this.fallback.delete(node)
+        node.replaceChildren()
+        node.dataset.state = 'error'
+      }).finally(this.schedule)
     }
-  }
-
-  evict(node) {
-    const slot = this.active.get(node)
-    this.active.delete(node)
-    slot.paint?.cancel()
-    slot.text?.cancel()
-    if (slot.canvas) slot.canvas.width = slot.canvas.height = 0
-    node.replaceChildren()
-    slot.page?.cleanup()
+    for (const node of visible) {
+      const slot = this.active.get(node)
+      if (slot?.error && !slot.reported) {
+        slot.reported = true
+        this.onError(slot.error)
+      }
+      if (slot?.ready && !slot.layer) this.selectable(node, slot)
+    }
   }
 
   async draw(node, slot) {
     const page = await this.doc.getPage(Number(node.dataset.pageNumber))
     if (this.active.get(node) !== slot) return
     slot.page = page
-    const native = page.getViewport({scale: 1})
-    const view = page.getViewport({scale: this.width / native.width})
-    // Some documents mix landscape figures with portrait article pages.
+    const native = page.getViewport({scale:1})
+    const view = slot.view = page.getViewport({scale:this.width / native.width})
     if (Math.abs(node.offsetHeight - view.height) > 1) {
       const anchor = this.anchor()
       node.style.aspectRatio = view.width / view.height
       this.restore(anchor)
+      this.schedule()
     }
-
-    // Constrain the preview bitmap only. The PDF itself remains vector data.
-    const {width, height} = view
-    const area = width * height
-    const viewportArea = width * (this.root.clientHeight + 280)
-    const density = Math.min(2, Math.max(1.5, devicePixelRatio),
-      Math.sqrt(4_000_000 / area), Math.sqrt(8_000_000 / viewportArea),
-      8192 / Math.max(width, height))
+    const density = this.density(view.height)
     const canvas = slot.canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.floor(width * density))
-    canvas.height = Math.max(1, Math.floor(height * density))
-    const layer = document.createElement('div')
-    layer.className = 'textLayer'
-    layer.style.setProperty('--scale-factor', view.scale)
+    canvas.width = Math.max(1, Math.floor(view.width * density))
+    canvas.height = Math.max(1, Math.floor(view.height * density))
+    canvas.dataset.documentId = this.root.dataset.documentId
+    canvas.dataset.renderId = this.root.dataset.renderId
     slot.paint = page.render({
-      canvasContext: canvas.getContext('2d', {alpha: false}),
-      viewport: view, transform: [density, 0, 0, density, 0, 0]
+      canvasContext:canvas.getContext('2d', {alpha:false}),
+      viewport:view, transform:[density, 0, 0, density, 0, 0]
     })
     await slot.paint.promise
-    slot.paint = null
     if (this.active.get(node) !== slot) return
-    node.append(canvas, layer)
-    slot.text = pdfjsLib.renderTextLayer({
-      container: layer, viewport: view, textContentSource: page.streamTextContent()
-    })
-    await slot.text.promise
-    slot.text = null
+    slot.paint = null
+    // Drop the page's image buffers and graphics operators immediately.
+    // PDF.js fetches selectable text through an independent stream.
+    page.cleanup()
+    slot.ready = true
+    canvas.dataset.state = node.dataset.state = 'ready'
+    node.replaceChildren(canvas)
+    freePDFCanvas(this.fallback.get(node))
+    this.fallback.delete(node)
+  }
+
+  async selectable(node, slot) {
+    const layer = slot.layer = document.createElement('div')
+    layer.className = 'textLayer'
+    layer.style.setProperty('--scale-factor', slot.view.scale)
+    node.appendChild(layer)
+    try {
+      slot.text = pdfjsLib.renderTextLayer({
+        container:layer, viewport:slot.view,
+        textContentSource:slot.page.streamTextContent()
+      })
+      await slot.text.promise
+      slot.text = null
+    } catch (error) {
+      if (this.active.get(node) === slot) this.onError(error)
+    }
   }
 }

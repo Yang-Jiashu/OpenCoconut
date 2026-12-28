@@ -35,17 +35,17 @@ See Section~\ref{intro}.
 \end{document}''')
         chapter.write_text(r'\section{Intro}\label{intro}')
         first = self.compile()
-        seed = compiler._seed
+        seed = compiler._cache.lookup(self.main).seed
         self.assertIn(b'newlabel{intro}{{1}', seed[Path('sections/intro.aux')])
         chapter.write_text(r'\invalidcommand')
         with self.assertRaisesRegex(ValueError, 'Undefined control sequence'):
             self.compile()
-        self.assertIs(compiler._seed, seed)
+        self.assertIs(compiler._cache.lookup(self.main).seed, seed)
         chapter.write_text(r'\section{First}\section{Intro}\label{intro}')
         with patch.object(compiler, '_shadow', wraps=compiler._shadow) as shadow:
             second = self.compile()
             shadow.assert_called_once()
-        self.assertIn(b'newlabel{intro}{{2}', compiler._seed[Path('sections/intro.aux')])
+        self.assertIn(b'newlabel{intro}{{2}', compiler._cache.lookup(self.main).seed[Path('sections/intro.aux')])
         self.assertNotEqual(first, second)
         self.assertTrue(first.exists())
         self.assertEqual(list(self.root.rglob('*.aux')), [])
@@ -71,10 +71,10 @@ See Section~\ref{intro}.
     def test_bad_aux_retries_without_cache(self):
         self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
         self.compile()
-        compiler._seed[Path('paper.aux')] = b'\\badcommand\n'
+        compiler._cache.lookup(self.main).seed[Path('paper.aux')] = b'\\badcommand\n'
         self.main.write_text(self.main.read_text().replace('Hello', 'Edited'))
         self.compile()
-        self.assertNotIn(b'badcommand', compiler._seed[Path('paper.aux')])
+        self.assertNotIn(b'badcommand', compiler._cache.lookup(self.main).seed[Path('paper.aux')])
 
     def test_no_op_reuses_pdf_and_force_ignores_both_caches(self):
         self.main.write_text(r'\documentclass{article}\begin{document}A\end{document}')
@@ -84,7 +84,7 @@ See Section~\ref{intro}.
             self.assertTrue(first.etag)
             with patch.object(compiler.subprocess, 'run', wraps=compiler.subprocess.run) as run:
                 same = compiler.build(self.main, displayed=first.etag)
-                self.assertEqual(same, compiler.Build(None, first.etag))
+                self.assertEqual(same, compiler.Build(None, first.etag, reused=True))
                 copy = self.compile()
                 self.assertNotEqual(first.path, copy)
                 self.assertEqual(first.path.read_bytes(), copy.read_bytes())
@@ -93,6 +93,11 @@ See Section~\ref{intro}.
                 self.addCleanup(fresh.path.unlink, missing_ok=True)
                 self.assertIn('--hide', run.call_args.args[0])
                 clock.return_value += 60
+                resumed = compiler.build(self.main, resume=True)
+                self.addCleanup(resumed.path.unlink, missing_ok=True)
+                self.assertTrue(resumed.refresh and resumed.reused)
+                self.assertEqual(resumed.path.read_bytes(), fresh.path.read_bytes())
+                self.assertEqual(run.call_count, 1)
                 self.compile()
                 self.assertEqual(run.call_count, 2)
 
@@ -108,7 +113,7 @@ See Section~\ref{sec} and \cite{key}.
 \bibliographystyle{plain}\bibliography{refs}
 \end{document}''')
         self.compile()
-        self.assertTrue(compiler._result.comparable)
+        self.assertTrue(compiler._cache.lookup(self.main).metadata.comparable)
         with patch.object(compiler.subprocess, 'run', wraps=compiler.subprocess.run) as run:
             section.write_text(r'\section{Intro}\label{sec}Edited')
             self.compile()
@@ -117,21 +122,21 @@ See Section~\ref{sec} and \cite{key}.
             run.reset_mock()
             refs.write_text(refs.read_text().replace('Original', 'Revised'))
             self.compile()
-            self.assertIn(b'Revised', compiler._seed[Path('paper.bbl')])
+            self.assertIn(b'Revised', compiler._cache.lookup(self.main).seed[Path('paper.bbl')])
             self.assertNotIn('-r', run.call_args.args[0])
             section.write_text(r'\section{First}\section{Intro}\label{sec}Edited')
             self.compile()
-            self.assertIn(b'newlabel{sec}{{2}', compiler._seed[Path('paper.aux')])
+            self.assertIn(b'newlabel{sec}{{2}', compiler._cache.lookup(self.main).seed[Path('paper.aux')])
             self.assertNotIn('-r', run.call_args.args[0])
-        incremental = compiler._seed.copy()
+        incremental = compiler._cache.lookup(self.main).seed.copy()
         fresh = compiler.compile_pdf(self.main, force=True)
         self.addCleanup(fresh.unlink, missing_ok=True)
-        self.assertEqual(incremental, compiler._seed)
+        self.assertEqual(incremental, compiler._cache.lookup(self.main).seed)
 
     def test_concurrent_save_cannot_poison_cached_pdf(self):
         self.main.write_text(r'\documentclass{article}\begin{document}A\end{document}')
         self.compile()
-        previous = compiler._result
+        previous = compiler._cache.lookup(self.main)
         self.main.write_text(self.main.read_text().replace('A', 'B'))
         original = compiler._compile
 
@@ -143,16 +148,16 @@ See Section~\ref{sec} and \cite{key}.
         with patch.object(compiler, '_compile', side_effect=save_while_compiling):
             with self.assertRaisesRegex(ValueError, '编译期间'):
                 self.compile()
-        self.assertIs(compiler._result, previous)
+        self.assertIs(compiler._cache.lookup(self.main), previous)
         self.compile()
-        self.assertIsNot(compiler._result, previous)
+        self.assertIsNot(compiler._cache.lookup(self.main), previous)
 
     def test_large_outputs_skip_pdf_cache(self):
         self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
-        with patch.object(compiler, '_CACHE_LIMIT', 1024):
+        with patch.object(compiler, '_cache', compiler.BuildCache(max_pdf_bytes=1024)):
             self.compile()
-            self.assertIsNone(compiler._result.pdf)
-            self.assertIsNone(compiler._result.etag)
+            self.assertIsNone(compiler._cache.lookup(self.main).export())
+            self.assertIsNone(compiler._cache.lookup(self.main).etag)
 
     def test_parallel_requests_have_independent_results(self):
         self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')

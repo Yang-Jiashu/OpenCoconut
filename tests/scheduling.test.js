@@ -64,9 +64,9 @@ function editor() {
       }
       builds.push(req)
       return new Promise((resolve, reject) => {
-        req.finish = name => resolve({
+        req.finish = (name, info) => resolve({
           ok:true, status:name ? 200 : 204,
-          headers:{get:key => key === 'ETag' ? name : 'application/pdf'},
+          headers:{get:key => key === 'ETag' ? name : key === 'X-Compile' ? JSON.stringify(info) : 'application/pdf'},
           blob:() => ({name})
         })
         req.fail = reject
@@ -250,4 +250,24 @@ test('going home discards queued work and ignores an old project error', async (
   assert.equal(e.builds.length, 1)
   assert.equal(e.ui.errors.textContent, '')
   assert.deepEqual(e.shown, [])
+})
+
+test('a matching older project shows the cached page before rechecking it once', async () => {
+  const e = editor()
+  e.run('build({resume:true})')
+  await e.tick()
+  assert.equal(e.builds[0].resume, true)
+  e.builds[0].finish('earlier', {reused:true, refresh:true})
+  await e.tick()
+  assert.deepEqual(e.shown, ['earlier'])
+  assert.equal(e.run('compiled'), -1)
+  assert.equal(e.builds.length, 2)
+  assert.equal(e.builds[1].resume, false)
+  await e.tick(2200)
+  assert.match(e.ui.status.textContent, /2 s/)
+  e.builds[1].finish('checked')
+  await e.tick()
+  assert.equal(e.run('compiled'), 0)
+  assert.equal(e.builds.length, 2)
+  assert.deepEqual(e.shown, ['earlier', 'checked'])
 })

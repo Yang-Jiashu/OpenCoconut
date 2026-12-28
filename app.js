@@ -18,6 +18,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'worker.js'
 const sessionToken = document.querySelector('[name=session]').content
 let project, file, old, saveTimer, compileTimer, saving, zoom = 1
 let dirty = false, busy = false, pending = false, revision = 0, compiled = -1
+const client = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
 const SAVE_DELAY = 120, SAVE_LIMIT = 1200
 let autoDelay = 200, unsavedSince = null, loadId = 0
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
@@ -41,6 +42,8 @@ async function api(op, args = {}, upload = null, signal = undefined) {
   if (op === 'build' && mime === 'application/pdf') {
     const blob = await r.blob()
     blob.etag = r.headers.get('ETag')
+    const info = r.headers.get('X-Compile')
+    if (info?.startsWith('{')) blob.info = JSON.parse(info)
     return blob
   }
   if (mime === 'application/pdf' || mime === 'application/zip' || mime?.startsWith('image/')) return r.blob()
@@ -51,6 +54,7 @@ async function api(op, args = {}, upload = null, signal = undefined) {
 
 function status(text, error = '') {
   $('status').title = ''
+  $('status').className = ''
   $('status').textContent = text
   $('status').style.color = error ? '#ac422e' : '#08775e'
   $('errors').hidden = !error
@@ -91,9 +95,32 @@ function noteChange() {
   if (busy?.rendering) preview.cancelPending()
 }
 
+function profileNotes(notes = []) {
+  const strict = !!project?.strict
+  $('profile').hidden = !strict && notes.length === 0
+  $('profile').textContent = strict ? '原始排版' : '兼容排版'
+  if (strict) return
+  $('profileNotes').replaceChildren(...notes.map(note => {
+    const li = document.createElement('li')
+    li.textContent = note
+    return li
+  }))
+}
+
+$('profile').onclick = () => {
+  $('toggleProfile').textContent = project.strict ? '恢复兼容排版并重编' : '使用原始模式重编'
+  $('profileDialog').showModal()
+}
+$('toggleProfile').onclick = () => {
+  $('profileDialog').close()
+  project.strict = !project.strict
+  noteChange()
+  build({force:true})
+}
+
 // Run at most one build and keep one trailing request. Typing invalidates that
 // request, so work for an obsolete revision cannot pile up behind a long job.
-async function build({force = false, automatic = false} = {}) {
+async function build({force = false, automatic = false, resume = false, refresh = false} = {}) {
   if (!project || (automatic && !$('auto').checked)) return
   clearTimeout(compileTimer)
   if (busy) {
@@ -118,10 +145,22 @@ async function build({force = false, automatic = false} = {}) {
       return
     }
     if (!current() || (job.automatic && !$('auto').checked)) return
-    status('编译中…')
+    status(refresh ? '已显示上次预览 · 核对中…' : '编译中…')
+    $('status').className = 'working'
     job.sent = true
     const start = performance.now()
-    const blob = await api('build', job.force ? {force:true} : {}, null, job.controller.signal)
+    // A running clock is useful for multi-pass reports and first-time font downloads.
+    const progress = () => {
+      if (!current() || $('status').className !== 'working') return
+      const elapsed = Math.floor((performance.now() - start) / 1000)
+      const stage = job.rendering ? '载入 PDF' : refresh ? '核对上次预览' : '编译中'
+      $('status').textContent = stage + ' · ' + elapsed + ' s'
+      job.timer = setTimeout(progress, 1000)
+    }
+    job.timer = setTimeout(progress, 1000)
+    const opts = {client, resume, strict:!!project.strict}
+    if (job.force) opts.force = true
+    const blob = await api('build', opts, null, job.controller.signal)
     if (!current() || pending?.force) return
     const elapsed = Math.round(performance.now() - start)
     autoDelay = Math.min(400, Math.max(200, Math.round(elapsed / 4)))
@@ -130,19 +169,29 @@ async function build({force = false, automatic = false} = {}) {
       job.rendering = true
       pages = await preview.show(blob)
       if (!pages || !current()) return
+      profileNotes(blob.info?.notes)
       const download = $('download')
       if (download.href) URL.revokeObjectURL(download.href)
       download.href = URL.createObjectURL(blob)
       download.download = project.main.replace(/\.tex$/i, '.pdf')
       download.hidden = false
     }
+    if (blob?.info?.refresh) {
+      pending = pending?.force ? pending : {refresh:true}
+      return
+    }
     compiled = job.version
-    status((blob === null ? '已复用 PDF' : '编译成功') + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
+    const reused = blob === null || blob.info?.reused
+    status((reused ? '已复用 PDF' : '编译成功') + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
     $('status').title = (blob === null ? 'PDF 未变化，已复用预览。' : '') +
       '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'
   } catch (e) {
-    if (current()) status(compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
+    if (current()) {
+      if (project.strict) profileNotes()
+      status(preview.numPages || compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
+    }
   } finally {
+    clearTimeout(job.timer)
     if (busy === job) {
       const next = pending
       busy = pending = false
@@ -194,7 +243,8 @@ async function load(next, name) {
     $('figures').disabled = !/\.tex$/i.test(file)
     if (switched) {
       window.showWorkspace(next)
-      build()
+      profileNotes()
+      build({resume:true})
     }
     window.refreshTree?.()
   } finally {

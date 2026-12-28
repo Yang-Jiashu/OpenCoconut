@@ -1,0 +1,162 @@
+"""Synthetic PNGs only. The 8 MP sample is encoded one scanline at a time."""
+import random
+import re
+import struct
+import subprocess
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+
+import raster
+from paths import engine_path
+
+
+WIDTH, HEIGHT = 4000, 2000
+ENGINE = engine_path().resolve()
+
+
+def _chunk(tag, data=b''):
+    return (struct.pack('>I', len(data)) + tag + data
+            + struct.pack('>I', zlib.crc32(tag + data)))
+
+
+def _png(payload, w=WIDTH, h=HEIGHT, bits=8, color=6, interlace=0, dpi=(11811, 11811, 1)):
+    header = struct.pack('>IIBBBBB', w, h, bits, color, 0, 0, interlace)
+    density = _chunk(b'pHYs', struct.pack('>IIB', *dpi)) if dpi else b''
+    return (b'\x89PNG\r\n\x1a\n' + _chunk(b'IHDR', header) + density
+            + _chunk(b'IDAT', payload[:53]) + _chunk(b'IDAT', payload[53:]) + _chunk(b'IEND'))
+
+
+def _pixels():
+    # Keep the working set small. Each row alternates opaque and translucent pixels.
+    row = b'\0' + b'\x12\x34\x56\xff\x9a\xbc\xde\x40' * (WIDTH // 2)
+    encoder = zlib.compressobj(1)
+    return b''.join(encoder.compress(row) for _ in range(HEIGHT)) + encoder.flush()
+
+
+class RasterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.png = _png(_pixels())
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        cache = patch.dict(raster._cache, clear=True)
+        cache.start()
+        self.addCleanup(cache.stop)
+
+    def test_split_filters_and_channels_across_decoder_chunks(self):
+        # Incompressible filtered bytes force at least one decoder input boundary.
+        rng = random.Random(42)
+        rows = [rng.randbytes(WIDTH * 4) for _ in range(5)]
+        compressed = zlib.compress(b''.join(bytes([i]) + row for i, row in enumerate(rows)))
+        self.assertGreater(len(compressed), 65536)
+        rgb, alpha = raster._split(WIDTH, 5, compressed)
+        expected_rgb = bytearray()
+        expected_alpha = bytearray()
+        for index, row in enumerate(rows):
+            expected_rgb.append(index)
+            expected_alpha.append(index)
+            for pos in range(0, len(row), 4):
+                expected_rgb.extend(row[pos:pos + 3])
+                expected_alpha.append(row[pos + 3])
+        self.assertEqual(zlib.decompress(rgb), expected_rgb)
+        self.assertEqual(zlib.decompress(alpha), expected_alpha)
+
+    def test_split_rejects_invalid_rows_and_streams(self):
+        row = b'\x00abcd'
+        for payload in (zlib.compress(row[:-1]), zlib.compress(b'\x05abcd'),
+                        zlib.compress(row * 2), zlib.compress(row)[:-1],
+                        zlib.compress(row) + b'trailing'):
+            with self.subTest(payload=payload), self.assertRaises((ValueError, zlib.error)):
+                raster._split(1, 1, payload)
+
+    def test_wrap_rejects_unsupported_headers_and_damaged_chunks_before_decode(self):
+        for kwargs in [dict(w=WIDTH - 1), dict(w=32769), dict(w=16384, h=8192),
+                       dict(color=2), dict(bits=16), dict(interlace=1),
+                       dict(dpi=None), dict(dpi=(200, 200, 1)), dict(dpi=(11811, 4000, 1))]:
+            with self.subTest(kwargs=kwargs), patch.object(raster, '_split') as decode:
+                self.assertIsNone(raster._wrap(_png(b'ignored', **kwargs)))
+                decode.assert_not_called()
+        damaged = bytearray(self.png)
+        damaged[damaged.index(b'IDAT') + 5] ^= 1
+        for data in (b'not a PNG', self.png[:-1], damaged):
+            self.assertIsNone(raster._wrap(data))
+
+    def test_prepare_reuses_pdf_without_mutating_originals(self):
+        (self.root/'fig').mkdir()
+        source = br'''\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\includegraphics[width=0.3\linewidth]{fig/a.png}
+\includegraphics[width=0.3\linewidth]{fig/a.png}
+\includegraphics[width=100pt]{fig/b.png}
+\end{document}
+'''
+        originals = {'main.tex': source, 'fig/a.png': self.png, 'fig/b.png': self.png}
+        for name, data in originals.items():
+            (self.root/name).write_bytes(data)
+        stamp = {str(self.root/name): None for name in originals}
+        overlay = {}
+        with patch.object(raster, '_image', wraps=raster._image) as image, \
+                patch.object(raster, '_wrap', wraps=raster._wrap) as encode:
+            raster.prepare(self.root, stamp, overlay)
+            self.assertEqual(image.call_count, 2)  # One lookup per unique path.
+            repeated = {}
+            raster.prepare(self.root, stamp, repeated)
+            self.assertEqual(repeated, overlay)
+            encode.assert_called_once()  # Identical bytes, even at a second path.
+        self.assertEqual(len(overlay), 2)
+        (name,) = [p for p in overlay if p.suffix == '.pdf']
+        pdf = overlay[name]
+        self.assertTrue(pdf.startswith(b'%PDF-'))
+        self.assertTrue(pdf.rstrip().endswith(b'%%EOF'))
+        self.assertIn(b'/SMask ', pdf)
+        self.assertIn(b'/DeviceGray', pdf)
+        self.assertEqual(pdf.count(b'/Predictor 15'), 2)
+        offset = int(re.search(br'startxref\s+(\d+)', pdf)[1])
+        self.assertEqual(pdf[offset:offset+4], b'xref')
+        self.assertEqual(overlay[Path('main.tex')].count(name.name.encode('ascii')), 3)
+        after = {p.relative_to(self.root).as_posix(): p.read_bytes()
+                 for p in self.root.rglob('*') if p.is_file()}
+        self.assertEqual(after, originals)
+
+        if ENGINE.is_file():
+            # Only the regenerated TeX and its PDF enter the integration test.
+            with tempfile.TemporaryDirectory() as work:
+                for rel, body in overlay.items():
+                    (Path(work)/rel).write_bytes(body)
+                run = subprocess.run([str(ENGINE), '--untrusted', 'main.tex'], cwd=work,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stdout[-2000:])
+                result = (Path(work)/'main.pdf').read_bytes()
+                self.assertTrue(result.startswith(b'%PDF-'))
+                self.assertTrue(result.rstrip().endswith(b'%%EOF'))
+
+    def test_prepare_keeps_native_paths_and_bad_pixel_data(self):
+        main = self.root/'main.tex'
+        image = self.root/'a.png'
+        stamp = {str(main): None, str(image): None}
+        main.write_bytes(br'''\includegraphics{a.png}
+\includegraphics[height=3cm]{a.png}
+\includegraphics[width=90pt,height=2cm]{a.png}
+\includegraphics[trim=1 2 3 4,clip,width=\linewidth]{a.png}
+\includegraphics[width=\customsize]{a.png}
+\includegraphics[width=10cm]{\dynamicpath/a.png}
+\includegraphics[width=0.3\linewidth]{../a.png}
+% \includegraphics[width=0.3\linewidth]{a.png}
+''')
+        image.write_bytes(self.png)
+        overlay = {}
+        with patch.object(raster, '_image') as lookup:
+            raster.prepare(self.root, stamp, overlay)
+            lookup.assert_not_called()
+        main.write_bytes(br'\includegraphics[width=0.3\linewidth]{a.png}')
+        image.write_bytes(_png(zlib.compress(b'\x00short')))
+        raster.prepare(self.root, stamp, overlay)
+        self.assertEqual(overlay, {})
+        self.assertFalse(raster._cache)
