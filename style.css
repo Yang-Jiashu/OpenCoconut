@@ -1,0 +1,17 @@
+*{box-sizing:border-box}body{margin:0;color:#25364a;font:14px -apple-system,sans-serif;background:#dfe5eb}
+header,nav,footer{display:flex;align-items:center;gap:12px;padding:0 18px}
+header{height:60px;background:#142b36;color:white}strong{font-size:17px}i{flex:1}
+button,a,select,input,textarea{font:inherit;color:inherit;border:1px solid #d5dee4;border-radius:7px;background:white;padding:7px 11px;text-decoration:none}
+button,select,a{cursor:pointer}header button{background:#26424e;border-color:#44606a}
+.primary{background:#08775e;color:white;border-color:transparent}header .primary{background:#80edc3;color:#123839;font-weight:bold}
+button:hover,a:hover{filter:brightness(.93)}button:disabled,small,footer{color:#738294}
+main{display:grid;grid-template-columns:1fr 1fr;height:calc(100vh - 60px);gap:2px}
+section{min-width:0;min-height:0;display:flex;flex-direction:column;background:white}
+nav{min-height:52px;border-bottom:1px solid #e1e6eb}footer{height:32px;font-size:12px;border-top:1px solid #eee}
+select{max-width:65%}#editor,#pages{flex:1;min-height:0}.CodeMirror{height:100%;font:15px/1.75 Menlo,monospace}
+.CodeMirror-lines{padding:18px 0}.CodeMirror-gutters{background:#f8fafb;border:0;padding:0 9px}
+#pages{overflow:auto;padding:20px;background:#e8ecf1}canvas{display:block;margin:0 auto 16px;box-shadow:0 2px 9px #22334424}
+pre{white-space:pre-wrap;overflow:auto;max-height:34vh;background:#fff3ef;margin:0;padding:15px;color:#a23a2b}
+dialog{width:580px;border:0;border-radius:16px;padding:24px;color:inherit}dialog::backdrop{background:#142b3666}
+dialog nav{padding:0}textarea,input,dialog select{width:100%;max-width:100%;display:block;margin:12px 0}
+textarea{height:16vh;resize:vertical;line-height:1.55}#source{background:#f5f8fa}

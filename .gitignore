@@ -1,0 +1,13 @@
+engine
+cm.js
+stex.js
+codemirror.min.css
+worker.js
+pdf.min.js
+__pycache__/
+.DS_Store
+*.pdf
+*.tex
+!示例/main.tex
+*.bib
+.env*

@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>OpenOverleaf</title>
+<meta name="session" content="SESSION_TOKEN">
+<link rel="stylesheet" href="codemirror.min.css"><link rel="stylesheet" href="style.css">
+<header><strong>◩　OpenOverleaf</strong><button id="openFile">打开主文件…</button><span id="project"></span><i></i><button id="ai">✦　AI 助手</button><button class="primary" id="compile">▶　编译　⌘ ↵</button></header>
+<main><section><nav><select id="files"></select><i></i><small id="saved"></small></nav><div id="editor"></div>
+<footer><span id="position"></span><i></i>UTF-8　 /　LaTeX</footer></section>
+<section><nav><b id="status">正在启动</b><i></i><button id="minus">−</button><span id="zoom">100%</span><button id="plus">＋</button><a id="download" hidden>下载 PDF</a></nav>
+<div id="pages"></div><pre id="errors" hidden></pre></section></main>
+<dialog id="panel"><nav><strong>✦　Codex 助手</strong><i></i><button id="closePanel">关闭</button></nav>
+<p>确认发送以下内容给 Codex。可能消耗账号额度。</p>
+<select id="task"><option>润色选段，保留原语言、公式、引用和 LaTeX 命令，仅返回替换文本</option><option>解释编译报错，指出文件、行号和最小修复建议</option></select>
+<textarea id="source" readonly></textarea><input id="instruction" placeholder="补充要求（可选）">
+<button class="primary" id="ask">发送给 Codex</button>
+<textarea id="answer" placeholder="建议会显示在这里，可编辑后再应用"></textarea><button id="apply" disabled>替换选区</button></dialog>
+<script src="cm.js"></script><script src="stex.js"></script><script src="pdf.min.js"></script><script src="app.js"></script></html>
