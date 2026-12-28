@@ -6,7 +6,7 @@
   panel.hidden = true
   panel.setAttribute('aria-label', '编译错误定位')
   log.before(panel)
-  let generation = 0, mark
+  let generation = 0, marks = []
 
   // Tectonic reports the path as written in \input, often without ".tex".
   // A line number alone can belong to a nested input, never guess its file.
@@ -48,8 +48,16 @@
   }
 
   function clearMark() {
-    if (mark) cm.removeLineClass(mark, 'background', 'diagnostic-line')
-    mark = null
+    for (const mark of marks) cm.removeLineClass(mark, 'background', 'diagnostic-line')
+    marks = []
+  }
+  function markLines(hits) {
+    clearMark()
+    for (const issue of hits) {
+      if (issue.name === file && issue.line <= cm.lineCount()) {
+        marks.push(cm.addLineClass(issue.line - 1, 'background', 'diagnostic-line'))
+      }
+    }
   }
   cm.on('change', clearMark)
 
@@ -62,6 +70,7 @@
     if (!message || !project) return
     const hits = locations(message, project.files)
     if (!hits.length) return
+    markLines(hits)
     const owner = project, version = revision
     const feedback = document.createElement('div')
     feedback.setAttribute('role', 'status')
@@ -87,8 +96,7 @@
         const pos = {line, ch:Math.max(0, cm.getLine(line).search(/\S/))}
         cm.setCursor(pos)
         cm.scrollIntoView(pos, 70)
-        clearMark()
-        mark = cm.addLineClass(line, 'background', 'diagnostic-line')
+        markLines(hits)
         cm.focus()
         if (repair && !window.reviewCompileFix(issue)) {
           feedback.textContent = '请手动选择需要修改的源码，再打开 AI 助手。'

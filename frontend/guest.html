@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>协作编辑 · OpenCoconut</title>
+  <link rel="icon" href="coconut.svg">
+  <link rel="stylesheet" href="codemirror.min.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="history.css">
+  <link rel="stylesheet" href="guest.css">
+</head>
+<body>
+  <header>
+    <img alt="" src="coconut.svg" width="38" height="38">
+    <strong>OpenCoconut</strong>
+    <span id="sharedName">协作编辑</span><i></i>
+    <button id="reviewFile" disabled>批注与修订</button>
+    <button id="saveFile" class="primary" disabled>保存</button>
+  </header>
+  <section id="sourcePane">
+    <div id="editor"></div>
+    <footer><span id="position"></span><i></i><span id="saved"></span></footer>
+    <div id="status" role="status">正在连接…</div>
+  </section>
+  <div id="selection" hidden></div>
+  <input type="checkbox" id="auto" hidden>
+  <script src="cm.js"></script><script src="stex.js"></script>
+  <script src="guest.js"></script><script src="history.js"></script>
+</body>
+</html>

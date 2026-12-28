@@ -1,0 +1,43 @@
+#sourcePane footer :is(#writingCount,#writingIssues) {
+  font:inherit;
+  font-variant-numeric:tabular-nums;
+  line-height:18px;
+  padding:1px 5px;
+  border:none;
+  color:var(--accent);
+  background:#e9f7f2;
+  border-radius:5px;
+}
+#sourcePane footer #writingIssues {color:#b03226;background:#fff0eb}
+#sourcePane footer :is(#writingCount,#writingIssues):hover {text-decoration:underline}
+.CodeMirror .writing-error-line {background:#fff0ed;box-shadow:inset 3px 0 #d7493e}
+.CodeMirror .writing-error-token {text-decoration:underline wavy #c03626;text-underline-offset:3px}
+#writingStats p {font-weight:550;line-height:1.75;color:var(--accent)}
+#writingStats .writing-files {max-height:42vh;overflow:auto;overscroll-behavior:contain;margin:12px 0}
+#writingStats .writing-files>div {display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:8px 0}
+#writingStats .writing-files span {overflow-wrap:anywhere}
+#writingStats .writing-files b {font-weight:550;font-variant-numeric:tabular-nums}
+#writingStats small {display:block;line-height:1.7}
+#writingHints {
+  position:fixed;
+  z-index:21;
+  width:min(calc(360px * var(--ui-scale,1)),96vw);
+  max-height:min(260px,38vh);
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:5px;
+  background:white;
+  border:1px solid var(--line);
+  border-radius:10px;
+  box-shadow:0 6px 22px #122e432b;
+  font-size:calc(13px * var(--ui-scale,1));
+}
+#writingHints [role=option] {display:grid;cursor:pointer;padding:5px 9px;border-radius:6px;user-select:none}
+#writingHints [role=option]:hover {background:#edf4f7}
+#writingHints [aria-selected=true] {background:#dff5ed;color:#08614c}
+#writingHints :is(b,small) {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#writingHints b {font:550 1em/1.6 ui-monospace,Menlo,monospace}
+#writingHints small {font-size:.92em}
+@container (width < 560px) {
+  #sourcePane footer span:last-child:not(#position) {display:none}
+}

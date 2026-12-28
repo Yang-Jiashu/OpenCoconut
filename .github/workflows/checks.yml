@@ -37,3 +37,11 @@ jobs:
         run: node --test tests/js/*.test.js
       - name: Exercise desktop launch, file management and compilation
         run: python -m unittest -v
+      - name: Check layout, editing, reviews and concurrent saves in Chromium
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install playwright==1.60.0
+          python -m playwright install --only-shell chromium
+          python tests/browser/layout.py
+          python tests/browser/writing.py
+          python tests/browser/workspace.py

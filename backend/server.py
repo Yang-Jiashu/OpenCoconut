@@ -11,15 +11,15 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootstrap, compiler, desktop, jobs, library, paths, resources, workspace
+from . import bootstrap, compiler, desktop, history, integrations, jobs, library, paths, resources, sharing, workspace
 from .figures import import_figure, list_figures, resolve_figure
 from .package import import_zip, export_zip, add_bundle
 
 BASE = paths.BASE
 TOKEN = secrets.token_urlsafe()
 _JS = ('app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
-       'outline', 'preview', 'preview-images', 'selection', 'sync')
-_CSS = ('style', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync')
+       'history', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync')
+_CSS = ('style', 'history', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
 assets.update({name + '.js': paths.FRONTEND / 'js' / (name + '.js') for name in _JS})
 assets.update({name + '.css': paths.FRONTEND / 'css' / (name + '.css') for name in _CSS})
@@ -109,6 +109,13 @@ def action(data, displayed=None):
     if op == 'ai':
         return assistant(data['prompt'])
     main = projects[data['id']]
+    if op == 'integration':
+        return integrations.action(main, data, file_lock)
+    if op == 'share':
+        return sharing.action(main, data, file_lock)
+    if op in history.OPS:
+        with file_lock:
+            return sharing.edit(main, data)
     if op == 'sync':
         return compiler.sync_map(main, data.get('token'))
     if op == 'tree':
@@ -149,32 +156,14 @@ def action(data, displayed=None):
         return list_figures(main)
     if op == 'figure':
         return resolve_figure(main, data['path'])
-    if op not in ('read', 'save'):
+    if op != 'read':
         raise ValueError('未知操作')
     with file_lock:
         path = workspace.location(main, data['file'])
         if not workspace.editable(path):
             raise ValueError('请选择 8 MiB 以内的 UTF-8 文本文件')
         with path.open('r', encoding='utf8', newline='') as f:
-            old = f.read()
-        if op == 'read':
-            return old
-        if old != data['old']:
-            raise ValueError('磁盘文件已变化，已暂停保存。请复制编辑内容后重新打开文件。')
-        if len(data['text'].encode('utf8')) > workspace.MAX_TEXT:
-            raise ValueError('单个文本文件不能超过 8 MiB')
-        if old != data['text']:
-            with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.opencoconut-',
-                                             delete=False) as tmp:
-                try:
-                    tmp.write(data['text'].encode('utf8'))
-                    tmp.close()
-                    shutil.copymode(path, tmp.name)
-                    os.replace(tmp.name, path)
-                    jobs.invalidate(main)
-                finally:
-                    Path(tmp.name).unlink(missing_ok=True)
-        return True
+            return f.read()
 
 
 def response_type(path):
@@ -266,7 +255,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         except Exception as exc:
             response = dict(error=str(exc))
-        self.reply(json.dumps(response).encode(),'application/json')
+        try:
+            self.reply(json.dumps(response).encode(),'application/json')
+        except (BrokenPipeError, ConnectionResetError):
+            # Switching projects or closing a tab cancels in-flight reads.
+            return
 
 
 def serve(open_browser=True):

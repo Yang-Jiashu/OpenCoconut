@@ -66,6 +66,42 @@
       (right && !/^[,}]/.test(right) ? ',' : '')
   }
 
+  // One short-lived project index per source type. Coalesce successive
+  // keystrokes while a read is in flight, without retaining raw file text.
+  function cache(loader) {
+    let active
+    function clear() {
+      active?.controller.abort()
+      active = null
+    }
+    function load(owner) {
+      if (active && active.owner === owner && active.files === owner.files &&
+          Date.now() - active.started < 30000) return active.promise
+      clear()
+      const controller = new AbortController()
+      const promise = loader(owner, controller.signal)
+      active = {owner, files:owner.files, started:Date.now(), controller, promise}
+      return promise
+    }
+    return {load, clear}
+  }
+
+  function completion(line, ch) {
+    // Match only the nearby command, even in a long wrapped paragraph.
+    const start = Math.max(0, ch - 2048)
+    if (start && line.lastIndexOf('%', start - 1) >= 0) return
+    const before = line.slice(start, ch).replace(/\\verb\*?([^\sA-Za-z]).*?\1|\\\\|\\%/g, s => ' '.repeat(s.length))
+    if (before.includes('%')) return
+    const match = /\\((?:[a-z]*cite[a-z]*)|(?:auto|page|eq|name|v|c|cp|V)?ref)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}\\]*)$/i.exec(before)
+    if (!match) return
+    const query = match[2].split(',').at(-1).trimStart()
+    if (query.length > 128 || /[^\p{L}\p{N}:./+_@ -]/u.test(query)) return
+    const suffix = /^[\p{L}\p{N}:./+_@-]*(?=\s*[,}])/u.exec(line.slice(ch, ch + 512))?.[0] || ''
+    const end = ch + suffix.length
+    return {kind:/cite/i.test(match[1]) ? 'cite' : 'ref', query,
+      from:ch - query.length, to:end, close:end === line.length}
+  }
+
   async function collect(files, current, local, read, signal) {
     const paths = (files || []).filter(path => path !== current && /\.bib$/i.test(path))
     if (/\.bib$/i.test(current)) paths.unshift(current)
@@ -91,9 +127,13 @@
   }
 
   if (typeof module !== 'undefined') {
-    module.exports = {parse, search, insertion, collect}
+    module.exports = {parse, search, insertion, collect, cache, completion}
     return
   }
+
+  const index = cache((owner, signal) => collect(owner.files, '', null,
+    path => api('read', {id:owner.id, file:path}, null, signal), signal))
+  window.citationIndex = {cache, completion, search, load:index.load}
 
   const dialog = document.createElement('dialog')
   dialog.id = 'citationDialog'
@@ -170,9 +210,11 @@
     select(-1)
     dialog.showModal()
     query.focus()
-    const data = await collect(s.owner.files, s.path, () => cm.getValue(),
-      path => api('read', {id:s.owner.id, file:path}, null, signal), signal)
-    if (session !== s || signal.aborted || !dialog.open) return
+    const data = /\.bib$/i.test(s.path)
+      ? await collect(s.owner.files, s.path, () => cm.getValue(),
+        path => api('read', {id:s.owner.id, file:path}, null, signal), signal)
+      : await index.load(s.owner)
+    if (!data || session !== s || signal.aborted || !dialog.open) return
     if (s.owner !== project || s.path !== file || s.version !== revision) return dialog.close()
     s.data = data
     update()
@@ -199,5 +241,8 @@
     results = []
     list.replaceChildren()
   }
-  cm.on('change', () => { if (dialog.open) dialog.close() })
+  cm.on('change', (_, change) => {
+    if (dialog.open) dialog.close()
+    if (change.origin === 'setValue' || /\.bib$/i.test(file)) index.clear()
+  })
 })()

@@ -17,6 +17,10 @@
   <link rel="stylesheet" href="layout.css">
   <link rel="stylesheet" href="diagnostics.css">
   <link rel="stylesheet" href="citations.css">
+  <link rel="stylesheet" href="writing.css">
+  <link rel="stylesheet" href="history.css">
+  <link rel="stylesheet" href="integrations.css">
+  <link rel="stylesheet" href="workspace.css">
 </head>
 <body class="is-home">
 <header>
@@ -32,12 +36,23 @@
   <div id="uiZoom"></div>
   <a id="community" target="_blank" rel="noopener noreferrer" href="https://github.com/Yang-Jiashu/OpenCoconut">GitHub ↗</a>
   <div id="editorActions" hidden>
-    <button id="exportZip" title="下载整个项目的源文件">导出 ZIP</button>
+    <button id="projectTools" aria-expanded="false" aria-controls="toolList" aria-haspopup="menu" title="历史、协作、文献、同步与导出">项目工具 <span aria-hidden="true">⌄</span></button>
     <button id="ai" title="使用写作 Skills">✦ AI 助手</button>
     <label class="auto" title="关闭后仍会自动保存，可手动编译" data-shortcut="Enter"><input type="checkbox" id="auto" checked>自动编译</label>
     <button class="primary" id="compile" title="立即编译" data-shortcut="Enter">▶　编译 <kbd></kbd></button>
   </div>
 </header>
+<div id="toolList" role="menu" aria-label="项目工具" hidden>
+  <button role="menuitem" data-tool="history"><svg viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l4 2"/></svg>历史版本与回滚</button>
+  <button role="menuitem" data-tool="review"><svg viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>批注与修订</button>
+  <button role="menuitem" data-tool="share"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2M19 7v8M15 11h8"/></svg>邀请协作</button>
+  <button role="menuitem" data-tool="stats"><svg viewBox="0 0 24 24"><path d="M4 20V9M12 20V3M20 20v-6"/></svg>篇幅与字数统计</button>
+  <hr>
+  <button role="menuitem" data-tool="zotero"><svg viewBox="0 0 24 24"><path d="M3 4h8v16H3zM6 8h2M13 5l5-1 4 15-5 1z"/></svg>Zotero 文献同步</button>
+  <button role="menuitem" data-tool="git"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8M18 9q0 5-6 5t-6 3"/></svg>GitHub 双向同步</button>
+  <hr>
+  <button role="menuitem" id="exportZip" title="下载整个项目的源文件"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 ZIP</button>
+</div>
 <div id="home">
   <div class="homeTitle">
     <div><h1 id="heading">我的项目</h1><p id="subtitle"></p></div>
@@ -150,7 +165,7 @@
 </dialog>
 <div id="selection" role="dialog" aria-label="选区操作" hidden>
   <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
-  <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button data-action="default">✦ Skills</button></div>
+  <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button id="reviewSelection">批注</button><button data-action="default">✦ Skills</button></div>
 </div>
 <dialog id="panel" aria-label="AI 助手">
   <nav><strong>✦　Codex 助手</strong><i></i><button id="closePanel">关闭</button></nav>
@@ -204,4 +219,6 @@
 <script src="outline.js"></script><script src="files.js"></script><script src="editor.js"></script>
 <script src="layout.js"></script><script src="home.js"></script>
 <script src="sync.js"></script>
+<script src="writing.js"></script><script src="history.js"></script>
+<script src="integrations.js"></script><script src="workspace.js"></script>
 </body></html>

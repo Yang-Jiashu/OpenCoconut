@@ -1,0 +1,108 @@
+#ocHistory {
+  --scale:var(--ui-scale,1);
+  width:min(940px,calc(96vw / var(--scale)));
+  max-height:calc(94vh / var(--scale));
+  padding:0;
+  color:var(--ink);
+  overflow:auto;
+}
+#ocHistory nav {
+  position:sticky;
+  top:0;
+  z-index:1;
+  background:white;
+  padding:12px 18px;
+  min-height:0;
+  flex-wrap:wrap;
+  gap:10px;
+}
+#ocHistoryFile { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:32% }
+#ocHistory input { width:13ch; margin:0 }
+#ocHistory #ocName { width:auto; flex:1; min-width:90px }
+#ocHistory #ocResolved { width:auto }
+#ocHistory textarea {
+  display:block;
+  line-height:1.55;
+  font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;
+  width:100%;
+  margin:8px 0;
+  min-height:8em;
+}
+#ocHistory :is(label, small) { font-size:12px }
+#ocHistory small { color:var(--muted); overflow-wrap:anywhere }
+#ocMessage, .oc-conflict {
+  color:#824f15;
+  background:#fff5da;
+  padding:8px 16px;
+  overflow-wrap:anywhere;
+}
+.oc-conflict, .oc-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.oc-conflict { font-size:13px }
+.oc-conflict button { padding:3px 8px; border-color:#eed6a5 }
+#ocBody { padding:16px 18px }
+.oc-revisions, .oc-notes, .oc-columns {
+  display:grid;
+  min-width:0;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:16px;
+}
+.oc-revisions { grid-template-columns:minmax(175px,27%) minmax(0,1fr); margin:14px 0 }
+#ocHistory #ocVersions, #ocHistory .oc-detail { height:clamp(240px,calc(52vh / var(--scale)),580px) }
+#ocVersions, #ocList, #ocDiff { overflow:auto; overflow-wrap:anywhere; scrollbar-gutter:stable }
+#ocVersions button {
+  display:block;
+  width:100%;
+  text-align:left;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  border:0;
+  padding:10px;
+  margin-bottom:3px;
+  font-size:13px;
+}
+#ocHistory small { display:block }
+#ocVersions button[aria-current] { background:#e2f5ee; color:#075844 }
+#ocHistory .oc-detail { display:flex; flex-direction:column; gap:10px }
+.oc-detail label { display:flex; align-items:center; gap:6px; flex:1; min-width:120px }
+#ocCompare { flex:1; min-width:0; text-overflow:ellipsis }
+#ocDiff {
+  border-radius:8px;
+  border:1px solid var(--line);
+  padding-block:8px;
+  font:13px/1.65 ui-monospace,Menlo,Consolas,monospace;
+  white-space:pre-wrap;
+  flex:1;
+}
+#ocDiff>div { padding-inline:10px }
+#ocHistory .oc-insert { background:#e6f8ed; color:#16583f }
+#ocHistory .oc-delete { background:#ffedeb; color:#923f35 }
+#ocHistory blockquote {
+  margin:10px 0;
+  padding:9px 10px;
+  border-left:3px solid #b2c5d2;
+  background:#f3f6f8;
+  color:#415769;
+  max-height:10em;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  white-space:pre-wrap;
+}
+#ocList { margin-top:12px; max-height:calc(52vh / var(--scale)); font-size:13px }
+.oc-entry { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px }
+.oc-entry>.oc-row { margin-top:8px; justify-content:flex-start }
+.oc-entry>div:not(.oc-row) { white-space:pre-wrap; padding:5px 8px }
+#ocHistory .oc-columns textarea { height:calc(42vh / var(--scale)) }
+.oc-people {
+  font-size:12px;
+  max-width:44%;
+  text-overflow:ellipsis;
+  overflow:hidden;
+  color:var(--accent);
+  padding:1px 5px;
+  border:0;
+}
+@media (max-width:760px) {
+  #ocHistory nav { position:static }
+  .oc-columns, .oc-revisions, .oc-notes { grid-template-columns:minmax(0,1fr) }
+  #ocHistory #ocVersions { height:140px }
+}

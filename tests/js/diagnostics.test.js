@@ -151,3 +151,13 @@ test('oversized excerpts and line mismatches leave manual navigation and logs av
   assert.match(w.ui.diagnostics.children.at(-1).textContent, /超出/)
   assert.equal(w.sends.length, 0)
 })
+
+test('compile errors mark the current source immediately without moving the caret', () => {
+  const w = editor(false)
+  w.render('error: main.tex:3: Undefined control sequence')
+  assert.equal(w.cm.marked, 2)
+  assert.equal(w.cm.line, undefined)
+  assert.deepEqual(w.panes, [])
+  w.render('error: sections/part:3: Missing command')
+  assert.equal(w.cm.marked, null)
+})

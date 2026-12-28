@@ -31,5 +31,5 @@
 }
 .diagnostic-item small { display:block; font-size:12px; margin-top:3px; color:#76534b }
 #diagnostics [role=status]:not(:empty) { padding:0 0 9px }
-.diagnostic-line { background:#ffd5b883; box-shadow:inset 3px 0 #cf5f37 }
+.diagnostic-line { background:#ffe7e5; box-shadow:inset 3px 0 #cf423f }
 #diagnosticIssue { margin-top:10px; padding:8px 10px; font-size:13px; background:#fff3ef; color:#963821; border-radius:7px; overflow-wrap:anywhere }

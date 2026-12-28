@@ -56,3 +56,42 @@ test('cancelling an old project discards late results and no bibliography trigge
   assert.equal(await collect(['a.bib','b.bib'], 'main.tex', null, read, controller.signal), undefined)
   assert.equal(reads, 1)
 })
+
+test('completion replaces only the current token and preserves options, sibling keys and braces', () => {
+  const {completion} = require('../../frontend/js/citations.js')
+  for (const [source, kind, query, expected] of [
+    ['中文 \\cite{|','cite','','中文 \\cite{KEY}'],
+    ['\\citep[see][p. 7]{old, an|other}','cite','an','\\citep[see][p. 7]{old, KEY}'],
+    ['\\textcite{garcia|,old}','cite','garcia','\\textcite{KEY,old}'],
+    ['\\eqref{eq:|a}','ref','eq:', '\\eqref{KEY}'],
+    ['\\Cref{fig:1, |}','ref','','\\Cref{fig:1, KEY}'],
+    ['\\% \\autoref*{a|}','ref','a','\\% \\autoref*{KEY}']
+  ]) {
+    const line = source.replace('|',''), result = completion(line,source.indexOf('|'))
+    assert.equal(result.kind, kind)
+    assert.equal(result.query, query)
+    assert.equal(line.slice(0,result.from) + 'KEY' + (result.close ? '}' : '') + line.slice(result.to), expected)
+  }
+  for (const line of ['\\label{a','% \\ref{a','\\\\cite{a','\\verb!\\ref{a!','normal','\\ref{a}']) {
+    assert.equal(completion(line, line.length), undefined, line)
+  }
+  const long = 'a'.repeat(100000) + '\\cite{key'
+  assert.equal(completion(long, long.length).from, 100006)
+  assert.equal(completion('%' + long, long.length + 1), undefined)
+})
+
+test('coalesces reads and discards requests after a project switch or a new file list', async () => {
+  const {cache} = require('../../frontend/js/citations.js')
+  const signals = []
+  const index = cache(async (owner, signal) => { signals.push(signal); return owner.id })
+  const a = {id:'A', files:['a.bib']}, b = {id:'B', files:['a.bib']}
+  assert.equal(index.load(a),index.load(a))
+  assert.equal(signals.length, 1)
+  a.files = ['a.bib','b.bib']
+  assert.equal(await index.load(a), 'A')
+  assert.ok(signals[0].aborted)
+  assert.equal(await index.load(b), 'B')
+  assert.ok(signals[1].aborted)
+  index.clear()
+  assert.ok(signals[2].aborted)
+})

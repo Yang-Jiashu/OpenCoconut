@@ -1,4 +1,5 @@
 'use strict'
+window.workspaceTools = Object.create(null)
 const $ = id => document.getElementById(id)
 const appleKeys = /Mac|iPhone|iPad/i.test(navigator.userAgentData?.platform || navigator.platform)
 const modifier = appleKeys ? '⌘' : 'Ctrl'
@@ -36,7 +37,7 @@ async function api(op, args = {}, upload = null, signal = undefined) {
   }
   const r = await fetch(upload ? '/' + op : '/', {
     method: 'POST', headers, signal,
-    body: upload || JSON.stringify({op, id: project?.id, file, ...args})
+    body: upload || JSON.stringify({op, id: project?.id, file, author:window.workspaceTools.author?.(), ...args})
   })
   if (!r.ok) throw Error('服务已断开，请重新启动')
   if (op === 'build' && r.status === 204) {

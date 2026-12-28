@@ -156,6 +156,9 @@
     const height = Math.max(200, Math.floor(innerHeight - main.getBoundingClientRect().top - scrollY))
     main.style.height = height + 'px'
     const scale = prefs.scale / 100
+    const header = document.querySelector('header')
+    header.classList.toggle('tight', width / scale < 1080)
+    header.classList.toggle('narrow', width / scale < 805)
     const [files, code, pdf] = prefs.visible
     const minTree = Math.round(218 * scale), minCode = Math.round(305 * scale)
     const both = code && pdf

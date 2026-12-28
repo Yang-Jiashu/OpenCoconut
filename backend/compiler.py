@@ -77,6 +77,8 @@ def _stamp(root):
         while folders:
             with os.scandir(folders.pop()) as entries:
                 for entry in entries:
+                    if entry.name == '.opencoconut' and Path(entry.path).parent == root:
+                        continue
                     info = entry.stat(follow_symlinks=False)
                     if (len(files) >= 10000 or getattr(info, 'st_reparse_tag', 0)
                             or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))):
@@ -160,6 +162,8 @@ def _shadow(root, shadow, files, overlay=None):
     while folders:
         rel = folders.pop()
         for source in (root / rel).iterdir():
+            if rel == Path('.') and source.name == '.opencoconut':
+                continue
             dest = shadow / rel / source.name
             if dest.is_dir():
                 folders.append(rel / source.name)
