@@ -31,7 +31,7 @@ The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.
 
 ## Build performance
 
-Across seven local edits to a [20-page test paper](../tools/benchmark.tex) on an Apple M5, the median time from clicking **编译** to seeing the updated first page of the full PDF was **1,116 ms (1.12 s)**. See the [benchmark method and Overleaf test link](overleaf.md).
+Across 21 local edits to a [20-page test paper](../tools/benchmark.tex) on an Apple M5, the median time from clicking **编译** to seeing the updated first page of the full PDF was **371 ms**. See the [benchmark method and Overleaf test link](overleaf.md).
 
 ### Continuous typing
 

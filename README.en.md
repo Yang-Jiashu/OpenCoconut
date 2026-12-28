@@ -5,7 +5,7 @@
 **Write LaTeX locally with a live PDF preview.** Automatic saves and background builds keep the last good PDF visible on errors. No account or subscription required. The interface is in Simplified Chinese.
 
 - **While typing** in the title of the 93-page Llama 3 report, [local previews](docs/guide.en.md#build-performance) took about 30 ms at the median.
-- **Full builds** took a median of **1.12 s** across seven local edits on an Apple M5, from clicking Compile to seeing the updated first page of a [20-page test document](tools/benchmark.tex). [Method and Overleaf test link](docs/overleaf.md)
+- **Full builds** took a median of **371 ms** across 21 local edits on an Apple M5, from clicking Compile to seeing the updated first page of a [20-page test document](tools/benchmark.tex). [Method and Overleaf test link](docs/overleaf.md)
 - **Undo and redo** can restore a recent full PDF and its source map when the inputs match. [Benchmark details](docs/guide.en.md#build-performance)
 
 ![The file tree, LaTeX source and PDF preview side by side](docs/editor.png)
