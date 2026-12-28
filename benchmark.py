@@ -1,5 +1,6 @@
 """Benchmark a generated paper or an isolated copy of a real source archive."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import re
 import statistics
 import subprocess
@@ -8,6 +9,7 @@ import time
 from pathlib import Path
 
 import compiler
+import jobs
 import package
 
 
@@ -55,9 +57,16 @@ def revise(main, index):
         f'We repeat the experiment on sample {index}.\n', encoding='utf8')
 
 
-def measure(main):
+def measure(main, page=None):
     start = time.perf_counter()
-    pdf = compiler.compile_pdf(main)
+    if page is None:
+        pdf = compiler.compile_pdf(main)
+    else:
+        with jobs.register(main) as job:
+            proof = compiler.proof(main, page, job=job)
+        if not proof:
+            return None
+        pdf = proof.path
     elapsed = time.perf_counter() - start
     try:
         size = pdf.stat().st_size
@@ -92,13 +101,15 @@ def archive_paper(root, archive):
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog='Only compile_pdf is timed. Browser rendering, HTTP, edits and PDF checks '
+        epilog='Only compiler calls are timed. Browser rendering, HTTP, edits and PDF checks '
                'are excluded. For real reports, run twice to warm TeX packages. '
                'First-time package downloads may require internet access.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--archive', type=Path, help='trusted ZIP, .tar.gz or .tgz with a literal title')
     mode.add_argument('--pages', type=int, default=20, help='generated pages (default: 20)')
     parser.add_argument('--runs', type=int, default=3, help='trials per repeated case (default: 3)')
+    parser.add_argument('--proof-page', type=int, choices=range(1, 13),
+                        help='also time the prefix preview alongside each edited build')
     args = parser.parse_args()
     if min(args.pages, args.runs) < 1:
         parser.error('--pages and --runs must be positive integers')
@@ -115,11 +126,21 @@ def main():
                 revise(source, index)
             print(f'Synthetic paper: {args.pages} pages, {args.runs} trials per repeated case')
         print(f'First build:      {measure(source):.4f} s', flush=True)
-        edits, unchanged = [], []
-        for index in range(1, args.runs + 1):
-            edit(index)
-            edits.append(measure(source))
-            unchanged.append(measure(source))
+        edits, unchanged, proofs = [], [], []
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for index in range(1, args.runs + 1):
+                edit(index)
+                if args.proof_page:
+                    pending = pool.submit(measure, source, args.proof_page)
+                edits.append(measure(source))
+                if args.proof_page:
+                    elapsed = pending.result()
+                    if elapsed is not None:
+                        proofs.append(elapsed)
+                unchanged.append(measure(source))
+        if args.proof_page:
+            timing = f'{statistics.median(proofs):.4f} s' if proofs else 'skipped'
+            print(f'Prefix median:    {timing} ({len(proofs)}/{args.runs} returned)')
         print(f'Edited median:    {statistics.median(edits):.4f} s')
         print(f'Unchanged median: {statistics.median(unchanged):.4f} s')
 

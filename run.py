@@ -13,7 +13,7 @@ if __name__ == '__main__':
     try:
         bootstrap.ensure()
     except Exception as error:
-        sys.exit(f'Setup failed: {error}\nSee README.md for troubleshooting.')
+        sys.exit(f'Setup failed: {error}\nSee docs/guide.md or docs/guide.en.md for troubleshooting.')
     if not options.setup_only:
         import server
         try:

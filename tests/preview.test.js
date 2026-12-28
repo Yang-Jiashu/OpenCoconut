@@ -65,7 +65,7 @@ function viewer(width = 640) {
           getViewport:({scale}) => ({scale, width:500 * scale, height:(heights[n] || 700) * scale}),
           streamTextContent(){}, cleanup(){},
           render({canvasContext}) {
-            const job = {n, canvas:canvasContext.canvas, cancel(){ this.cancelled = true }}
+            const job = {n, etag, canvas:canvasContext.canvas, cancel(){ this.cancelled = true }}
             job.promise = new Promise((resolve, reject) => { job.finish = resolve; job.fail = reject })
             jobs.push(job)
             return job
@@ -86,7 +86,7 @@ function viewer(width = 640) {
     await frame()
     return sheet
   }
-  return {preview, root, jobs, errors, pdf, frame, jump}
+  return {window, preview, root, jobs, errors, pdf, frame, jump}
 }
 
 test('a jump preempts slow pages and starts with visible content, then the direction of travel', async () => {
@@ -253,4 +253,206 @@ test('restore the last on-screen page only for the exact same PDF, with bounded 
     await frame()
   }
   assert.equal(preview.recent.size, 3)
+})
+
+async function proofViewer(page = 1, width) {
+  const app = viewer(width)
+  const {preview, pdf, jobs, jump, frame} = app
+  assert.equal(preview.proofPage(), 0)
+  await preview.show(pdf('original', 4))
+  await frame()
+  const sheet = await jump(page)
+  jobs.findLast(job => job.n === page).finish()
+  await frame()
+  assert.equal(preview.proofPage(), page)
+  async function display() {
+    const draft = pdf('draft', page)
+    const result = preview.showProof(draft, page)
+    await frame()
+    const job = jobs.findLast(job => job.etag === 'draft')
+    assert.equal(job.n, page)
+    job.finish()
+    assert.equal(await result, true)
+    assert.equal(draft.destroyed, true)
+    assert.equal(sheet.dataset.state, 'proof')
+    assert.equal(sheet.children[1].textContent, '快览 · 全文编译中')
+    return job.canvas
+  }
+  return {...app, sheet, display}
+}
+
+test('a proof displays only the central page, drops stale text, and restores the original synchronously', async () => {
+  const {preview, root, sheet, display, pdf} = await proofViewer(3, 2400)
+  const original = sheet.children
+  const {renderId, documentId} = root.dataset
+  assert.equal(await preview.showProof(pdf('wrong', 3), 2), false)
+  assert.equal(await preview.showProof(pdf('short', 2), 3), false)
+  const proof = await display()
+  assert.ok(proof.width * proof.height <= 2_000_000)
+  assert.equal(sheet.children[0], proof)
+  assert.equal(proof.dataset.state, 'proof')
+  assert.equal(root.children.filter(n => n.dataset.state === 'proof').length, 1)
+  assert.equal(sheet.children.some(n => n.className === 'textLayer'), false)
+  assert.equal(preview.etag, 'original')
+  assert.equal(preview.numPages, 4)
+  assert.deepEqual(root.dataset, {renderId, documentId})
+  preview.clearProof()
+  assert.equal(proof.width, 0)
+  assert.deepEqual(sheet.children, original)
+  assert.equal(sheet.children[1].className, 'textLayer')
+})
+
+test('both PDFs use the optional decoder and the proof survives until the full replacement is painted', async () => {
+  const {window, preview, pdf, frame, sheet, jobs, display} = await proofViewer(2)
+  const original = sheet.children[0], worker = preview.worker, decoded = []
+  window.preparePreviewData = async blob => {
+    decoded.push(blob.etag)
+    return blob.arrayBuffer()
+  }
+  const proof = await display()
+  await preview.show(pdf('complete'))
+  await frame()
+  assert.equal(sheet.children[0], proof)
+  assert.equal(preview.worker, worker)
+  assert.deepEqual(decoded, ['draft', 'complete'])
+  const full = jobs.find(job => job.etag === 'complete' && job.n === 2)
+  full.finish()
+  await frame()
+  assert.equal(sheet.children[0], full.canvas)
+  assert.equal(sheet.dataset.state, 'ready')
+  assert.equal(sheet.children[1].className, 'textLayer')
+  assert.equal(proof.width, 0)
+  assert.equal(original.width, 0)
+})
+
+test('in-flight proof cancellation releases the worker document and a late paint cannot attach', async () => {
+  const {preview, sheet, jobs, frame, pdf, errors} = await proofViewer()
+  const draft = pdf('obsolete', 1)
+  const pending = preview.showProof(draft, 1)
+  await frame()
+  const job = jobs.find(j => j.etag === 'obsolete')
+  preview.cancelPending()
+  assert.equal(job.cancelled, true)
+  assert.equal(job.canvas.width, 0)
+  assert.equal(draft.destroyed, true)
+  assert.equal(await pending, false)
+  job.fail(Error('cancelled'))
+  await frame()
+  assert.equal(sheet.dataset.state, 'ready')
+  assert.deepEqual(errors, [])
+})
+
+test('navigation, zoom, collapse and project changes clear proofs without caching temporary pages', async () => {
+  for (const action of ['scroll', 'zoom', 'ui', 'collapse', 'close']) {
+    const {preview, display, sheet, root, jump} = await proofViewer()
+    const proof = await display()
+    if (action === 'scroll') await jump(2)
+    if (action === 'zoom') preview.setZoom(1.5)
+    if (action === 'ui') preview.setUiScale(1.2)
+    if (action === 'collapse') {
+      root.clientHeight = 0
+      preview.layout()
+      assert.equal(preview.proofPage(), 0)
+    }
+    if (action === 'close') preview.clear()
+    assert.equal(proof.height, 0, action)
+    assert.notEqual(sheet.dataset.state, 'proof', action)
+    assert.equal(preview.recent.size, 0, action)
+  }
+})
+
+test('partial PDF errors are nonfatal and a full PDF load failure restores selectable text', async () => {
+  const {window, preview, sheet, display, jobs, frame, pdf, errors} = await proofViewer()
+  const pending = preview.showProof(pdf('bad', 1), 1)
+  await frame()
+  const bad = jobs.find(job => job.etag === 'bad')
+  bad.fail(Error('bad proof'))
+  assert.equal(await pending, false)
+  assert.equal(bad.canvas.width, 0)
+  assert.deepEqual(errors, [])
+  const proof = await display()
+  window.preparePreviewData = async () => { throw Error('failed to read PDF') }
+  await assert.rejects(preview.show(pdf('new')), /failed to read PDF/)
+  assert.equal(proof.width, 0)
+  assert.equal(preview.etag, 'original')
+  assert.equal(sheet.children[1].className, 'textLayer')
+})
+
+test('a complete result supersedes a delayed proof decoder before any partial page starts rendering', async () => {
+  const {window, preview, jobs, sheet, frame, pdf} = await proofViewer()
+  let release
+  window.preparePreviewData = blob => blob.etag === 'slow'
+    ? new Promise(resolve => { release = () => resolve(blob) })
+    : blob.arrayBuffer()
+  const pending = preview.showProof(pdf('slow', 1), 1)
+  await preview.show(pdf('final', 1))
+  assert.equal(await pending, false)
+  release()
+  await frame()
+  assert.equal(jobs.some(job => job.etag === 'slow'), false)
+  jobs.find(job => job.etag === 'final').finish()
+  await frame()
+  assert.equal(preview.etag, 'final')
+  assert.equal(sheet.dataset.state, 'ready')
+  assert.equal(sheet.children[1].className, 'textLayer')
+})
+
+async function firstPageProof({preview, pdf, frame, jobs, root}) {
+  const pending = preview.showProof(pdf('first', 1), 1)
+  await frame()
+  assert.equal(root.children.length, 0)
+  jobs.at(-1).finish()
+  assert.equal(await pending, true)
+  await frame()
+  assert.equal(root.children.length, 1)
+  const [sheet] = root.children
+  assert.equal(sheet.dataset.pageNumber, '1')
+  assert.equal(sheet.children[0].dataset.state, 'proof')
+  assert.equal(sheet.children[1].textContent, '快览 · 全文编译中')
+  assert.equal(sheet.children.length, 2)
+  assert.equal(preview.proofPage(), 0)
+  assert.equal(preview.numPages, 0)
+  assert.ok(!preview.etag)
+  assert.equal(preview.active.size, 0)
+  return sheet
+}
+
+test('the first proof is reused in-place until the large PDF has painted its first page', async () => {
+  const app = viewer()
+  const {preview, root, jobs, pdf, frame} = app
+  const sheet = await firstPageProof(app)
+  const proof = sheet.children[0]
+  root.scrollTop = 90
+  await preview.show(pdf('large', 500))
+  await frame()
+  assert.equal(root.children.length, 500)
+  assert.equal(root.children[0], sheet)
+  assert.equal(sheet.children[0], proof)
+  assert.equal(root.scrollTop, 90)
+  const first = jobs.find(job => job.etag === 'large' && job.n === 1)
+  first.finish()
+  await frame()
+  assert.equal(sheet.children[0], first.canvas)
+  assert.equal(sheet.children[1].className, 'textLayer')
+  assert.equal(proof.width, 0)
+  assert.equal(preview.proofPage(), 1)
+})
+
+test('cancelling the only proof restores an empty viewer, with no recent document', async () => {
+  const app = viewer()
+  const {preview, root, pdf, frame} = app
+  assert.equal(await preview.showProof(pdf('second'), 2), false)
+  for (const action of ['clearProof', 'clear', 'collapse']) {
+    const sheet = await firstPageProof(app)
+    const proof = sheet.children[0]
+    if (action === 'collapse') {
+      root.clientWidth = 0
+      preview.schedule()
+      await frame()
+    } else preview[action]()
+    assert.equal(root.children.length, 0)
+    assert.equal(proof.width, 0)
+    assert.equal(preview.recent.size, 0)
+  }
+  assert.equal(await preview.showProof(pdf('hidden'), 1), false)
 })

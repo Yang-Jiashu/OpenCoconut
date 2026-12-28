@@ -1,6 +1,7 @@
-"""Serialized Tectonic builds with bounded, process-local caches."""
+"""Serialized full builds, one optional page proof and bounded local caches."""
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -17,6 +18,8 @@ import raster
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
+_PROOF_LOCK = threading.Lock()
+_CACHE_LOCK = threading.Lock()
 _AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm')
 _CACHE_LIMIT = 8 * 1024 * 1024
 _cache = BuildCache()
@@ -246,7 +249,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             job.check()
         stamp = _stamp(main.parent)
         minute = int(time.time() // 60)
-        previous = None if force else _cache.lookup(main)
+        with _CACHE_LOCK:
+            previous = None if force else _cache.lookup(main)
         if previous and previous.metadata.strict != strict:
             previous = None
         if previous and previous.etag and stamp is not None and stamp == previous.metadata.stamp:
@@ -282,8 +286,66 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
             info = _LastBuild(comparable, stamp, minute, notes, strict)
-            entry = _cache.store(main, pdf if stamp is not None and seed else None, seed, info)
+            with _CACHE_LOCK:
+                entry = _cache.store(main, pdf if stamp is not None and seed else None, seed, info)
             return Build(_export(pdf), entry.etag, notes)
+
+
+# A prefix proof never supplies the download, auxiliary files or a cache entry.
+# shipout runs in an internal vertical list. Wait until its enclosing groups
+# have closed before ending XeTeX without flushing the rest of the manuscript.
+_BEGIN = re.compile(rb'(?m)^[ \t]*\\begin\{document\}')
+_HALT = (br'\def\ooPreviewHalt{\ifinner\aftergroup\ooPreviewHalt'
+         br'\else\csname @@end\endcsname\fi}'
+         br'\AddToHook{shipout/after}{\ifnum\ReadonlyShipoutCounter=%d'
+         br'\relax\aftergroup\ooPreviewHalt\fi}')
+
+
+def proof(main, page, *, job, opening=False):
+    """Try one cached-only prefix in parallel. Skip busy/unsupported projects."""
+    if type(page) is not int or not 1 <= page <= 12:
+        raise ValueError('无效的快览页码')
+    if not _PROOF_LOCK.acquire(blocking=False):
+        return None
+    try:
+        job.check()
+        with _CACHE_LOCK:
+            previous = _cache.lookup(main)
+        if previous and previous.metadata.strict:
+            return None
+        seed = previous.seed if previous else {}
+        if not seed and not (opening and page == 1):
+            return None
+        stamp = _stamp(main.parent)
+        if not stamp or (previous and stamp == previous.metadata.stamp):
+            return None
+        overlay, notes = tex_compat.prepare(main, stamp)
+        if previous and notes != previous.metadata.notes:
+            return None
+        rel = Path(main.name)
+        source = overlay[rel] if rel in overlay else main.read_bytes()
+        start = _BEGIN.search(source)
+        if not start or source.count(br'\begin{document}') != 1 or br'\ooPreviewHalt' in source:
+            return None
+        pos = start.start()
+        overlay[rel] = source[:pos] + _HALT % page + b'\n' + source[pos:]
+        with tempfile.TemporaryDirectory() as work:
+            shadow = _shadow(main.parent, Path(work) / 'in', seed, overlay)
+            out = Path(work) / 'out'
+            out.mkdir()
+            run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0',
+                           '-o', str(out), '--', main.name], cwd=shadow,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.8)
+            pdf = out / main.with_suffix('.pdf').name
+            if (run.returncode or not _complete(pdf) or pdf.stat().st_size > 16 * 1024 * 1024
+                    or stamp != _stamp(main.parent)):
+                return None
+            job.check()
+            return Build(_export(pdf), None)
+    except (OSError, NotImplementedError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        _PROOF_LOCK.release()
 
 
 def compile_pdf(main: Path, *, force=False) -> Path:

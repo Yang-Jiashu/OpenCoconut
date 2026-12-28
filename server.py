@@ -23,7 +23,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe()
 assets = {'cm.js','codemirror.min.css','stex.js','worker.js','pdf.min.js','app.js','style.css',
-          'preview.js','preview.css','figures.js','selection.js','files.js','files.css','editor.js',
+          'preview.js','preview-images.js','preview.css','figures.js','selection.js','files.js','files.css','editor.js',
           'layout.js','layout.css','home.js','home.css','coconut.svg'}
 projects = {}
 file_lock = threading.Lock()
@@ -115,18 +115,25 @@ def action(data, displayed=None):
     if op == 'export':
         with file_lock:
             return export_zip(main)
-    if op == 'build':
+    if op in ('build', 'proof'):
         force = data.get('force', False)
         if not isinstance(force, bool):
             raise ValueError('无效的编译选项')
+        if op == 'proof' and (force or data.get('strict') is True):
+            return None
         # Order registration with saves, never hold file_lock while compiling.
         with file_lock:
             if not workspace.editable(main) or main.resolve() != main:
                 raise ValueError('主文件不存在或已改变')
             job = jobs.register(main, data.get('client'))
         with job:
-            result = compiler.build(main, force=force, displayed=displayed, job=job,
-                                    strict=data.get('strict') is True, resume=data.get('resume') is True)
+            if op == 'proof':
+                result = compiler.proof(main, data.get('page'), job=job, opening=data.get('opening') is True)
+                if result is None:
+                    return None
+            else:
+                result = compiler.build(main, force=force, displayed=displayed, job=job,
+                                        strict=data.get('strict') is True, resume=data.get('resume') is True)
         try:
             job.check()  # A save may have won the race with final PDF export.
         except jobs.Cancelled:

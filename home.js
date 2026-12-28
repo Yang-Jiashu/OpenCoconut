@@ -320,9 +320,9 @@
       cm.setOption('readOnly',true)
       try { await save() } catch (e) { return reportSaveError(e) }
       finally { cm.setOption('readOnly',false) }
-      clearTimeout(compileTimer)
-      pending = false
-      revision++
+      noteChange()
+      if (busy) busy.controller.abort()
+      busy = false
       project = null
       preview.clear()
       cm.setValue('')

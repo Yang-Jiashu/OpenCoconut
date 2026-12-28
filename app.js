@@ -90,6 +90,7 @@ function cancelAutoBuild() {
 
 function noteChange() {
   revision++
+  preview.clearProof()
   pending = false
   clearTimeout(compileTimer)
   if (busy?.rendering) preview.cancelPending()
@@ -118,11 +119,41 @@ $('toggleProfile').onclick = () => {
   build({force:true})
 }
 
+// Only an early, visible page of a long report can benefit from prefix
+// typesetting. Never use this result for downloads or build status.
+function proofPage() {
+  if (project?.strict || navigator.hardwareConcurrency === 1 || navigator.deviceMemory <= 2) return 0
+  if (!preview.numPages) {
+    if (!$('pages').clientWidth || !$('pages').clientHeight) return 0
+    const sections = project.files?.filter(name => /\.tex$/i.test(name)).length || 0
+    return sections >= 6 || old.length >= 48 * 1024 ? 1 : 0
+  }
+  if (preview.numPages < 12) return 0
+  const page = preview.proofPage()
+  return page <= Math.min(12, Math.floor(preview.numPages / 3)) ? page : 0
+}
+
+async function requestProof(job, current) {
+  try {
+    const page = proofPage()
+    if (!page) return
+    const opts = {client:client + '.proof', page, opening:!preview.numPages}
+    const blob = await api('proof', opts, null, job.controller.signal)
+    if (blob && current() && !job.rendering && !pending?.force && $('auto').checked) {
+      await preview.showProof(blob, page)
+    }
+  } catch {
+    // No cached packages, a late response or a failed proof are all fine.
+    // Only the full build can report a compile error.
+  }
+}
+
 // Run at most one build and keep one trailing request. Typing invalidates that
 // request, so work for an obsolete revision cannot pile up behind a long job.
 async function build({force = false, automatic = false, resume = false, refresh = false} = {}) {
   if (!project || (automatic && !$('auto').checked)) return
   clearTimeout(compileTimer)
+  if (force) preview.clearProof()
   if (busy) {
     if (busy.owner === project && busy.version === revision) {
       // Upgrade an unsent request in place. Once sent, only an explicit
@@ -160,6 +191,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
     job.timer = setTimeout(progress, 1000)
     const opts = {client, resume, strict:!!project.strict}
     if (job.force) opts.force = true
+    if ((job.automatic || resume) && !job.force && !refresh && $('auto').checked) requestProof(job, current)
     const blob = await api('build', opts, null, job.controller.signal)
     if (!current() || pending?.force) return
     const elapsed = Math.round(performance.now() - start)
@@ -175,7 +207,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
       download.href = URL.createObjectURL(blob)
       download.download = project.main.replace(/\.tex$/i, '.pdf')
       download.hidden = false
-    }
+    } else preview.clearProof()
     if (blob?.info?.refresh) {
       pending = pending?.force ? pending : {refresh:true}
       return
@@ -187,6 +219,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
       '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'
   } catch (e) {
     if (current()) {
+      preview.clearProof()
       if (project.strict) profileNotes()
       status(preview.numPages || compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
     }
@@ -267,7 +300,7 @@ cm.on('change', (_, change) => {
   saveTimer = setTimeout(() => save().catch(reportSaveError), delay)
   if ($('auto').checked) {
     status('等待编译…')
-    compileTimer = setTimeout(() => build({automatic:true}), autoDelay)
+    compileTimer = setTimeout(() => build({automatic:true}), preview.numPages >= 12 ? 200 : autoDelay)
   } else status('已修改 · 待编译')
 })
 cm.on('cursorActivity', () => {
@@ -291,6 +324,7 @@ $('auto').onchange = () => {
   if ($('auto').checked && compiled !== revision) build({automatic:true})
   else if (!$('auto').checked) {
     cancelAutoBuild()
+    preview.clearProof()
     if (compiled !== revision && $('errors').hidden && !(busy?.sent && busy.version === revision))
       status('已修改 · 待编译')
   }

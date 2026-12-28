@@ -11,7 +11,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 // compiler response can complete independently, even after abort or navigation.
 function editor() {
   let time = 0, seq = 0, text = '', releaseRender
-  const timers = new Map(), ui = {}, events = {}, requests = [], builds = [], shown = []
+  const timers = new Map(), ui = {}, events = {}, requests = [], builds = [], proofs = [], shown = []
   function element(id) {
     return ui[id] ||= {style:{}, title:'', hidden:true, replaceChildren(){},
       removeAttribute(name){ delete this[name] }}
@@ -36,13 +36,17 @@ function editor() {
     on(name, fn){ events[name] = fn }
   }
   const preview = {
-    generation:0,
+    generation:0, numPages:0, page:1,
+    proofPage(){ return this.page },
+    clearProof(){ this.proof = null },
+    async showProof(blob, page){ this.proof = [blob.name, page] },
     cancelPending(){ this.generation++ },
     clear(){ this.cancelPending(); this.etag = null; this.numPages = 0 },
     async show(blob) {
       const token = ++this.generation
       if (this.block) await new Promise(resolve => { releaseRender = resolve })
       if (token !== this.generation) return 0
+      this.clearProof()
       shown.push(blob.name)
       this.etag = blob.etag
       return this.numPages = 2
@@ -59,10 +63,11 @@ function editor() {
     fetch(_, options) {
       const req = {...JSON.parse(options.body), time, headers:options.headers, signal:options.signal}
       requests.push(req)
-      if (req.op !== 'build') {
+      if (req.op !== 'build' && req.op !== 'proof') {
         return {ok:true, headers:{get(){}}, json:() => ({value:'example'})}
       }
-      builds.push(req)
+      if (req.op === 'proof') proofs.push(req)
+      else builds.push(req)
       return new Promise((resolve, reject) => {
         req.finish = (name, info) => resolve({
           ok:true, status:name ? 200 : 204,
@@ -76,7 +81,7 @@ function editor() {
   const run = source => vm.runInContext(source, context)
   run(script)
   run("project = {id:'a',main:'main.tex'}; file = 'main.tex'; old = ''")
-  return {run, ui, builds, shown, preview, tick,
+  return {run, ui, builds, proofs, shown, preview, tick,
     saves:() => requests.filter(r => r.op === 'save'),
     edit(value){ text = value; events.change(cm, {origin:'+input'}) },
     auto(enabled){ ui.auto.checked = enabled; ui.auto.onchange() },
@@ -270,4 +275,85 @@ test('a matching older project shows the cached page before rechecking it once',
   assert.equal(e.run('compiled'), 0)
   assert.equal(e.builds.length, 2)
   assert.deepEqual(e.shown, ['earlier', 'checked'])
+})
+
+test('a proof shows only the chosen page and never replaces the download or confirms success', async () => {
+  const e = editor()
+  e.preview.numPages = 93
+  e.preview.page = 3
+  e.ui.download.href = 'blob:original'
+  e.edit('new title')
+  await e.tick(200)
+  assert.equal(e.proofs.length, 1)
+  assert.equal(e.proofs[0].page, 3)
+  assert.notEqual(e.proofs[0].client, e.builds[0].client)
+  e.proofs[0].finish('partial')
+  await e.tick()
+  assert.deepEqual(e.preview.proof, ['partial', 3])
+  assert.equal(e.ui.download.href, 'blob:original')
+  assert.equal(e.run('compiled'), -1)
+  e.builds[0].fail(Error('bad last chapter'))
+  await e.tick()
+  assert.equal(e.preview.proof, null)
+  assert.equal(e.ui.download.href, 'blob:original')
+  assert.match(e.ui.errors.textContent, /bad last chapter/)
+})
+
+test('a new edit, a finished build and a manual bypass invalidate late proofs', async () => {
+  const e = editor()
+  e.preview.numPages = 50
+  e.edit('one')
+  await e.tick(240)
+  e.edit('two')
+  e.proofs[0].finish('obsolete')
+  e.builds[0].finish('obsolete')
+  await e.tick(250)
+  assert.equal(e.preview.proof, null)
+  e.builds[1].finish('final')
+  await e.tick()
+  e.proofs[1].finish('late')
+  await e.tick()
+  assert.equal(e.preview.proof, null)
+  assert.equal(e.ui.download.href, 'blob:final')
+  e.preview.numPages = 50
+  e.edit('three')
+  await e.tick(250)
+  e.enter(true)
+  e.proofs[2].finish('ignored')
+  await e.tick()
+  assert.equal(e.preview.proof, null)
+  e.builds[2].finish('ignored')
+  await e.tick()
+  assert.equal(e.builds[3].force, true)
+  assert.equal(e.proofs.length, 3)
+})
+
+test('short papers, distant or hidden pages and strict mode skip extra TeX work', async () => {
+  for (const [pages, page, strict] of [[6,1,false],[100,13,false],[18,7,false],[70,0,false],[50,2,true]]) {
+    const e = editor()
+    e.preview.numPages = pages
+    e.preview.page = page
+    e.run('project.strict = ' + strict)
+    e.edit('chapter')
+    await e.tick(500)
+    assert.equal(e.proofs.length, 0)
+    assert.equal(e.builds.length, 1)
+  }
+})
+
+test('opening a large source tree can preview page one before any successful build', async () => {
+  const e = editor()
+  e.run("project.files = ['1.tex', '2.tex', '3.tex', '4.tex', '5.tex', '6.tex']; $('pages').clientWidth = 600; $('pages').clientHeight = 800; build({resume:true})")
+  await e.tick()
+  assert.equal(e.proofs.length, 1)
+  assert.equal(e.proofs[0].opening, true)
+  assert.equal(e.proofs[0].page, 1)
+  e.proofs[0].finish('prefix')
+  await e.tick()
+  assert.deepEqual(e.preview.proof, ['prefix', 1])
+  assert.equal(e.ui.download.href, undefined)
+  e.builds[0].finish('complete')
+  await e.tick()
+  assert.equal(e.preview.proof, null)
+  assert.equal(e.ui.download.href, 'blob:complete')
 })

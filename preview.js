@@ -3,9 +3,21 @@
 const PDF_PAGE_PIXELS = 4_000_000
 const PDF_BUFFER_PIXELS = 12_000_000
 const PDF_PARALLEL_PAINTS = 2
+const PDF_PROOF_PIXELS = 2_000_000
+
+function previewBytes(blob) {
+  return window.preparePreviewData ? window.preparePreviewData(blob) : blob.arrayBuffer()
+}
 
 function freePDFCanvas(canvas) {
   if (canvas) canvas.width = canvas.height = 0
+}
+
+function pdfSheet(number) {
+  const node = document.createElement('div')
+  node.className = 'pdf-sheet'
+  node.dataset.pageNumber = String(number)
+  return node
 }
 
 window.Preview = class Preview {
@@ -25,36 +37,129 @@ window.Preview = class Preview {
     this.schedule = () => {
       if (!this.frame) this.frame = requestAnimationFrame(() => {
         this.frame = 0
-        if (this.doc) this.layout()
+        if (this.doc || this.proof) this.layout()
       })
     }
-    container.addEventListener('scroll', this.schedule, {passive:true})
+    container.addEventListener('scroll', () => {
+      if (this.proof && this.proofTarget() !== this.proof.number) this.clearProof()
+      this.schedule()
+    }, {passive:true})
     this.resize = new ResizeObserver(this.schedule)
     this.resize.observe(container)
   }
 
   get numPages() { return this.doc?.numPages || 0 }
 
-  async show(blob) {
-    const generation = ++this.generation
-    const data = await blob.arrayBuffer()
-    if (generation !== this.generation) return 0
+  openPDF(data) {
     this.worker ||= new pdfjsLib.PDFWorker()
-    const loading = pdfjsLib.getDocument({
+    return pdfjsLib.getDocument({
       data, worker:this.worker, isEvalSupported:false,
       canvasMaxAreaInBytes:32 * 1024 * 1024
     })
-    let doc, first
+  }
+
+  proofPage() {
+    const root = this.root
+    if (!this.doc || !root.clientWidth || !root.clientHeight) return 0
+    return Number(this.firstAt(root.scrollTop + root.clientHeight / 2)?.dataset.pageNumber) || 0
+  }
+
+  // An empty viewer can accept a first-page proof without advertising a PDF.
+  proofTarget() {
+    return !this.doc && this.root.clientWidth && this.root.clientHeight ? 1 : this.proofPage()
+  }
+
+  async showProof(blob, number) {
+    this.clearProof()
+    if (!number || number !== this.proofTarget() || (!this.doc && this.root.children.length)) return false
+    const proof = this.proof = {number, node:this.root.children[number - 1]}
+    const cancelled = new Promise(resolve => { proof.abort = () => resolve(false) })
+    return Promise.race([this.paintProof(blob, proof), cancelled])
+  }
+
+  // A proof is a temporary bitmap, never a replacement for the full PDF.
+  // Keep it separate from the page cache, text, download and document tag.
+  async paintProof(blob, proof) {
+    const current = () => this.proof === proof && this.proofTarget() === proof.number
     try {
+      const data = await previewBytes(blob)
+      if (!current()) return false
+      const loading = proof.loading = this.openPDF(data)
+      const doc = await loading.promise
+      if (!current() || proof.number > doc.numPages) return false
+      const page = await doc.getPage(proof.number)
+      if (!current()) return false
+      this.layout()
+      if (!current()) return false
+      const view = page.getViewport({scale:this.width / page.getViewport({scale:1}).width})
+      const density = Math.min(this.density(view.height), Math.sqrt(PDF_PROOF_PIXELS / (view.width * view.height)))
+      this.paint(proof, page, view, density)
+      await proof.paint.promise
+      if (!current()) return false
+      proof.paint = null
+      proof.canvas.dataset.state = 'proof'
+      proof.canvas.setAttribute('aria-hidden', 'true')
+      proof.label = document.createElement('span')
+      proof.label.className = 'proof-label'
+      proof.label.textContent = '快览 · 全文编译中'
+      if (!proof.node) {
+        proof.node = pdfSheet(1)
+        this.root.style.setProperty('--paper-ratio', view.width / view.height)
+        this.root.appendChild(proof.node)
+      }
+      proof.shown = true
+      this.syncSheet(proof.node)
+      this.schedule()
+      return true
+    } catch {
+      // A partial PDF may be unavailable. The full build is authoritative.
+      return false
+    } finally {
+      if (proof.loading) {
+        proof.loading.destroy().catch(() => {})
+        proof.loading = null
+      }
+      if (!proof.shown && this.proof === proof) this.clearProof()
+    }
+  }
+
+  clearProof() {
+    const proof = this.proof
+    if (!proof) return
+    this.proof = null
+    proof.abort()
+    proof.paint?.cancel()
+    proof.loading?.destroy().catch(() => {})
+    proof.loading = null
+    if (proof.shown && this.doc) this.syncSheet(proof.node)
+    else if (proof.shown) {
+      this.root.replaceChildren()
+      this.root.scrollTo(0, 0)
+    }
+    freePDFCanvas(proof.canvas)
+    this.schedule()
+  }
+
+  async show(blob) {
+    const generation = ++this.generation
+    if (this.proof && !this.proof.shown) this.clearProof()
+    let doc, first, loading
+    try {
+      const data = await previewBytes(blob)
+      if (generation !== this.generation) return 0
+      loading = this.openPDF(data)
       doc = await loading.promise
       first = (await doc.getPage(1)).getViewport({scale:1})
     } finally {
-      if (!first || generation !== this.generation) await loading.destroy()
+      if (!first && generation === this.generation) this.clearProof()
+      if (!first || generation !== this.generation) await loading?.destroy()
     }
     if (generation !== this.generation) return 0
 
     const saved = !this.doc && this.recent.get(blob.etag)
     const anchor = saved?.anchor || this.anchor()
+    if (this.proof?.shown) this.proof.replacing = true
+    else this.clearProof()
     this.invalidate()
     this.doc?.destroy().catch(this.onError)
     this.doc = doc
@@ -70,19 +175,14 @@ window.Preview = class Preview {
     }
     if (root.children.length < doc.numPages) {
       const pages = document.createDocumentFragment()
-      for (let n = root.children.length + 1; n <= doc.numPages; n++) {
-        const node = document.createElement('div')
-        node.className = 'pdf-sheet'
-        node.dataset.pageNumber = String(n)
-        pages.appendChild(node)
-      }
+      for (let n = root.children.length + 1; n <= doc.numPages; n++) pages.appendChild(pdfSheet(n))
       root.appendChild(pages)
     }
     if (saved) {
       // Only restore a bitmap when the server confirms identical PDF bytes.
       this.recent.delete(blob.etag)
       const node = root.children[saved.page]
-      if (node && root.clientWidth) {
+      if (node && root.clientWidth && node !== this.proof?.node) {
         node.style.aspectRatio = saved.ratio
         node.replaceChildren(saved.canvas)
         this.fallback.set(node, saved.canvas)
@@ -93,21 +193,24 @@ window.Preview = class Preview {
   }
 
   setUiScale(factor) {
+    if (this.uiScale !== factor) this.clearProof()
     this.uiScale = factor
     this.schedule()
   }
 
   setZoom(factor) {
+    if (this.zoom !== factor) this.clearProof()
     this.zoom = factor
     this.schedule()
   }
 
   cancelPending() {
+    this.clearProof()
     this.generation++
   }
 
   remember() {
-    if (!this.etag || !this.doc || !this.root.clientWidth) return
+    if (!this.etag || !this.doc || !this.root.clientWidth || this.proof?.shown) return
     const middle = this.root.scrollTop + this.root.clientHeight / 2
     const sheet = this.firstAt(middle)
     const slot = this.active.get(sheet)
@@ -161,6 +264,7 @@ window.Preview = class Preview {
   }
 
   evict(node, keep = false) {
+    if (!keep && this.proof?.node === node) this.clearProof()
     const slot = this.active.get(node)
     this.active.delete(node)
     slot?.paint?.cancel()
@@ -175,13 +279,30 @@ window.Preview = class Preview {
       freePDFCanvas(this.fallback.get(node))
       this.fallback.delete(node)
     }
-    const held = this.fallback.get(node)
-    if (held) {
-      if (slot?.ready) node.replaceChildren(held)
+    this.syncSheet(node)
+  }
+
+  // Swap a whole page in one DOM operation. Detaching the text layer prevents
+  // a selection on a proof from referring to the previous edition's words.
+  syncSheet(node) {
+    const proof = this.proof
+    if (proof?.shown && proof.node === node) {
+      if (node.dataset.state !== 'proof') node.replaceChildren(proof.canvas, proof.label)
+      node.dataset.state = 'proof'
+      return
+    }
+    const slot = this.active.get(node)
+    if (slot?.ready) {
+      node.replaceChildren(slot.canvas)
+      if (slot.layer) node.appendChild(slot.layer)
+      node.dataset.state = 'ready'
+    } else if (this.fallback.has(node)) {
+      node.replaceChildren(this.fallback.get(node))
       node.dataset.state = 'fallback'
     } else {
       node.replaceChildren()
-      delete node.dataset.state
+      if (slot) node.dataset.state = slot.error ? 'error' : 'loading'
+      else delete node.dataset.state
     }
   }
 
@@ -235,6 +356,7 @@ window.Preview = class Preview {
   layout(anchor, fresh = false) {
     const root = this.root
     if (!root.clientWidth || !root.clientHeight) {
+      this.clearProof()
       if (this.active.size || this.fallback.size) this.invalidate(false)
       return
     }
@@ -243,11 +365,18 @@ window.Preview = class Preview {
     const paperWidth = Math.round(width * this.zoom * this.uiScale)
     if (paperWidth !== this.width) {
       anchor ||= this.anchor()
-      if (!fresh) this.invalidate()
+      if (!this.doc) {
+        if (this.proof?.shown || this.proof?.paint) this.clearProof()
+      } else if (!fresh) {
+        this.clearProof()
+        this.invalidate()
+      }
       this.width = paperWidth
       root.style.setProperty('--paper-width', paperWidth + 'px')
     }
+    if (!this.doc) return
     this.restore(anchor)
+    if (this.proof && this.proofPage() !== this.proof.number) this.clearProof()
     const top = root.scrollTop, end = top + root.clientHeight
     if (top !== this.lastTop) this.direction = Math.sign(top - this.lastTop)
     this.lastTop = top
@@ -269,6 +398,7 @@ window.Preview = class Preview {
     visible.sort((a,b) => overlap(b) - overlap(a))
     const wanted = new Set(visible)
     let budget = PDF_BUFFER_PIXELS - visible.reduce((sum, n) => sum + this.pixels(n), 0)
+    if (this.proof) budget -= PDF_PROOF_PIXELS
     for (const n of this.fallback.keys()) {
       if (!wanted.has(n)) this.evict(n)
     }
@@ -284,10 +414,11 @@ window.Preview = class Preview {
     }
 
     // Superseded getPage promises and text layout must not block a jump.
+    const limit = PDF_PARALLEL_PAINTS - (this.proof && !this.proof.shown ? 1 : 0)
     const queue = [...wanted].filter(n => {
       const slot = this.active.get(n)
       return !slot || (!slot.ready && !slot.error)
-    }).slice(0, PDF_PARALLEL_PAINTS)
+    }).slice(0, limit)
     for (const [node, slot] of this.active) {
       if (!wanted.has(node)) this.evict(node)
       else if (!slot.ready && !slot.error && !queue.includes(node)) this.evict(node, visible.includes(node))
@@ -295,8 +426,8 @@ window.Preview = class Preview {
     for (const node of queue) {
       if (this.active.has(node)) continue
       const slot = {}
-      if (!this.fallback.has(node)) node.dataset.state = 'loading'
       this.active.set(node, slot)
+      this.syncSheet(node)
       this.draw(node, slot).catch(error => {
         if (this.active.get(node) !== slot) return
         slot.paint = null
@@ -305,8 +436,8 @@ window.Preview = class Preview {
         slot.page?.cleanup()
         freePDFCanvas(this.fallback.get(node))
         this.fallback.delete(node)
-        node.replaceChildren()
-        node.dataset.state = 'error'
+        if (this.proof?.node === node) this.clearProof()
+        this.syncSheet(node)
       }).finally(this.schedule)
     }
     for (const node of visible) {
@@ -315,8 +446,18 @@ window.Preview = class Preview {
         slot.reported = true
         this.onError(slot.error)
       }
-      if (slot?.ready && !slot.layer) this.selectable(node, slot)
+      if (slot?.ready && !slot.layer && node.dataset.state !== 'proof') this.selectable(node, slot)
     }
+  }
+
+  paint(slot, page, view, density) {
+    const canvas = slot.canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.floor(view.width * density))
+    canvas.height = Math.max(1, Math.floor(view.height * density))
+    slot.paint = page.render({
+      canvasContext:canvas.getContext('2d', {alpha:false}),
+      viewport:view, transform:[density, 0, 0, density, 0, 0]
+    })
   }
 
   async draw(node, slot) {
@@ -331,16 +472,10 @@ window.Preview = class Preview {
       this.restore(anchor)
       this.schedule()
     }
-    const density = this.density(view.height)
-    const canvas = slot.canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.floor(view.width * density))
-    canvas.height = Math.max(1, Math.floor(view.height * density))
+    this.paint(slot, page, view, this.density(view.height))
+    const canvas = slot.canvas
     canvas.dataset.documentId = this.root.dataset.documentId
     canvas.dataset.renderId = this.root.dataset.renderId
-    slot.paint = page.render({
-      canvasContext:canvas.getContext('2d', {alpha:false}),
-      viewport:view, transform:[density, 0, 0, density, 0, 0]
-    })
     await slot.paint.promise
     if (this.active.get(node) !== slot) return
     slot.paint = null
@@ -348,8 +483,9 @@ window.Preview = class Preview {
     // PDF.js fetches selectable text through an independent stream.
     page.cleanup()
     slot.ready = true
-    canvas.dataset.state = node.dataset.state = 'ready'
-    node.replaceChildren(canvas)
+    canvas.dataset.state = 'ready'
+    if (this.proof?.replacing && this.proof.node === node) this.clearProof()
+    else this.syncSheet(node)
     freePDFCanvas(this.fallback.get(node))
     this.fallback.delete(node)
   }

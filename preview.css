@@ -30,8 +30,8 @@
   transition: opacity .16s;
   pointer-events: none;
 }
+.pdf-sheet .proof-label,
 .pdf-sheet:is([data-state=loading], [data-state=fallback], [data-state=error])::after {
-  content: '第 ' attr(data-page-number) ' 页 · 正在绘制';
   position: sticky;
   top: 12px;
   left: 12px;
@@ -46,6 +46,19 @@
   font-size: 12px;
   pointer-events: none;
   user-select: none;
+}
+.pdf-sheet[data-state=loading]::after {
+  content: '第 ' attr(data-page-number) ' 页 · 正在绘制';
+}
+.pdf-sheet canvas[data-state=proof] {
+  pointer-events: none;
+  object-fit: contain;
+}
+.pdf-sheet .proof-label {
+  background: #125d54;
+  color: white;
+  font-weight: 600;
+  box-shadow: 0 1px 5px #142b3630;
 }
 .pdf-sheet[data-state=fallback]::after {
   content: '正在更新 · 上一画面';

@@ -1,4 +1,4 @@
-"""Keep the official conference links in both READMEs in sync with the app."""
+"""Keep the official conference links in both user guides in sync with the app."""
 import argparse
 import re
 from urllib.parse import quote
@@ -38,12 +38,12 @@ def main():
     args = parser.parse_args()
     venues = catalog(strict=True)['venues']
     venues.sort(key=lambda v: (v['archived'], v['field'] != 'vision', not v['id'].startswith('iccv-')))
-    for filename in ('README.md', 'README.en.md'):
+    for filename in ('docs/guide.md', 'docs/guide.en.md'):
         path = BASE / filename
         old = path.read_text(encoding='utf-8')
         before, rest = old.split(START)
         _, after = rest.split(END)
-        new = before + START + '\n\n' + table(venues, filename == 'README.en.md') + '\n\n' + END + after
+        new = before + START + '\n\n' + table(venues, filename.endswith('.en.md')) + '\n\n' + END + after
         if old != new:
             if args.check:
                 raise SystemExit(f'{filename} is outdated. Run python sync_venues.py')
