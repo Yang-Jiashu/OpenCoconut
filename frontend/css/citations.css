@@ -1,0 +1,10 @@
+#tools #citations {font:inherit;font-size:13px}
+#citationInfo {font-size:13px;color:var(--muted);margin:8px 0}
+#citationList {max-height:46vh;overflow:auto;overscroll-behavior:contain}
+#citationList [role=option] {display:grid;gap:3px;padding:10px 12px;border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
+#citationList [role=option]:hover {background:#edf4f7}
+#citationList [aria-selected=true] {background:#e2f8f0;box-shadow:inset 3px 0 var(--accent)}
+#citationList span {font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#citationList span:empty {display:none}
+#citationList small {color:var(--accent)}
+#citationDialog .row {border-top:1px solid var(--line);padding-top:12px}

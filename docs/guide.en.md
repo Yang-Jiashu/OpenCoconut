@@ -1,4 +1,4 @@
-# 🥥 OpenOverleaf user guide
+# OpenCoconut user guide
 
 [Project home](../README.en.md) · [简体中文](guide.md) · **English** · [Contributing](../CONTRIBUTING.md)
 
@@ -6,26 +6,28 @@
 
 [Quick start](#quick-start) · [Build performance](#build-performance) · [Conference templates](#conference-templates) · [Project files](#project-files) · [Editing](#editing) · [Writing skills](#writing-skills) · [Troubleshooting](#troubleshooting)
 
-![The project tree, LaTeX editor and compiled PDF in OpenOverleaf](editor.png)
+![The project tree, LaTeX editor and compiled PDF in OpenCoconut](editor.png)
 
 ## Quick start
 
-Install [Python 3.9 or newer](https://www.python.org/downloads/) and a modern web browser. The first launch requires internet access. [Download the source ZIP](https://github.com/Yang-Jiashu/OpenOverleaf/archive/refs/heads/main.zip) and extract it to a writable folder, or clone the repository.
+Install [Python 3.9 or newer](https://www.python.org/downloads/). The first launch requires internet access. [Download the source ZIP](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip) and extract it to a writable folder, or clone the repository.
 
 ```sh
-git clone https://github.com/Yang-Jiashu/OpenOverleaf.git
-cd OpenOverleaf
+git clone https://github.com/Yang-Jiashu/OpenCoconut.git
+cd OpenCoconut
 ```
 
 | System | Automatic engine installation | Launch from the project folder |
 | --- | --- | --- |
-| macOS | Apple Silicon and Intel | Double-click `启动.command` or run `sh start.sh` |
+| macOS | Apple Silicon and Intel | Double-click `启动.command` or use `sh start.sh` for browser mode |
 | Windows | x64 | Double-click `start.bat` or run `py -3 -X utf8 run.py` in PowerShell |
 | Linux | x86_64 and ARM64 | Run `sh start.sh` |
 
-The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0) packages from npm and GitHub. It checks the archive hashes before installing files in the application directory. An existing `tectonic` executable on your PATH also works. No Node.js, Docker or full TeX Live installation is required.
+**macOS window.** On macOS 12 or later with Swift command line tools, double-click `启动.command` to build and open a separate window. If the tools are unavailable, the launcher opens your browser. To build the app separately, run `sh desktop/macos/build.sh` from the repository root and keep `OpenCoconut.app` alongside `run.py`.
 
-Keep the terminal open. The browser should open a local address on `127.0.0.1`. If necessary, copy the URL printed in the terminal. Choose **新建项目** (New project) and **空白文档** (Blank document) to try a build. Tectonic may download additional TeX packages as needed. Press **Ctrl+C** in the terminal to stop the server.
+**Browser mode.** Keep the terminal open. If the page does not open automatically, copy the local URL printed in the terminal. Press **Ctrl+C** to stop.
+
+The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0) packages from npm and GitHub, verifies their hashes and installs them in `vendor/`. An existing `tectonic` on your PATH also works. Try **新建项目** (New project) → **空白文档** (Blank document). Tectonic may download additional TeX packages as needed.
 
 ## Build performance
 
@@ -41,7 +43,7 @@ In Chromium on an Apple Silicon Mac, we warmed up the first page, then inserted 
 | InstantGS abstract, 16 pages | 40 | 36 | 31.1 ms | 31.5 ms |
 | InstantGS inline math | 36 | 36 | 31.0 ms | 31.8 ms |
 
-No sampled frame went blank and no full build started during these typing bursts. Three separate Llama 3 title edits produced median times of 33.3 ms for a local preview, 1.67 s for the TeX first-page proof and 6.86 s for the full build with the first page painted. Results depend on the document, fonts and hardware. These tests cover OpenOverleaf only.
+No sampled frame went blank and no full build started during these typing bursts. Three separate Llama 3 title edits produced median times of 33.3 ms for a local preview, 1.67 s for the TeX first-page proof and 6.86 s for the full build with the first page painted. Results depend on the document, fonts and hardware. These tests cover OpenCoconut only.
 
 ### Navigation
 
@@ -49,9 +51,9 @@ Open **文件大纲** below the file tree to jump between sections in the curren
 
 ### Previous build measurements
 
-These timings cover [c221ade](https://github.com/Yang-Jiashu/OpenOverleaf/commit/c221ade) before the live text preview was introduced.
+These timings cover [c221ade](https://github.com/Yang-Jiashu/OpenCoconut/commit/c221ade) before the live text preview was introduced.
 
-We edited each title three times in Chromium on the same Apple Silicon Mac after the first build. Each edit started after the previous first page had finished painting. These medians include autosave, the typing delay, compilation, local transfer and rendering. The baseline is [bef82ac](https://github.com/Yang-Jiashu/OpenOverleaf/commit/bef82ac).
+We edited each title three times in Chromium on the same Apple Silicon Mac after the first build. Each edit started after the previous first page had finished painting. These medians include autosave, the typing delay, compilation, local transfer and rendering. The baseline is [bef82ac](https://github.com/Yang-Jiashu/OpenCoconut/commit/bef82ac).
 
 | Document | Previous first-page update | Quick preview | Full build with first page rendered |
 | --- | ---: | ---: | ---: |
@@ -81,9 +83,9 @@ We imported three arXiv source archives on Apple Silicon running macOS 26.3.1, P
 Download **TeX Source** from the paper page. Drop the `.tar.gz`, `.tgz` or ZIP onto the home page. Only open trusted projects. Benchmarks edit a temporary copy and remove it on exit. Run twice to allow for package downloads. Substitute `py -3` for `python3` on Windows.
 
 ```sh
-python3 -X utf8 benchmark.py --archive "2407.21783.tar.gz" --runs 3
-python3 -X utf8 benchmark.py --archive "2612.29510.tar.gz" --proof-page 1 --runs 3
-python3 -X utf8 benchmark.py --pages 20 --runs 7
+python3 -X utf8 tools/benchmark.py --archive "2407.21783.tar.gz" --runs 3
+python3 -X utf8 tools/benchmark.py --archive "2612.29510.tar.gz" --proof-page 1 --runs 3
+python3 -X utf8 tools/benchmark.py --pages 20 --runs 7
 ```
 
 The first command needs a literal `\title{...}` at the beginning of a line in the main file. Replace the filename with your local archive path. The second command generates a multi-file paper.
@@ -134,12 +136,12 @@ The community maintains these records by edition. Check the official site before
 
 | Action | What happens |
 | --- | --- |
-| Drop an Overleaf ZIP, arXiv `.tar.gz` or `.tgz`, folder or single `.tex` file onto the home page | A copy is created in `OpenOverleaf Projects` under your home directory. Name collisions create separate copies. |
+| Drop an Overleaf ZIP, arXiv `.tar.gz` or `.tgz`, folder or single `.tex` file onto the home page | The default import folder is `~/OpenCoconut Projects/`. Name collisions create separate copies. |
 | Choose **导入项目 → 直接打开本地主文件** (Open local main file) | **Edits are saved to the original directory.** Useful for existing Git checkouts. |
 | Drop files onto a folder in the tree or use **上传** | Add class files, bibliography databases, style files, fonts and figures. Existing files are protected against accidental overwrite. |
 | Click **导出 ZIP** or **下载 PDF** | Export the visible source files or download the most recent successful build. |
 
-The tree starts at the main file's directory. Keep the main file at the project root when possible. Click 🥥 to return to the project library. Search, pin, rename or archive projects without moving the source directory. Deleted files can be restored from the project trash.
+The tree starts at the main file's directory. Keep the main file at the project root when possible. Click the coconut icon to return to the project library. Search, pin, rename or archive projects without moving the source directory. Deleted files can be restored from the project trash.
 
 The editor accepts UTF-8 text up to 8 MiB per file. File and project archive uploads are limited to 256 MiB, or 128 MiB through the figure dialog. ZIPs must be unencrypted and use Store or Deflate compression. Extraction is limited to 1 GiB and 10,000 entries. Hidden files, symlinks and trash are excluded from ZIP exports.
 
@@ -147,6 +149,8 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and project archive upl
 
 - Drag a divider to resize panes or double-click to reset it. Hide any pane using the toolbar. Page zoom runs from 70% to 150% and the PDF has separate zoom controls.
 - Autosave runs about 120 ms after typing stops or every 1.2 seconds during sustained typing. Auto-compile starts 200–400 ms after the last edit, depending on the previous build time. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
+- Click **引用** to search BibTeX by author, title, year or key. Use the arrow keys and Enter to insert a citation. The search covers up to 24 files, about 4.2 million characters and 5,000 entries.
+- Click a recognized error location to jump to the line. **AI 修复建议** previews the error and up to three lines of source. Review the excerpt before sending and approve any replacement separately.
 - Only nearby PDF pages are rendered. To add a figure, choose **插图** or drop a PDF, PNG or JPEG. Select a page, crop and set its width. The generated `\includegraphics` references the source file to preserve vector content. Cropping does not redact the source.
 
 | Action | macOS | Windows / Linux |
@@ -160,7 +164,7 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and project archive upl
 
 ## Writing skills
 
-To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sign in and make sure the terminal launching OpenOverleaf can find `codex`. Select text in the source or the PDF and click **✦ Skills**. Choose polishing, rewriting, reviewing, LaTeX troubleshooting or a conference checklist. Review the response before clicking **替换选区** (Replace selection). Replacement from the PDF requires a current preview and a unique match in the active source file.
+To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sign in and make sure the terminal launching OpenCoconut can find `codex`. Select text in the source or the PDF and click **✦ Skills**. Choose polishing, rewriting, reviewing, LaTeX troubleshooting or a conference checklist. Review the response before clicking **替换选区** (Replace selection). Replacement from the PDF requires a current preview and a unique match in the active source file.
 
 **Privacy.** The server listens on the local loopback interface. Saving and compiling do not invoke AI. **发送给 Codex** sends the selected content or log, instructions and additional request to Codex and may count against your account usage. Review any confidential text, paths and applicable conference policies first.
 
@@ -169,16 +173,16 @@ To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sig
 - **Setup failed.** Check the Python version and write access. Run `python3 -X utf8 run.py --setup-only` to install dependencies separately. On Windows, substitute `py -3` for `python3`. Check access to npm, GitHub Releases and the Tectonic package service. Keep checksum verification enabled.
 - **No file picker.** On Linux, install Zenity, KDialog or Python Tk support. Importing a folder through the browser also works. Use `--no-browser` to open the printed URL manually.
 - **Build failed.** Check the main file and the first error in the log. The compiler runs with `--untrusted` and a 600-second timeout. Projects requiring shell escape, Biber, specific fonts or a particular TeX Live version may need changes. When symlinks are unavailable on Windows, the compiler tries a temporary copy for small projects and falls back to a full build if needed. Open only projects you trust.
-- **Updating.** Stop the server, run `git pull --ff-only` in your clone and relaunch. Back up any local work first. The default project directory is separate from the app. The library index, layout and preferences live in the following directories.
+- **Updating.** Stop the server, run `git pull --ff-only` in your clone and relaunch. Back up any local work first. The default project directory is separate from the app. Upgrades reuse existing `OpenOverleaf Projects` and settings folders in place. If both project folders exist, the library lists projects from both. New installations store settings in the following locations.
 
 | System | Settings |
 | --- | --- |
-| macOS | `~/Library/Application Support/OpenOverleaf/` |
-| Windows | `%USERPROFILE%\AppData\Local\OpenOverleaf\` |
-| Linux | `~/.local/state/OpenOverleaf/` |
+| macOS | `~/Library/Application Support/OpenCoconut/` |
+| Windows | `%USERPROFILE%\AppData\Local\OpenCoconut\` |
+| Linux | `~/.local/state/OpenCoconut/` |
 
 ## Contributing and license
 
-[Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test` for the editor scheduling tests.
+[Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 tools/sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test` for the frontend tests.
 
-OpenOverleaf is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.
+OpenCoconut is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.

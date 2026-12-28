@@ -1,31 +1,30 @@
-# 🥥 OpenOverleaf
+# <img src="frontend/assets/coconut.svg" alt="" width="42" align="absmiddle"> OpenCoconut
 
 [简体中文](README.md) · **English** · [User guide](docs/guide.en.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-**Write LaTeX locally with a live PDF preview.** Automatic saves and builds keep the last good PDF visible on errors. No account or subscription required. The interface is in Simplified Chinese.
+**Write LaTeX locally with a live PDF preview.** Automatic saves and background builds keep the last good PDF visible on errors. No account or subscription required. The interface is in Simplified Chinese.
 
-**Live typesetting**　While typing in the 93-page Llama 3 report title, [local previews](docs/guide.en.md#build-performance) took about 30 ms at the median. Full builds run in the background.
+- **While typing** in the title of the 93-page Llama 3 report, [local previews](docs/guide.en.md#build-performance) took about 30 ms at the median.
+- **Full builds** took 1.39 s at the median from clicking Compile to seeing the updated first page of a [20-page test document](tools/benchmark.tex). Seven edits on an Apple M5. [Method and Overleaf test link](docs/overleaf.md)
 
 ![The file tree, LaTeX source and PDF preview side by side](docs/editor.png)
 
 ## Quick start
 
-Install [Python 3.9 or newer](https://www.python.org/downloads/), [download the source ZIP](https://github.com/Yang-Jiashu/OpenOverleaf/archive/refs/heads/main.zip) and extract it to a writable folder.
+Install [Python 3.9+](https://www.python.org/downloads/), [download the source ZIP](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip) and extract it. The first launch and build need internet access to download dependencies.
 
 | System | Launch from the extracted folder |
 | --- | --- |
-| macOS | Double-click `启动.command` or run `sh start.sh` |
+| macOS | Double-click `启动.command`. On macOS 12+ with Swift command line tools this builds `OpenCoconut.app`. Double-click the app on subsequent launches. |
 | Windows x64 | Double-click `start.bat` |
 | Linux | Run `sh start.sh` |
 
-The first launch and build need internet access to download dependencies. The local page opens in your browser. Keep the terminal open and press **Ctrl+C** to stop. [Troubleshooting](docs/guide.en.md#troubleshooting)
+In browser mode, keep the terminal open. Press **Ctrl+C** to exit. [Launch help](docs/guide.en.md#quick-start)
 
 ## Start writing
 
-- **Create or import** a project from a [conference template](docs/guide.en.md#conference-templates) or drop a trusted Overleaf ZIP, arXiv source archive, folder or `.tex` file onto the home page.
-- **Preview** changes immediately with **⌘ Enter** or **Ctrl Enter**. Use **定位 PDF** to jump to the output, or double-click the PDF to return to the source. Click 🥥 to return to your projects.
-- **Optional AI assistance** is available through [Skills](docs/guide.en.md#writing-skills). Select text in the source or PDF for polishing or review. Only **发送给 Codex** sends content to Codex and may use your account quota.
+1. Begin with a [conference template](docs/guide.en.md#conference-templates) or drop a trusted ZIP, arXiv source archive, folder or `.tex` file onto the library. Imports create a copy. Opening a local main file directly edits the original.
+2. Click **引用** to search BibTeX. Compile with **⌘ Enter** or **Ctrl Enter**. Double-click the PDF to return to the source. Click the coconut to go home.
+3. Select text for [writing skills](docs/guide.en.md#writing-skills) or click an error for a suggested fix. Only confirming **发送给 Codex** sends content to Codex and may use your account quota.
 
-Imports create a copy in `OpenOverleaf Projects` under your home directory. **直接打开本地主文件** (Open local main file) **edits the original files**.
-
-OpenOverleaf is independent of Overleaf. It offers local editing without cloud sync or real-time collaboration.
+OpenCoconut is independent of Overleaf. It offers local editing without cloud sync or real-time collaboration.

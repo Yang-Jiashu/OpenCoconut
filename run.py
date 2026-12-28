@@ -5,17 +5,17 @@ import sys
 if __name__ == '__main__':
     if sys.version_info < (3, 9):
         sys.exit('Please install Python 3.9 or newer.')
-    args = argparse.ArgumentParser(description='OpenOverleaf local LaTeX editor')
+    args = argparse.ArgumentParser(description='OpenCoconut local LaTeX editor')
     args.add_argument('--setup-only', action='store_true', help='install and verify dependencies, then exit')
     args.add_argument('--no-browser', action='store_true', help='print the localhost URL without opening it')
     options = args.parse_args()
-    import bootstrap
+    from backend import bootstrap
     try:
         bootstrap.ensure()
     except Exception as error:
         sys.exit(f'Setup failed: {error}\nSee docs/guide.md or docs/guide.en.md for troubleshooting.')
     if not options.setup_only:
-        import server
+        from backend import server
         try:
             server.serve(open_browser=not options.no_browser)
         except KeyboardInterrupt:

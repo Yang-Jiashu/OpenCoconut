@@ -1,9 +1,18 @@
-engine
-cm.js
-stex.js
-codemirror.min.css
-worker.js
-pdf.min.js
+/vendor/
+OpenCoconut.app/
+.opencoconut-trash/
+.openoverleaf-trash/
+
+# Earlier installations stored downloaded dependencies at the root.
+/engine
+/engine.exe
+/cm.js
+/stex.js
+/codemirror.min.css
+/worker.js
+/pdf.min.js
+/katex/
+
 __pycache__/
 .DS_Store
 *.pdf
@@ -12,11 +21,9 @@ __pycache__/
 *.bib
 .env*
 *.zip
-.openoverleaf-trash/
 示例/figures/
 output/playwright/
 .playwright-cli/
 !templates/**/*.tex
 !templates/**/*.bib
-engine.exe
-/katex/
+!tools/benchmark.tex

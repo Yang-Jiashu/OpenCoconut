@@ -20,17 +20,20 @@ jobs:
         with:
           python-version: '3.12'
       - name: Validate community resources
-        run: python sync_venues.py --check
+        run: python tools/sync_venues.py --check
+      - name: Build and verify the macOS window
+        if: runner.os == 'macOS'
+        run: sh desktop/macos/build.sh
       - name: Check JavaScript
         shell: bash
         run: |
-          for script in *.js; do
+          for script in frontend/js/*.js; do
             node --check "$script"
           done
-      - name: Verify save, compile and PDF refresh scheduling
-        shell: bash
-        run: node --test tests/*.test.js
       - name: Install pinned editor assets and Tectonic
         run: python run.py --setup-only
+      - name: Verify save, compile and PDF refresh scheduling
+        shell: bash
+        run: node --test tests/js/*.test.js
       - name: Exercise desktop launch, file management and compilation
         run: python -m unittest -v

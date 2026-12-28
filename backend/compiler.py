@@ -1,0 +1,400 @@
+"""Serialized full builds, one optional page proof and bounded local caches."""
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+from .paths import engine_path
+from .build_cache import BuildCache
+from . import tex_compat
+from . import raster
+from . import synctex
+
+_ENGINE = engine_path().resolve()
+_LOCK = threading.Lock()
+_PROOF_LOCK = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_SYNC_LOCK = threading.Lock()
+_AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm')
+_CACHE_LIMIT = 8 * 1024 * 1024
+_cache = BuildCache()
+
+
+class Build(NamedTuple):
+    # A missing path means the browser already displays these exact bytes.
+    path: Optional[Path]
+    etag: Optional[str]
+    notes: tuple = ()
+    reused: bool = False
+    refresh: bool = False
+    sync: Optional[str] = None
+
+
+class _LastBuild(NamedTuple):
+    comparable: bool
+    stamp: Optional[dict]
+    minute: int
+    notes: tuple
+    strict: bool
+    sync: Optional[synctex.Index] = None
+
+
+def sync_map(main: Path, token):
+    """Resolve the current project's opaque build token, independently of PDF bytes."""
+    if not isinstance(token, str) or len(token) != 32:
+        return {}
+    try:
+        main = main.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return {}
+    # Avoid concurrent large inflates. Never hold the build lock while parsing.
+    with _SYNC_LOCK:
+        with _CACHE_LOCK:
+            entry = _cache.lookup(main)
+        index = entry and entry.metadata.sync
+        if not index or token != index.token:
+            return {}
+        result = synctex.mapping(index, main)
+        if entry.metadata.stamp is not None and _stamp(main.parent) != entry.metadata.stamp:
+            return {}
+        with _CACHE_LOCK:
+            return result if _cache.lookup(main) is entry else {}
+
+
+def _stamp(root):
+    """Watch additions, removals, atomic replacements and external edits too."""
+    files = {}
+    folders = [root]
+    budget = 64 * 1024 * 1024
+    try:
+        while folders:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if (len(files) >= 10000 or getattr(info, 'st_reparse_tag', 0)
+                            or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))):
+                        return None
+                    key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                    if stat.S_ISDIR(info.st_mode):
+                        # A directory's membership is represented by its children.
+                        # Windows can refresh a stale directory timestamp mid-run.
+                        folders.append(entry.path)
+                        if os.name == 'nt':
+                            key = ('dir',)
+                    elif os.name == 'nt':
+                        # Read size, identity and mtime from the same open handle
+                        # as the contents. FindFirstFile metadata can lag a save.
+                        digest = hashlib.sha256()
+                        with open(entry.path, 'rb') as stream:
+                            current = os.fstat(stream.fileno())
+                            if current.st_size > budget or not stat.S_ISREG(current.st_mode):
+                                return None
+                            for data in iter(lambda: stream.read(256 * 1024), b''):
+                                budget -= len(data)
+                                if budget < 0:
+                                    return None
+                                digest.update(data)
+                        key = (current.st_dev, current.st_ino, current.st_size,
+                               current.st_mtime_ns, digest.digest())
+                    files[entry.path] = key
+    except OSError:
+        return None
+    return files
+
+
+def _local_dependencies(out, deps):
+    # Tectonic writes relative inputs under the absolute output prefix in
+    # --makefile-rules. Unrecognized layouts and external inputs cannot be
+    # reproduced reliably by a shadow tree.
+    if not deps.is_file() or deps.stat().st_size > 1024 * 1024:
+        return False
+    raw = deps.read_bytes().replace(b'\\', b'/')
+    if b'../' in raw or b' : ' not in raw:
+        return False
+    prefix = (out.as_posix() + '/').encode('utf8')
+    return all(line.strip().startswith(prefix) for line in raw.splitlines()[1:] if line.strip())
+
+
+def _snapshot(out, main, deps):
+    if not _local_dependencies(out, deps):
+        return {}
+    budget = _CACHE_LIMIT
+    files = {}
+    primary = {main.with_suffix(s).name for s in (*_AUX, '.bbl')}
+    for path in out.rglob('*'):
+        rel = path.relative_to(out)
+        if path.suffix != '.aux' and str(rel) not in primary:
+            continue
+        if not path.is_file() or path.is_symlink():
+            continue
+        budget -= path.stat().st_size
+        if budget < 0 or len(files) >= 512:
+            return {}
+        files[rel] = path.read_bytes()
+    return files
+
+
+def _shadow(root, shadow, files, overlay=None):
+    # Tectonic reads auxiliary files beside the input, never in --outdir.
+    # Link sources and large figures without copying or writing to them.
+    shadow.mkdir()
+    for rel, data in {**files, **(overlay or {})}.items():
+        dest = shadow / rel
+        if not (root / rel.parent).is_dir():
+            continue
+        if rel.suffix == '.bbl' and (root / rel).exists() and not (overlay and rel in overlay):
+            continue  # Respect manuscripts with an author-supplied bibliography.
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    folders = [Path('.')]
+    links = 0
+    copy_only = False
+    budget = 48 * 1024 * 1024
+    while folders:
+        rel = folders.pop()
+        for source in (root / rel).iterdir():
+            dest = shadow / rel / source.name
+            if dest.is_dir():
+                folders.append(rel / source.name)
+            elif not dest.exists():
+                links += 1
+                if links > 2048:
+                    raise OSError('Too many links for incremental compilation')
+                if not copy_only:
+                    try:
+                        dest.symlink_to(source, target_is_directory=source.is_dir())
+                        continue
+                    except (OSError, NotImplementedError):
+                        # Some Windows accounts cannot create symlinks. Copy
+                        # small workspaces into the disposable shadow instead.
+                        copy_only = True
+                info = source.lstat()
+                if getattr(info, 'st_reparse_tag', 0) or source.is_symlink():
+                    raise OSError('Cannot mirror links')
+                if source.is_dir():
+                    dest.mkdir()
+                    folders.append(rel / source.name)
+                else:
+                    budget -= info.st_size
+                    if budget < 0 or not stat.S_ISREG(info.st_mode):
+                        raise OSError('Cannot mirror workspace')
+                    shutil.copyfile(source, dest)
+    return shadow
+
+
+def _export(pdf):
+    # Each response owns its path, even during simultaneous HTTP downloads.
+    with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
+        path = Path(tmp.name)
+    try:
+        os.replace(pdf, path)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def _complete(pdf):
+    if not pdf.is_file():
+        return False
+    with pdf.open('rb') as stream:
+        if stream.read(5) != b'%PDF-':
+            return False
+        stream.seek(max(0, pdf.stat().st_size - 1024))
+        return stream.read().rstrip().endswith(b'%%EOF')
+
+
+def _can_compare(out, main, seed):
+    # Only BibTeX runs require an unconditional second TeX pass. Leave the
+    # normal convergence algorithm alone for all other document types.
+    outputs = {out / main.with_suffix(s).name for s in ('.pdf', '.synctex.gz')}
+    return (Path(main.with_suffix('.aux').name) in seed
+            and Path(main.with_suffix('.bbl').name) in seed
+            and not main.with_suffix('.bbl').exists()
+            and all(p.relative_to(out) in seed or p in outputs
+                    for p in out.rglob('*') if p.is_file()))
+
+
+def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
+    # A single pass is conclusive only at a fixed point: ALL auxiliary files,
+    # including the newly generated bibliography, must be byte-for-byte equal.
+    # Otherwise run the normal multi-pass engine, with clean retry on failure.
+    for mode in ('probe', 'warm', 'clean'):
+        if mode != 'clean' and not warm:
+            continue
+        if mode == 'probe' and (not probe or main.with_suffix('.bbl').exists()):
+            continue
+        tmp = work / mode
+        tmp.mkdir()
+        out = tmp / 'output'
+        out.mkdir()
+        deps = tmp / 'deps'
+        cwd = main.parent
+        args = [str(_ENGINE), '--untrusted', '-k']
+        if sync:
+            args.append('--synctex')
+        if mode == 'clean':
+            for suffix in _AUX:
+                args.extend(['--hide', main.with_suffix(suffix).name])
+        if mode != 'clean' or overlay:
+            try:
+                cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay)
+            except (OSError, NotImplementedError):
+                if mode == 'clean':
+                    raise ValueError('无法创建兼容排版临时目录，请检查可用空间或使用原始模式。')
+                warm = {}
+                continue
+        if mode == 'probe':
+            args.extend(['-r', '0'])
+        args.extend(['--makefile-rules', str(deps), '-o', str(out), '--', main.name])
+        with tempfile.TemporaryFile() as log:
+            execute = job.run if job else subprocess.run
+            run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                          timeout=deadline - time.monotonic())
+            pdf = out / main.with_suffix('.pdf').name
+            if run.returncode or not _complete(pdf):
+                if mode != 'clean':
+                    # A changed template may invalidate old .aux macros.
+                    warm = {}
+                    continue
+                log.seek(max(0, log.tell() - 10000))
+                message = log.read().decode(errors='replace')
+                # Older binaries may reject the option. Retry in a fresh output
+                # directory only for SyncTeX failures, not ordinary TeX errors.
+                if sync and ('--synctex' in message.lower() or '.synctex.gz' in message.lower()):
+                    retry = work / 'without-sync'
+                    retry.mkdir()
+                    return _compile(main, {}, False, deadline, retry, overlay, job, sync=False)
+                raise ValueError(message or '没有生成完整 PDF')
+        try:
+            seed = _snapshot(out, main, deps)
+            comparable = _can_compare(out, main, seed)
+        except OSError:
+            seed, comparable = {}, False
+        if mode == 'probe' and (not comparable or seed != warm):
+            # Newly computed labels are a better seed for the next pass.
+            warm = seed
+            continue
+        index = synctex.capture(pdf.with_suffix('.synctex.gz'), cwd) if sync else None
+        return pdf, seed, comparable, index
+
+
+def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False) -> Build:
+    """A forced build bypasses both caches. The caller unlinks nonempty paths."""
+    main = main.resolve(strict=True)
+    with _LOCK:
+        if job:
+            job.check()
+        stamp = _stamp(main.parent)
+        minute = int(time.time() // 60)
+        with _CACHE_LOCK:
+            previous = None if force else _cache.lookup(main)
+        if previous and previous.metadata.strict != strict:
+            previous = None
+        if previous and previous.etag and stamp is not None and stamp == previous.metadata.stamp:
+            refresh = minute != previous.metadata.minute
+            if not refresh or resume:
+                if job:
+                    job.check()
+                same = displayed == previous.etag
+                path = None if same else previous.export()
+                if same or path:
+                    index = previous.metadata.sync
+                    return Build(path, previous.etag, previous.metadata.notes, True, refresh,
+                                 index.token if index else None)
+        overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
+        native = overlay.copy()
+        if not force and not strict:
+            raster.prepare(main.parent, stamp, overlay, job)
+        warm = previous.seed if previous and notes == previous.metadata.notes else {}
+        probe = previous is not None and previous.metadata.comparable
+        with tempfile.TemporaryDirectory() as work:
+            deadline = time.monotonic() + 600
+            try:
+                pdf, seed, comparable, index = _compile(main, warm, probe, deadline, Path(work), overlay, job)
+            except ValueError:
+                if job:
+                    job.check()
+                if native == overlay:
+                    raise
+                # An unsupported driver or project can always retry with the original PNGs.
+                retry = Path(work) / 'native'
+                retry.mkdir()
+                pdf, seed, comparable, index = _compile(main, {}, False, deadline, retry, native, job)
+            if job:
+                job.check()
+            if stamp is not None and stamp != _stamp(main.parent):
+                raise ValueError('项目在编译期间发生变化，请重新编译。')
+            info = _LastBuild(comparable, stamp, minute, notes, strict, index)
+            with _CACHE_LOCK:
+                entry = _cache.store(main, pdf if stamp is not None and seed else None, seed, info)
+            return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None)
+
+
+# A prefix proof never supplies the download, auxiliary files or a cache entry.
+# shipout runs in an internal vertical list. Wait until its enclosing groups
+# have closed before ending XeTeX without flushing the rest of the manuscript.
+_BEGIN = re.compile(rb'(?m)^[ \t]*\\begin\{document\}')
+_HALT = (br'\def\ooPreviewHalt{\ifinner\aftergroup\ooPreviewHalt'
+         br'\else\csname @@end\endcsname\fi}'
+         br'\AddToHook{shipout/after}{\ifnum\ReadonlyShipoutCounter=%d'
+         br'\relax\aftergroup\ooPreviewHalt\fi}')
+
+
+def proof(main, page, *, job, opening=False):
+    """Try one cached-only prefix in parallel. Skip busy/unsupported projects."""
+    if type(page) is not int or not 1 <= page <= 12:
+        raise ValueError('无效的快览页码')
+    if not _PROOF_LOCK.acquire(blocking=False):
+        return None
+    try:
+        job.check()
+        with _CACHE_LOCK:
+            previous = _cache.lookup(main)
+        if previous and previous.metadata.strict:
+            return None
+        seed = previous.seed if previous else {}
+        if not seed and not (opening and page == 1):
+            return None
+        stamp = _stamp(main.parent)
+        if not stamp or (previous and stamp == previous.metadata.stamp):
+            return None
+        overlay, notes = tex_compat.prepare(main, stamp)
+        if previous and notes != previous.metadata.notes:
+            return None
+        rel = Path(main.name)
+        source = overlay[rel] if rel in overlay else main.read_bytes()
+        start = _BEGIN.search(source)
+        if not start or source.count(br'\begin{document}') != 1 or br'\ooPreviewHalt' in source:
+            return None
+        pos = start.start()
+        overlay[rel] = source[:pos] + _HALT % page + b'\n' + source[pos:]
+        with tempfile.TemporaryDirectory() as work:
+            shadow = _shadow(main.parent, Path(work) / 'in', seed, overlay)
+            out = Path(work) / 'out'
+            out.mkdir()
+            run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0',
+                           '-o', str(out), '--', main.name], cwd=shadow,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.8)
+            pdf = out / main.with_suffix('.pdf').name
+            if (run.returncode or not _complete(pdf) or pdf.stat().st_size > 16 * 1024 * 1024
+                    or stamp != _stamp(main.parent)):
+                return None
+            job.check()
+            return Build(_export(pdf), None)
+    except (OSError, NotImplementedError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        _PROOF_LOCK.release()
+
+
+def compile_pdf(main: Path, *, force=False) -> Path:
+    """Return a complete PDF. The caller must unlink it when done."""
+    return build(main, force=force).path

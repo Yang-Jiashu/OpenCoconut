@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="session" content="SESSION_TOKEN">
+  <title>OpenCoconut</title>
+  <link rel="icon" href="coconut.svg">
+  <link rel="stylesheet" href="codemirror.min.css">
+  <!--MATH_CSS-->
+  <!--MATH_JS-->
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="sync.css">
+  <link rel="stylesheet" href="preview.css">
+  <link rel="stylesheet" href="files.css">
+  <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="layout.css">
+  <link rel="stylesheet" href="diagnostics.css">
+  <link rel="stylesheet" href="citations.css">
+</head>
+<body class="is-home">
+<header>
+  <button class="brand" id="brand" aria-label="回到项目主页" title="返回我的项目"><img src="coconut.svg" alt="" width="40" height="40"><strong>OpenCoconut</strong></button>
+  <div id="homeNav" role="navigation" aria-label="主页导航">
+    <button data-tab="projects" aria-current="page">我的项目</button>
+    <button data-tab="venues">顶会模板与 CFP</button>
+    <button data-tab="skills">Skills</button>
+    <button data-tab="templates">通用起稿</button>
+  </div>
+  <span id="project" hidden></span><i></i>
+  <div id="layoutControls" hidden></div>
+  <div id="uiZoom"></div>
+  <a id="community" target="_blank" rel="noopener noreferrer" href="https://github.com/Yang-Jiashu/OpenCoconut">GitHub ↗</a>
+  <div id="editorActions" hidden>
+    <button id="exportZip" title="下载整个项目的源文件">导出 ZIP</button>
+    <button id="ai" title="使用写作 Skills">✦ AI 助手</button>
+    <label class="auto" title="关闭后仍会自动保存，可手动编译" data-shortcut="Enter"><input type="checkbox" id="auto" checked>自动编译</label>
+    <button class="primary" id="compile" title="立即编译" data-shortcut="Enter">▶　编译 <kbd></kbd></button>
+  </div>
+</header>
+<div id="home">
+  <div class="homeTitle">
+    <div><h1 id="heading">我的项目</h1><p id="subtitle"></p></div>
+    <div class="row" id="projectCommands">
+      <button id="importButton"><svg viewBox="0 0 24 24"><path d="M12 15V3m-6 6 6-6 6 6M4 15v6h16v-6"/></svg>导入项目</button>
+      <button id="newProject" class="primary"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>新建项目</button>
+    </div>
+    <button id="reloadCatalog" hidden>刷新本地资源</button>
+  </div>
+  <div id="homeNotice" role="status" hidden></div>
+  <div id="projectArea">
+    <div class="filterRow">
+      <div id="filters"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="pinned">已置顶</button><button data-filter="archived">已归档</button></div>
+      <i></i>
+      <label class="homeSearch"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="searchProject" type="search" aria-label="搜索项目" placeholder="搜索项目或主文件"></label>
+      <select id="sortProject" aria-label="项目排序"><option value="opened">最近打开</option><option value="modified">最近修改</option><option value="title">名称排序</option></select>
+    </div>
+    <div id="projectRows"></div>
+  </div>
+  <div id="quickTitle" class="homeSection"><h2>顶会模板与 CFP</h2><button data-tab="venues">全部会议 →</button></div>
+  <div id="venueTools" class="filterRow" hidden>
+    <label class="homeSearch"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="venueQuery" aria-label="搜索会议" placeholder="搜索 ICCV、ACL 或年份"></label>
+    <select id="venueField" aria-label="按领域筛选"><option value="">全部领域</option></select>
+    <label class="available"><input type="checkbox" id="readyOnly">仅显示有官方模板的会议</label>
+    <i></i>
+    <button id="useZip" class="primary">导入已下载的模板 ZIP</button>
+  </div>
+  <div id="venues" class="resourceGrid"></div>
+  <div id="templates" class="templateGrid"></div>
+  <div id="skillTitle" class="homeSection"><h2>写作 Skills</h2><button data-tab="skills">全部 Skills →</button></div>
+  <div id="skills" class="resourceGrid"></div>
+
+  <div class="homeFoot"><span>资源随开源项目维护</span><a href="https://github.com/Yang-Jiashu/OpenCoconut/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">贡献模板、Skills 或会议更新 ↗</a></div>
+</div>
+<dialog id="projectDialog">
+  <form id="nameForm">
+    <nav><strong id="nameHeading">新建项目</strong><i></i><button type="button" data-close aria-label="关闭">×</button></nav>
+    <label for="projectName">项目名称</label>
+    <input id="projectName" required maxlength="120" autocomplete="off" placeholder="输入论文或项目名称">
+    <label id="chooseTemplate">通用起稿（非会议官方格式）<select id="templateChoice"></select></label>
+    <p id="nameHint"></p><div class="row"><small role="alert"></small><i></i><button class="primary" id="confirmName">创建并打开</button></div>
+  </form>
+</dialog>
+<dialog id="imports">
+  <nav><strong>导入项目</strong><i></i><button data-close aria-label="关闭">×</button></nav>
+  <p>可拖入项目压缩包、单个 .tex 或整个文件夹。支持 arXiv 的 .tar.gz 和 .tgz 源码包。</p>
+  <div class="importGrid">
+    <button id="importZip"><b>项目压缩包</b><small>ZIP · .tar.gz · .tgz</small></button>
+    <button id="importFolder"><b>项目文件夹</b><small>复制所有非隐藏文件</small></button>
+    <button id="importTex"><b>单个 .tex</b><small>复制为独立项目</small></button>
+  </div>
+  <p>以上操作会在 <code>~/PROJECTS_DIRECTORY/</code> 创建副本。</p>
+  <button id="openFile">直接打开本地主文件…</button><p>直接打开会在原目录中编辑和保存。</p>
+  <input type="file" id="zipPicker" accept=".zip,.tar.gz,.tgz" hidden>
+  <input type="file" id="texPicker" accept=".tex" hidden>
+  <input type="file" id="folderPicker" webkitdirectory multiple hidden>
+  <div id="importState" role="status"></div>
+</dialog>
+<dialog id="resourceDialog">
+  <nav><strong id="resourceTitle"></strong><i></i><button data-close aria-label="关闭">×</button></nav>
+  <p id="resourceDescription"></p>
+  <div id="resourceBody"></div>
+  <div class="row" id="resourceActions"></div>
+</dialog>
+<main hidden>
+  <aside id="sidebar" hidden></aside>
+  <section id="sourcePane">
+    <nav>
+      <select aria-label="切换源文件" id="files"></select>
+      <i></i><small id="saved"></small>
+      <button id="figures" title="插入 PDF、PNG 或 JPEG，也可直接拖入">＋ 插图</button>
+    </nav>
+    <div id="tools">
+      <button data-edit="undo" title="撤销" data-shortcut="Z">↶</button>
+      <button data-edit="redo" title="重做" data-shortcut="Shift+Z">↷</button>
+      <button data-edit="bold" title="加粗" data-shortcut="B"><b>B</b></button>
+      <button data-edit="italic" title="斜体" data-shortcut="I"><em>I</em></button>
+      <button data-edit="math" title="行内公式">∑</button>
+      <button data-edit="comment" title="切换注释" data-shortcut="/">%</button>
+      <i></i>
+      <button id="citations" title="搜索项目内的 BibTeX 文献">引用</button>
+      <button id="toPdf" title="定位光标在 PDF 中的位置，双击 PDF 可返回源码">定位 PDF</button>
+      <button data-edit="find" title="查找替换" data-shortcut="F">查找替换</button>
+    </div>
+    <div id="findBar" hidden>
+      <div><input id="findText" placeholder="查找当前文件" aria-label="查找"><button id="prevMatch">上一个</button><button id="nextMatch">下一个</button><button id="closeFind" title="关闭">×</button></div>
+      <div><input id="replacement" placeholder="替换为" aria-label="替换为"><button id="replaceOne">替换</button><button id="replaceAll">全部替换</button><span id="matchCount"></span></div>
+    </div>
+    <div id="editor"></div>
+    <footer><span id="position"></span><i></i><span>划选文字唤起 AI · 拖入 PDF 插图</span></footer>
+  </section>
+  <section id="previewPane">
+    <nav>
+      <b id="status" role="status">正在启动</b>
+      <button id="profile" aria-haspopup="dialog" title="查看排版兼容设置" hidden>兼容排版</button><i></i>
+      <div class="zoom"><button id="minus" aria-label="缩小">−</button><button id="zoom" title="重置 PDF 缩放">100%</button><button id="plus" aria-label="放大">＋</button></div>
+      <a id="download" hidden>下载 PDF</a>
+    </nav>
+    <div id="pages"></div>
+    <div id="instant" hidden><b></b> · 待核对<div class="instant-math"></div></div>
+    <pre id="errors" hidden></pre>
+  </section>
+</main>
+<dialog id="profileDialog">
+  <nav><strong>排版兼容设置</strong><i></i><button type="button" data-close aria-label="关闭">×</button></nav>
+  <p>为让本地 XeTeX 读取这份源码包，兼容模式只调整临时编译副本。项目文件与导出的源码保持原样。字体、分页和原稿可能有差异。</p>
+  <ul id="profileNotes"></ul>
+  <p>原始模式会直接使用项目中的排版指令。依赖 pdfTeX 的文档可能报错，请核对参考文献和图表。</p>
+  <div class="row"><i></i><button class="primary" id="toggleProfile">使用原始模式重编</button></div>
+</dialog>
+<div id="selection" role="dialog" aria-label="选区操作" hidden>
+  <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
+  <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button data-action="default">✦ Skills</button></div>
+</div>
+<dialog id="panel" aria-label="AI 助手">
+  <nav><strong>✦　Codex 助手</strong><i></i><button id="closePanel">关闭</button></nav>
+  <div class="row">
+    <select id="task" aria-label="操作类型">
+      <option value="polish">学术润色</option><option value="shorten">精简表达</option>
+      <option value="edit">按要求修改</option><option value="ask">针对选区提问</option><option value="log">分析编译日志</option>
+    </select>
+    <span id="origin"></span>
+  </div>
+  <div id="venueOptions" hidden><select id="targetVenue" aria-label="目标会议"></select><a id="officialVenue" target="_blank" rel="noopener noreferrer">官网 ↗</a></div>
+  <details id="skillDetails" hidden><summary>查看 Skill 指令</summary><div id="skillInstructions"></div></details>
+  <textarea id="source" aria-label="待发送的选区" readonly></textarea>
+  <input id="instruction" aria-label="修改要求或问题">
+  <div class="row"><small>确认后发送所选指令、选段和补充要求，使用 Codex 额度。</small><i></i><button class="primary" id="ask">发送给 Codex</button></div>
+  <textarea id="answer" aria-label="AI 回复" placeholder="建议会显示在这里，可编辑后再应用"></textarea>
+  <div class="row"><span id="aiState" role="status"></span><i></i><button id="apply" class="primary" disabled>替换选区</button></div>
+</dialog>
+<dialog id="figureDialog" aria-label="插入图片">
+  <nav><strong>插入图片</strong><i></i><button id="closeFigure">关闭</button></nav>
+  <div class="row">
+    <button id="pickFigure">从电脑选择…</button>
+    <input id="upload" type="file" accept=".pdf,.png,.jpg,.jpeg" hidden>
+    <select id="library" aria-label="项目中的图片"><option value="">项目中的图片</option></select>
+  </div>
+  <div class="figure-grid">
+    <div class="stage">
+      <div id="art" hidden><canvas id="sheet"></canvas><img id="image" alt="插图预览" hidden><div id="crop" hidden></div></div>
+      <div id="dropText">拖入 PDF、PNG 或 JPEG</div>
+    </div>
+    <div class="settings">
+      <b id="figureName">尚未选择图片</b>
+      <div id="pdfOptions" hidden>
+        <div class="row"><label for="number">页码</label><input id="number" type="number" min="1" value="1"><span id="total"></span></div>
+        <small>在预览上拖框裁剪，保留原始矢量内容。</small>
+        <button id="resetCrop" disabled>重置裁剪</button>
+      </div>
+      <label for="size">宽度 <output id="percent">100%</output></label>
+      <input id="size" type="range" min="10" max="100" step="5" value="100">
+      <select id="layout" aria-label="插入格式"><option value="block">居中浮动图（figure）</option><option value="inline">仅插入 includegraphics</option></select>
+      <input id="caption" placeholder="图注（可选，LaTeX）" aria-label="图注">
+    </div>
+  </div>
+  <div class="row"><span id="figureInfo" role="status"></span><i></i><button id="insert" class="primary" disabled>插入到光标处</button></div>
+</dialog>
+<div id="dropOverlay" hidden>松开鼠标，预览并插入图片</div>
+<script src="cm.js"></script><script src="stex.js"></script><script src="pdf.min.js"></script>
+<script src="math-preview.js"></script><script src="instant.js"></script>
+<script src="preview-images.js"></script><script src="preview.js"></script><script src="app.js"></script><script src="selection.js"></script><script src="diagnostics.js"></script><script src="citations.js"></script>
+<script src="figures.js"></script>
+<script src="outline.js"></script><script src="files.js"></script><script src="editor.js"></script>
+<script src="layout.js"></script><script src="home.js"></script>
+<script src="sync.js"></script>
+</body></html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <title>OpenCoconut</title>
+  <g stroke="#172f32" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M43 40Q15 45 9 10Q41 9 43 40Z" fill="#68e7aa" stroke-width="4.3"/>
+    <path d="M25 25Q33 35 44 38" stroke-width="3.6"/>
+    <path d="M14 39C5 65 23 93 50 94S97 67 86 39Z" fill="#a55332" stroke-width="5"/>
+    <path d="M15 46C26 62 68 64 84 47C79 77 48 94 27 80Q12 67 15 46Z" fill="#db8242" stroke="none"/>
+    <path d="M26 61Q28 70 35 74M40 77L42 78" stroke="#ffca79" stroke-width="5"/>
+    <path d="M71 65Q69 74 61 80" stroke="#863e2c" stroke-width="4"/>
+    <ellipse cx="50" cy="41" rx="36.5" ry="15.5" fill="#fff5d5" stroke-width="4.6"/>
+    <ellipse cx="50" cy="42" rx="25" ry="8" fill="#7adecb" stroke="none"/>
+    <path d="M25 43C27 34 57 30 73 39Q55 34 35 41L26 45Z" fill="#dfba82" stroke="none"/>
+    <path d="M50 43L63 9Q64 6 68 7L91 14L88 23L71 18L61 43" fill="#ff665b" stroke-width="4.4"/>
+    <path d="M57 31L65 29M61 21L69 19M80 13L75 17" stroke="#fff9ee" stroke-width="3.5"/>
+    <path d="M46 43Q56 46 65 42" stroke-width="3.8"/>
+  </g>
+</svg>

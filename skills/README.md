@@ -2,7 +2,7 @@
 
 这些资源由本地应用读取。更新仓库后重新加载页面即可使用新条目。没有定时联网抓取，会议卡片仅反映标注核对日期时的公开要求。提交前请以当届官方通知为准。
 
-欢迎通过 [Pull Request](https://github.com/Yang-Jiashu/OpenOverleaf/pulls) 贡献或纠错，也可以在 [Issues](https://github.com/Yang-Jiashu/OpenOverleaf/issues) 中附上官方链接和需要修改的条目。请勿提交未公开论文、审稿材料或个人凭据。
+欢迎通过 [Pull Request](https://github.com/Yang-Jiashu/OpenCoconut/pulls) 贡献或纠错，也可以在 [Issues](https://github.com/Yang-Jiashu/OpenCoconut/issues) 中附上官方链接和需要修改的条目。请勿提交未公开论文、审稿材料或个人凭据。
 
 ## 新建 Skill
 
@@ -43,8 +43,8 @@
 在仓库根目录运行以下命令。第一条命令校验资源并更新[中文指南](../docs/guide.md)和[英文指南](../docs/guide.en.md)中的会议表格。请把表格变更一并提交。第二条在已安装 Tectonic 时会试编译全部内置模板，首次编译可能下载缺少的宏包。
 
 ```sh
-python3 -X utf8 sync_venues.py
-python3 -X utf8 -m unittest -v test_resources
+python3 -X utf8 tools/sync_venues.py
+python3 -X utf8 -m unittest -v tests.python.test_resources
 ```
 
-在 Windows 上把 `python3` 替换成 `py -3`。如需只检查资源和文档是否一致，运行 `python3 -X utf8 sync_venues.py --check`。链接和会议政策的有效性需要人工核实。
+在 Windows 上把 `python3` 替换成 `py -3`。如需只检查资源和文档是否一致，运行 `python3 -X utf8 tools/sync_venues.py --check`。链接和会议政策的有效性需要人工核实。

@@ -1,0 +1,45 @@
+\documentclass[11pt]{article}
+\newcommand{\revision}{0}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,booktabs}
+\newcount\trial
+\begin{document}
+\trial=0
+\loop
+\advance\trial by 1
+\section*{Revision \revision\quad / \quad Experiment \the\trial}
+We measure the change in a sample mean after adding an observation.
+Each experiment uses the same estimator, with a different sample size.
+The final experiment appears on page~\pageref{last}.
+
+\subsection*{Estimator}
+Let $x_i$ be the time for observation $i$. We update the mean without
+storing the previous measurements. For the first $n$ samples, define
+\begin{align}
+  \mu_n &= \frac{1}{n}\sum_{i=1}^{n} x_i,\\
+  \mu_{n+1} &= \mu_n + \frac{x_{n+1} - \mu_n}{n+1}.
+\end{align}
+
+\subsection*{Sample sizes}
+The table lists synthetic inputs for this exercise. Each group adds
+a fixed number of observations to the previous group.
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Group & Initial count & Final count \\
+\midrule
+A & \the\trial & \the\numexpr\trial+10\relax \\
+B & \the\numexpr\trial+10\relax & \the\numexpr\trial+20\relax \\
+C & \the\numexpr\trial+20\relax & \the\numexpr\trial+30\relax \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Verification}
+Compare the running mean with the direct sum after the final update.
+The absolute difference should be small relative to the scale of
+the observations. Record elapsed time separately for each run.
+\ifnum\trial=20 \label{last}\fi
+\ifnum\trial<20 \newpage
+\repeat
+\end{document}

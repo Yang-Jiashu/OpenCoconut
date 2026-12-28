@@ -1,34 +1,33 @@
-# 🥥 OpenOverleaf 使用指南
+# OpenCoconut 使用指南
 
 [项目首页](../README.md) · **简体中文** · [English](guide.en.md) · [贡献指南](../CONTRIBUTING.md) · [与 Overleaf 的功能对照](overleaf.md)
 
 **在本地写 LaTeX 论文，边改边看 PDF。** 支持 macOS、Windows 和 Linux。打开项目就能编辑和编译，无需注册、购买会员或配置 AI。适合准备会议投稿、管理多篇论文，以及从 Overleaf 源码包继续写作。
 
-[快速启动](#快速启动) · [编译速度](#编译速度) · [顶会模板与 CFP](#顶会模板与-cfp) · [导入与保存](#导入与保存) · [写作 Skills](#写作-skills) · [常见问题](#常见问题)
+[快速启动](#快速启动) · [编译速度](#编译速度) · [顶会模板与 CFP](#顶会模板与-cfp) · [导入与保存](#导入与保存) · [编辑与预览](#编辑与预览) · [写作 Skills](#写作-skills) · [常见问题](#常见问题)
 
 ![编辑器实拍。左侧是项目文件树，中间是 LaTeX 源码，右侧是本地编译的 PDF](editor.png)
 
 ## 快速启动
 
-安装 [Python 3.9 或更新版本](https://www.python.org/downloads/)和现代浏览器。首次使用需要网络。可选用以下两种方式获取源码。
-
-- **不使用 Git**　[下载源码 ZIP](https://github.com/Yang-Jiashu/OpenOverleaf/archive/refs/heads/main.zip)，解压到可写目录，再运行下表中的启动文件。
-- **使用 Git**　在终端运行以下命令，然后按系统选择启动命令。
+安装 [Python 3.9 或更新版本](https://www.python.org/downloads/)。首次启动需要联网。[下载源码 ZIP](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip) 并解压到可写目录，或用 Git 获取源码。
 
 ```sh
-git clone https://github.com/Yang-Jiashu/OpenOverleaf.git
-cd OpenOverleaf
+git clone https://github.com/Yang-Jiashu/OpenCoconut.git
+cd OpenCoconut
 ```
 
 | 系统 | 自动安装引擎的架构 | 如何启动 |
 | --- | --- | --- |
-| macOS | Apple Silicon、Intel | 双击 `启动.command`，或运行 `sh start.sh` |
+| macOS | Apple Silicon、Intel | 双击 `启动.command`。浏览器模式可运行 `sh start.sh` |
 | Windows | x64 | 双击 `start.bat`，或在 PowerShell 运行 `py -3 -X utf8 run.py` |
 | Linux | x86_64、ARM64 | 在项目目录运行 `sh start.sh` |
 
-启动器会检查本地依赖，缺少时从 npm 和 GitHub 下载指定版本的 CodeMirror、PDF.js 和 [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0)，校验下载包后安装到应用目录。已有 `tectonic` 命令也可以直接使用。无需安装 Node.js、Docker 或完整 TeX Live。
+**macOS 独立窗口**　在 macOS 12 及以上版本，若已安装含 Swift 的命令行工具，双击 `启动.command` 会自动构建并打开独立窗口，否则会打开浏览器。单独构建可在仓库根目录运行 `sh desktop/macos/build.sh`。请将 `OpenCoconut.app` 保留在 `run.py` 旁边。
 
-浏览器会自动打开 `http://127.0.0.1:<随机端口>`。保持终端运行，退出时按 **Ctrl+C**。若没有自动打开，复制终端中的地址。可先点「新建项目 → 空白文档」测试编译。首次使用某个宏包时可能需要额外下载。
+**浏览器模式**　保留终端窗口，按 **Ctrl+C** 退出。若浏览器未自动打开，请复制终端中的本机地址。
+
+启动器会从 npm 和 GitHub 下载缺少的 CodeMirror、PDF.js 和 [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0)，校验后存入 `vendor/`，也可使用系统已有的 `tectonic`。点击「新建项目 → 空白文档」试编译。首次使用某个宏包可能需要下载。
 
 ## 编译速度
 
@@ -44,7 +43,7 @@ cd OpenOverleaf
 | 16 页 InstantGS 摘要 | 40 | 36 | 31.1 ms | 31.5 ms |
 | InstantGS 行内公式 | 36 | 36 | 31.0 ms | 31.8 ms |
 
-这三轮连续输入期间，预览没有出现空白帧，也没有触发整稿编译请求。另测三次独立修改 Llama 3 标题，同一版本的局部试排、TeX 首页快览、完整编译并绘制首页中位数分别为 33.3 毫秒、1.67 秒、6.86 秒。实际速度取决于文档、字体和设备。以上只测试 OpenOverleaf。
+这三轮连续输入期间，预览没有出现空白帧，也没有触发整稿编译请求。另测三次独立修改 Llama 3 标题，同一版本的局部试排、TeX 首页快览、完整编译并绘制首页中位数分别为 33.3 毫秒、1.67 秒、6.86 秒。实际速度取决于文档、字体和设备。以上只测试 OpenCoconut。
 
 ### 论文导航
 
@@ -52,9 +51,9 @@ cd OpenOverleaf
 
 ### 早期版本的编译对照
 
-下表记录 [c221ade](https://github.com/Yang-Jiashu/OpenOverleaf/commit/c221ade) 的整页快览和全文计时，未启用局部试排。
+下表记录 [c221ade](https://github.com/Yang-Jiashu/OpenCoconut/commit/c221ade) 的整页快览和全文计时，未启用局部试排。
 
-在同一台 Apple Silicon Mac 的 Chromium 中打开源码副本，等首轮编译结束后修改标题三次，每次等首页绘制完成再继续。下表为三次中位数，包含自动保存、等待输入结束、编译、本机传输和绘制。旧版为 [bef82ac](https://github.com/Yang-Jiashu/OpenOverleaf/commit/bef82ac)。
+在同一台 Apple Silicon Mac 的 Chromium 中打开源码副本，等首轮编译结束后修改标题三次，每次等首页绘制完成再继续。下表为三次中位数，包含自动保存、等待输入结束、编译、本机传输和绘制。旧版为 [bef82ac](https://github.com/Yang-Jiashu/OpenCoconut/commit/bef82ac)。
 
 | 文档 | 旧版看到新首页 | c221ade 快览 | c221ade 全文编译成功且首页绘制完成 |
 | --- | ---: | ---: | ---: |
@@ -84,9 +83,9 @@ cd OpenOverleaf
 从论文页面下载 **TeX Source**，把 `.tar.gz`、`.tgz` 或 ZIP 拖入主页。只打开可信项目。下面的命令用临时副本修改标题，退出时清理。首轮可能需要联网下载宏包，建议再运行一轮。Windows 用 `py -3` 替换 `python3`。
 
 ```sh
-python3 -X utf8 benchmark.py --archive "2407.21783.tar.gz" --runs 3
-python3 -X utf8 benchmark.py --archive "2612.29510.tar.gz" --proof-page 1 --runs 3
-python3 -X utf8 benchmark.py --pages 20 --runs 7
+python3 -X utf8 tools/benchmark.py --archive "2407.21783.tar.gz" --runs 3
+python3 -X utf8 tools/benchmark.py --archive "2612.29510.tar.gz" --proof-page 1 --runs 3
+python3 -X utf8 tools/benchmark.py --pages 20 --runs 7
 ```
 
 第一条要求主文件中有独立行开头的 `\title{...}`，请将文件名换成本机下载路径。第二条使用仓库生成的多文件示例。
@@ -137,12 +136,12 @@ python3 -X utf8 benchmark.py --pages 20 --runs 7
 
 | 你的材料 | 在哪里操作 | 原文件会怎样 |
 | --- | --- | --- |
-| Overleaf ZIP、arXiv `.tar.gz` 或 `.tgz`、项目文件夹或单个 `.tex` | 主页「导入项目」，也可直接拖入 | 复制到用户主目录下的 `OpenOverleaf Projects`，重名时创建新副本 |
+| Overleaf ZIP、arXiv `.tar.gz` 或 `.tgz`、项目文件夹或单个 `.tex` | 主页「导入项目」，也可直接拖入 | 默认复制到 `~/OpenCoconut Projects/`，重名时创建新副本 |
 | 现有本地或 Git 项目 | 「导入项目 → 直接打开本地主文件」 | **直接保存到原目录**，适合配合 Git 管理 |
 | 补充的 `.sty`、`.cls`、`.bib`、字体或图表 | 左侧文件树「上传」或拖到指定目录 | 追加到当前项目。同名文件不会被覆盖 |
 | 需要交付或备份的论文 | 顶栏「导出 ZIP」或预览栏「下载 PDF」 | 导出可见项目文件或最后一次成功编译的 PDF |
 
-- 点击左上角 🥥 保存并回到项目列表。可以搜索、排序、置顶、重命名和归档。项目改名仅修改显示名，归档不会删除文件。文件树中删除的文件可从回收站还原。
+- 点击左上角的椰子图标 保存并回到项目列表。可以搜索、排序、置顶、重命名和归档。项目改名仅修改显示名，归档不会删除文件。文件树中删除的文件可从回收站还原。
 - 文件树以主文件所在目录为范围。建议把主文件放在项目根目录。有多个入口时，可用「直接打开本地主文件」指定要编译的 `.tex`。
 - 只编辑 UTF-8 文本，单个文本上限 8 MiB。普通文件和项目压缩包上传上限 256 MiB，插图弹窗上传上限 128 MiB。ZIP 支持未加密的 Store 或 Deflate。项目压缩包解压后最多 1 GiB、10,000 项。隐藏文件、符号链接和回收站不进入导出包。
 
@@ -150,6 +149,8 @@ python3 -X utf8 benchmark.py --pages 20 --runs 7
 
 - **布局**　拖动分隔线调宽，双击复位。顶栏三个按钮分别控制文件树、源码、PDF。整个页面可缩放至 70%–150%，右侧 PDF 还能单独缩放。
 - **编译**　停笔约 120 毫秒后保存，连续输入时约每 1.2 秒触发一次保存。停笔后 200–400 毫秒自动编译，等待时间随上次编译耗时调整。失败时保留上一份 PDF 并显示日志。长文档只绘制视口附近的页。关闭「自动编译」仍会保存源码。
+- **插入引用**　在源码栏点「引用」，按作者、题名、年份或引用键搜索项目里的多个 `.bib` 文件。用 ↑ ↓ 选择，按 Enter 在光标处插入引用或补全已有引用。检索上限为 24 个文件、约 419 万字符、5,000 条文献。
+- **排查错误**　点击可识别的文件名与行号跳转并高亮。点击「AI 修复建议」会先展示报错及附近最多三行源码。核对后点击「发送给 Codex」，审阅回复后再决定是否替换。也可展开原始日志自行处理。
 - **插图**　点击「插图」或拖入 PDF、PNG、JPEG。多页 PDF 可以选页、框选裁剪并设置宽度。生成的 `\includegraphics` 引用原文件，保留矢量内容。裁剪只限制显示范围，不能用于擦除敏感信息。
 
 | 操作 | macOS | Windows / Linux |
@@ -177,16 +178,16 @@ python3 -X utf8 benchmark.py --pages 20 --runs 7
 
 **模板编译失败？** 先确认主文件和依赖是否完整，查看日志中最早的错误。引擎使用 `--untrusted`，单次超时 600 秒。需要 shell escape、Biber、特定系统字体或指定 TeX Live 版本的项目可能需要调整。Windows 若不能创建符号链接，会尝试在临时目录复制小项目，超过限制时回退到完整编译。请仅打开可信项目。
 
-**更新会影响论文吗？** 默认论文目录与应用源码分开。Git 安装可退出服务后在仓库目录运行 `git pull --ff-only` 再启动。项目索引、布局和默认 Skill 保存在对应的用户目录中。
+**更新会影响论文吗？** 默认论文目录与应用源码分开。Git 安装可退出服务后在仓库目录运行 `git pull --ff-only` 再启动。升级会沿用已有的 `OpenOverleaf Projects` 和旧设置目录，不会移动论文。新旧项目目录并存时，主页会列出两边的项目。下表为新安装的设置位置。
 
 | 系统 | 设置位置 |
 | --- | --- |
-| macOS | `~/Library/Application Support/OpenOverleaf/` |
-| Windows | `%USERPROFILE%\AppData\Local\OpenOverleaf\` |
-| Linux | `~/.local/state/OpenOverleaf/` |
+| macOS | `~/Library/Application Support/OpenCoconut/` |
+| Windows | `%USERPROFILE%\AppData\Local\OpenCoconut\` |
+| Linux | `~/.local/state/OpenCoconut/` |
 
 ## 维护与许可
 
-欢迎[补充会议条目、模板和 Skills](../CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。可选用 Node.js 运行 `node --test` 验证连续输入和编译调度。Windows 可用 `py -3` 替代 `python3`。
+欢迎[补充会议条目、模板和 Skills](../CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。用 Node.js 运行 `node --test` 验证前端。Windows 可用 `py -3` 替代 `python3`。
 
 独立项目，与 Overleaf 无隶属关系，不提供多人实时协作或 Overleaf 云同步。应用代码采用 [MIT](../LICENSE) 许可。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。

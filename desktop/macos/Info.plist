@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.github.yang-jiashu.opencoconut</string>
+  <key>CFBundleName</key><string>OpenCoconut</string>
+  <key>CFBundleExecutable</key><string>OpenCoconut</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+  <key>NSDesktopFolderUsageDescription</key><string>读取本地编辑器组件和你选择的论文项目。</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>打开和保存你选择的论文项目。</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>导入论文文件并保存 PDF 或 ZIP。</string>
+</dict></plist>

@@ -1,6 +1,8 @@
-# 一起维护 OpenOverleaf
+# 一起维护 OpenCoconut
 
-发现规则变化，可以[提交会议更新](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。有可复用的写作指令或可编译模板，也欢迎发起 Pull Request。
+发现规则变化，可以[提交会议更新](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml)。有可复用的写作指令或可编译模板，也欢迎发起 Pull Request。
+
+代码分为 [Python 后端](backend/)、[前端](frontend/)和 [macOS 窗口](desktop/macos/)。测试见 [tests/python](tests/python/) 和 [tests/js](tests/js/)。请勿提交 `vendor/` 中的下载文件或本机构建的 `OpenCoconut.app`。
 
 ## 修改资源
 
@@ -20,15 +22,15 @@
 4. 在 PR 里列出来源、测试方式和适用范围。只使用人工构造的示例，移除未公开论文、评审内容、个人目录和密钥。
 
 ```sh
-python3 -X utf8 sync_venues.py
+python3 -X utf8 tools/sync_venues.py
 python3 -X utf8 -m unittest -v
 ```
 
 Windows 请使用 PowerShell。
 
 ```powershell
-py -3 -X utf8 sync_venues.py
+py -3 -X utf8 tools/sync_venues.py
 py -3 -X utf8 -m unittest -v
 ```
 
-GitHub Actions 会在 macOS、Windows 和 Linux 上检查资源结构、链接格式和两份使用指南中的会议表格，并运行应用测试。会议规则是否适用、官网是否有新版本，仍需人工确认。请勿仅修改核对日期。
+修改前端后，在根目录运行 `node --test`。GitHub Actions 会在 macOS、Windows 和 Linux 上检查资源结构、链接格式和两份使用指南中的会议表格，并运行应用测试。会议规则是否适用、官网是否有新版本，仍需人工确认。请勿仅修改核对日期。
