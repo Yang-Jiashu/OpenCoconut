@@ -18,3 +18,4 @@ output/playwright/
 .playwright-cli/
 !templates/**/*.tex
 !templates/**/*.bib
+engine.exe

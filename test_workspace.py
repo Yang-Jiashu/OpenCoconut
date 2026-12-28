@@ -1,7 +1,11 @@
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import workspace
 from workspace import manage, tree, upload
 
 
@@ -24,8 +28,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual((self.main.parent/'pieces/font.ttf').read_bytes(), b'font')
 
     def test_guards(self):
-        (self.main.parent/'link').symlink_to(self.main.parent)
-        for name in ['../x','link/x','/abs', '.git/config', 'main.tex']:
+        for name in ['../x', '/abs', '.git/config', 'main.tex', 'c:/drive.tex',
+                     'c:relative.tex', 'chapter.tex:stream', 'dir\\x']:
             with self.assertRaises(ValueError):
                 upload(self.main, name, io.BytesIO(), 0)
         with self.assertRaises(ValueError):
@@ -33,3 +37,46 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upload(self.main, 'interrupted.bib', io.BytesIO(b'abc'), 10)
         self.assertEqual(tree(self.main)['files'], ['main.tex'])
+
+    def test_directory_link(self):
+        try:
+            (self.main.parent/'link').symlink_to(self.main.parent, target_is_directory=True)
+        except OSError:
+            if os.name == 'nt':
+                self.skipTest('Windows symlink privilege unavailable')
+            raise
+        with self.assertRaises(ValueError):
+            upload(self.main, 'link/x', io.BytesIO(), 0)
+        self.assertEqual(tree(self.main)['dirs'], [])
+
+    def test_windows_names(self):
+        for name in ['AUX.tex', 'CoN', 'LPT1.txt', 'file.', 'a<.tex', 'name ', 'foo:bar']:
+            self.assertTrue(workspace._bad_name(name, windows=True))
+        self.assertFalse(workspace._bad_name('实验 1.tex', windows=True))
+
+    @patch.object(workspace, '_DIR_FD', False)
+    def test_portable_upload_and_restore(self):
+        name = '插图/图表.pdf'
+        upload(self.main, name, io.BytesIO(b'pdf'), 3)
+        manage(self.main, dict(action='trash', path=name))
+        deleted = tree(self.main)['trash'][0]
+        self.assertEqual(deleted['path'], name)
+        manage(self.main, dict(action='restore', trashId=deleted['id']))
+        self.assertEqual((self.main.parent/name).read_bytes(), b'pdf')
+        with self.assertRaises(ValueError):
+            upload(self.main, 'broken.pdf', io.BytesIO(b'pdf'), 5)
+        self.assertEqual(list(self.main.parent.glob('.upload-*')), [])
+
+    @patch.object(workspace, '_DIR_FD', False)
+    def test_collision_during_staging(self):
+        dest = self.main.parent/'notes.txt'
+
+        class OtherWriter(io.BytesIO):
+            def read(self, n):
+                dest.write_bytes(b'existing')
+                return super().read(n)
+
+        with self.assertRaises(FileExistsError):
+            upload(self.main, 'notes.txt', OtherWriter(b'new'), 3)
+        self.assertEqual(dest.read_bytes(), b'existing')
+        self.assertEqual(list(self.main.parent.glob('.upload-*')), [])

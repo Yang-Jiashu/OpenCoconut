@@ -1,5 +1,10 @@
 'use strict'
 const $ = id => document.getElementById(id)
+const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+if (modifier !== '⌘') {
+  for (const b of document.querySelectorAll('[title]')) b.title = b.title.replaceAll('⌘',modifier)
+  $('compile').querySelector('kbd').textContent = 'Ctrl ↵'
+}
 const cm = CodeMirror($('editor'), {
   mode: 'stex', lineNumbers: true, lineWrapping: true, tabSize: 2, dragDrop: false
 })

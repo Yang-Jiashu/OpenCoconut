@@ -2,14 +2,14 @@
 
 import os
 import re
-import secrets
 import unicodedata
 from pathlib import Path
 from typing import BinaryIO
 
+from workspace import is_link, location, staged_upload, WINDOWS_DEVICE
+
 
 MAX_FIGURE_BYTES = 128 * 1024 * 1024
-_CHUNK = 256 * 1024
 _MAGIC = {
     '.pdf': b'%PDF-',
     '.png': b'\x89PNG\r\n\x1a\n',
@@ -20,7 +20,7 @@ _MAGIC = {
 
 def _is_figure(main: Path, path: Path) -> bool:
     return (path.suffix.lower() in _MAGIC and path != main.with_suffix('.pdf')
-            and path.is_file() and not path.is_symlink())
+            and path.is_file() and not is_link(path))
 
 
 def list_figures(main: Path) -> list[str]:
@@ -28,7 +28,8 @@ def list_figures(main: Path) -> list[str]:
     root = main.parent
     result = []
     for folder, dirs, names in os.walk(root):
-        dirs[:] = [name for name in dirs if not name.startswith('.')]
+        dirs[:] = [name for name in dirs if not name.startswith('.')
+                   and not is_link(Path(folder) / name)]
         for name in names:
             path = Path(folder) / name
             if not name.startswith('.') and _is_figure(main, path):
@@ -38,11 +39,8 @@ def list_figures(main: Path) -> list[str]:
 
 def resolve_figure(main: Path, relative: str) -> Path:
     """Check the path again on preview, even if it appeared in an earlier listing."""
-    name = Path(relative)
-    root = main.parent.resolve()
-    path = root / name
-    if (name.is_absolute() or any(part.startswith('.') for part in name.parts)
-            or not _is_figure(root / main.name, path) or path.resolve() != path):
+    path = location(main, relative)
+    if not _is_figure(main, path):
         raise ValueError('找不到项目中的图像文件')
     return path
 
@@ -58,36 +56,16 @@ def import_figure(main: Path, filename: str, stream: BinaryIO, size: int) -> str
     ascii_stem = unicodedata.normalize('NFKD', name.stem).encode('ascii', 'ignore').decode()
     stem = re.sub('[^A-Za-z0-9]+', '-', ascii_stem)[:100].strip('-') or 'figure'
 
-    folder = main.parent / 'figures'
-    if folder.is_symlink():
-        raise ValueError('figures 目录不能是符号链接')
+    if WINDOWS_DEVICE.match(stem):
+        stem = 'figure-' + stem
+    folder = location(main, 'figures')
     folder.mkdir(exist_ok=True)
-    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        # Keep a partial upload out of the list and never replace an existing asset.
-        temp = '.upload-' + secrets.token_hex(16)
-        fd = os.open(temp, os.O_CREAT | os.O_RDWR | os.O_EXCL, 0o644, dir_fd=directory)
-        try:
-            with os.fdopen(fd, 'w+b') as output:
-                remaining = size
-                while remaining:
-                    chunk = stream.read(min(_CHUNK, remaining))
-                    if not chunk:
-                        raise ValueError('上传中断，请重试')
-                    output.write(chunk)
-                    remaining -= len(chunk)
-                output.seek(0)
-                if output.read(len(_MAGIC[ext])) != _MAGIC[ext]:
-                    raise ValueError('文件内容与扩展名不匹配')
-            index = 1
-            while True:
-                dest = f'{stem}{ext}' if index == 1 else f'{stem}-{index}{ext}'
-                try:
-                    os.link(temp, dest, src_dir_fd=directory, dst_dir_fd=directory)
-                    return 'figures/' + dest
-                except FileExistsError:
-                    index += 1
-        finally:
-            os.unlink(temp, dir_fd=directory)
-    finally:
-        os.close(directory)
+    with staged_upload(folder, stream, size, _MAGIC[ext]) as commit:
+        index = 1
+        while True:
+            dest = f'{stem}{ext}' if index == 1 else f'{stem}-{index}{ext}'
+            try:
+                commit(dest)
+                return 'figures/' + dest
+            except FileExistsError:
+                index += 1

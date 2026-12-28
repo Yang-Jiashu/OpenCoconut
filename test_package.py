@@ -1,5 +1,6 @@
 """ZIP round trips and rejection cases using only synthetic projects."""
 
+import os
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,11 +47,16 @@ class ZipTests(TestCase):
         dest = self.projects / '论文'
         self.assertEqual(main, dest / 'src/paper.tex')
         self.assertEqual(package.project_root(main), dest)
-        self.assertFalse((dest / 'scripts/run.sh').stat().st_mode & 0o111)
+        if os.name != 'nt':
+            self.assertFalse((dest / 'scripts/run.sh').stat().st_mode & 0o111)
         self.assertFalse((dest / '.git').exists())
         self.assertEqual(unpack(entries, '论文.ZIP'), self.projects / '论文 (2)/src/paper.tex')
         (dest / '.secret').write_bytes(b'hidden')
-        (dest / 'link').symlink_to(main)
+        try:
+            (dest / 'link').symlink_to(main)
+        except OSError:
+            if os.name != 'nt':
+                raise
         out = package.export_zip(main)
         self.addCleanup(out.unlink)
         with ZipFile(out) as archive:
@@ -91,7 +97,7 @@ class ZipTests(TestCase):
                                 ('templates/pub', {'ref.bst': b'bst', 'style.sty': b'sty', 'pub.cls': b'cls'})]:
             data = bundle({**entries, '__MACOSX/.DS_Store': b'ignored'})
             names = package.add_bundle(main, folder, 'assets.zip', BytesIO(data), len(data))
-            self.assertEqual(names, sorted(str(Path(folder) / n) for n in entries))
+            self.assertEqual(names, sorted((Path(folder) / n).as_posix() for n in entries))
             for name, value in entries.items():
                 self.assertEqual((main.parent / folder / name).read_bytes(), value)
         self.assertEqual((main.parent / 'fig/old.pdf').read_bytes(), b'old')
@@ -101,7 +107,12 @@ class ZipTests(TestCase):
         main = unpack({'main.tex': TEX})
         outside = self.home / 'outside'
         outside.mkdir()
-        (main.parent / 'link').symlink_to(outside)
+        try:
+            (main.parent / 'link').symlink_to(outside, target_is_directory=True)
+        except OSError:
+            if os.name == 'nt':
+                self.skipTest('Symlink permission unavailable')
+            raise
         for folder, name in [('', 'main.tex'), ('', 'link/x.sty'), ('link', 'x.sty'),
                              ('../bad', 'x.sty'), ('', '../bad.sty')]:
             data = bundle({'new/sub/y.sty': b'sty', name: b'bad'})

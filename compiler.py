@@ -7,7 +7,9 @@ import threading
 import time
 from pathlib import Path
 
-_ENGINE = Path(__file__).resolve().with_name('engine')
+from paths import engine_path
+
+_ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
 _AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm')
 _CACHE_LIMIT = 8 * 1024 * 1024
@@ -18,7 +20,9 @@ _seed = {}
 def _snapshot(out, main, deps):
     # A shadow root cannot reproduce inputs outside the project. Build these
     # documents in their original directory on every invocation.
-    if not deps.is_file() or deps.stat().st_size > 1024 * 1024 or b'../' in deps.read_bytes():
+    if not deps.is_file() or deps.stat().st_size > 1024 * 1024:
+        return {}
+    if b'../' in deps.read_bytes().replace(b'\\', b'/'):
         return {}
     budget = _CACHE_LIMIT
     files = {}
@@ -60,7 +64,7 @@ def _shadow(root, shadow, files):
                 links += 1
                 if links > 2048:
                     raise OSError('Too many links for incremental compilation')
-                dest.symlink_to(source)
+                dest.symlink_to(source, target_is_directory=source.is_dir())
     return shadow
 
 
@@ -92,7 +96,9 @@ def compile_pdf(main: Path) -> Path:
                 if incremental:
                     try:
                         cwd = _shadow(cwd, tmp / 'inputs', warm)
-                    except OSError:
+                    except (OSError, NotImplementedError):
+                        # Windows may require extra privileges to create symlinks.
+                        # Use the source root unchanged and write into a clean output.
                         continue
                 else:
                     for suffix in _AUX:

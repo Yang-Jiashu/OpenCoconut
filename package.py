@@ -11,7 +11,8 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from workspace import MAX_TEXT, location
+from workspace import MAX_TEXT, location, is_link, _bad_name
+from paths import projects_dir, safe_stem
 
 
 MAX_ZIP_BYTES = 256 * 1024 * 1024
@@ -48,6 +49,8 @@ def _entries(archive, strip_root=True):
             raise ValueError('ZIP 中包含不安全的路径、链接或特殊文件')
         if any(map(_hidden, parts)):
             continue
+        if any(_bad_name(part) for part in parts):
+            raise ValueError('ZIP 中包含当前系统不支持的文件名')
         if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise ValueError('请使用未加密的标准 ZIP 压缩格式')
         total += info.file_size
@@ -79,8 +82,11 @@ def _main_file(files):
 
 
 def _destination(stem):
-    parent = Path.home() / 'OpenOverleaf Projects'
+    stem = safe_stem(stem)
+    parent = projects_dir()
     parent.mkdir(mode=0o700, exist_ok=True)
+    if is_link(parent) or parent.resolve() != parent:
+        raise ValueError('项目目录不能是符号链接')
     for i in range(1, 10001):
         dest = parent / (stem if i == 1 else f'{stem} ({i})')
         try:
@@ -173,7 +179,7 @@ def add_bundle(main: Path, folder: str, filename: str, stream: BinaryIO, size: i
                     parent = root
                     for part in dest.parent.relative_to(root).parts:
                         parent = parent / part
-                        if parent.is_symlink():
+                        if is_link(parent):
                             raise ValueError('拒绝访问符号链接')
                         if not parent.is_dir():
                             parent.mkdir()
@@ -203,7 +209,7 @@ def export_zip(main: Path) -> Path:
         remaining = MAX_EXPANDED_BYTES
         with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
             for folder, dirs, names in os.walk(root):
-                dirs[:] = sorted(n for n in dirs if not _hidden(n) and not (Path(folder) / n).is_symlink())
+                dirs[:] = sorted(n for n in dirs if not _hidden(n) and not is_link(Path(folder) / n))
                 if folder != str(root) and not dirs and not names:
                     if len(archive.filelist) >= MAX_ENTRIES:
                         raise ValueError('项目超过 10000 个文件')

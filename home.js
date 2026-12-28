@@ -100,7 +100,7 @@
     toggle.setAttribute('aria-label','项目操作 ' + entry.title)
     list.append(
       button('重命名', () => { closeMenu(); nameProject(null,entry) }),
-      button('在访达中显示', () => { closeMenu(); return api('reveal',{key:entry.id}) }),
+      button('打开所在文件夹', () => { closeMenu(); return api('reveal',{key:entry.id}) }),
       button(entry.archived ? '取消归档' : '归档项目', () => update(entry,{archived:!entry.archived}))
     )
     more.append(toggle,list)
@@ -116,7 +116,7 @@
     shown.sort((a,b) => b.pinned - a.pinned || (sort === 'title' ? a.title.localeCompare(b.title,'zh-CN') :
       b[sort] - a[sort] || b.modified - a.modified))
     if (tab === 'projects') $('subtitle').textContent =
-      entries.filter(p => !p.archived).length + ' 个项目 · 保存在这台 Mac 上'
+      entries.filter(p => !p.archived).length + ' 个项目 · 保存在本机'
     const head = el('div','projectRow projectHead')
     head.append(el('span','','项目名称'), el('span','',sort === 'modified' ? '最近修改' : '最近打开'))
     const container = $('projectRows')

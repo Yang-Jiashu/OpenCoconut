@@ -8,12 +8,12 @@ from unittest.mock import patch
 import compiler
 
 
-@unittest.skipUnless(compiler._ENGINE.is_file(), 'Run setup.sh first')
+@unittest.skipUnless(compiler._ENGINE.is_file(), 'Install Tectonic or run the project launcher first')
 class CompilerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.main = self.root / 'paper.tex'
 
     def compile(self):
@@ -51,6 +51,18 @@ See Section~\ref{intro}.
         self.assertEqual(list(self.root.rglob('*.aux')), [])
         self.assertEqual(list(self.root.rglob('*.pdf')), [])
 
+    def test_no_symlink_privileges_preserves_sources(self):
+        self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
+        existing = {self.main: self.main.read_bytes(), self.main.with_suffix('.pdf'): b'original PDF',
+                    self.main.with_suffix('.aux'): b'original aux file'}
+        for path, data in existing.items():
+            path.write_bytes(data)
+        self.compile()
+        with patch.object(Path, 'symlink_to', side_effect=PermissionError('no symlinks')) as link:
+            self.compile()
+            self.assertTrue(link.called)
+        self.assertEqual({p: p.read_bytes() for p in self.root.iterdir()}, existing)
+
     def test_bad_aux_retries_without_cache(self):
         self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
         self.compile()
@@ -65,6 +77,17 @@ See Section~\ref{intro}.
         self.assertNotEqual(*results)
         results[0].unlink()
         self.assertTrue(results[1].is_file())
+
+
+class CacheTests(unittest.TestCase):
+    def test_parent_paths_exclude_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            main, deps = out/'paper.tex', out/'deps'
+            (out/'paper.aux').write_bytes(b'aux')
+            for name in [b'../sibling.tex', b'..\\sibling.tex']:
+                deps.write_bytes(name)
+                self.assertEqual(compiler._snapshot(out, main, deps), {})
 
 
 if __name__ == '__main__':

@@ -1,8 +1,12 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
+
+import workspace
 
 from figures import MAX_FIGURE_BYTES, import_figure, list_figures, resolve_figure
 
@@ -54,10 +58,15 @@ class FigureTests(TestCase):
     def test_hidden_and_linked_paths(self):
         (self.root / 'images').mkdir()
         (self.root / 'images/real.png').touch()
-        (self.root / 'images/link.jpg').symlink_to(self.root/'images/real.png')
         (self.root / 'main.pdf').touch()
         (self.root / '.hidden.pdf').touch()
-        (self.root / 'figures').symlink_to(self.root / 'images')
+        try:
+            (self.root / 'images/link.jpg').symlink_to(self.root/'images/real.png')
+            (self.root / 'figures').symlink_to(self.root/'images', target_is_directory=True)
+        except OSError:
+            if os.name == 'nt':
+                self.skipTest('Windows symlink privilege unavailable')
+            raise
         self.assertEqual(list_figures(self.main), ['images/real.png'])
         for bad in ['../bad.pdf', 'main.pdf', '.hidden.pdf', 'images/link.jpg',
                     'figures/real.png', str(self.root / 'images/real.png')]:
@@ -65,3 +74,18 @@ class FigureTests(TestCase):
                 resolve_figure(self.main, bad)
         with self.assertRaises(ValueError):
             import_figure(self.main, 'file.pdf', BytesIO(PDF), len(PDF))
+
+    @patch.object(workspace, '_DIR_FD', False)
+    def test_without_directory_descriptors(self):
+        for expected in ['figures/figure-CON.pdf', 'figures/figure-CON-2.pdf']:
+            name = import_figure(self.main, 'CON.pdf', BytesIO(PDF), len(PDF))
+            self.assertEqual(name, expected)
+            self.assertEqual(resolve_figure(self.main, name).read_bytes(), PDF)
+        with self.assertRaises(ValueError):
+            import_figure(self.main, 'bad.pdf', BytesIO(b'broken'), 6)
+        self.assertEqual(len(list((self.root/'figures').iterdir())), 2)
+
+    def test_reject_non_project_previews(self):
+        for name in ['D:/work/paper.pdf', 'file.pdf:ads.pdf', 'foo\\test.pdf', '.private.pdf']:
+            with self.assertRaises(ValueError):
+                resolve_figure(self.main, name)

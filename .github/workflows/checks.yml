@@ -1,21 +1,33 @@
-name: Check projects and community resources
+name: Desktop and resource tests
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  validate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate the local catalogue
-        run: python3 -c 'import resources; resources.catalog(strict=True)'
-      - name: Run Python tests without a local TeX installation
-        run: python3 -m unittest -v
-      - name: Parse editor scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate community resources
+        run: python -c 'import resources; resources.catalog(strict=True)'
+      - name: Check JavaScript
+        shell: bash
         run: |
           for script in *.js; do
             node --check "$script"
           done
+      - name: Install pinned editor assets and Tectonic
+        run: python run.py --setup-only
+      - name: Exercise desktop launch, file management and compilation
+        run: python -m unittest -v

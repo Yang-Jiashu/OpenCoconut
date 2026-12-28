@@ -1,5 +1,6 @@
 """Synthetic catalogue, import and persistence tests. No access to user papers."""
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -9,6 +10,7 @@ from zipfile import ZipFile
 
 import library
 import package
+import paths
 
 
 TEX = b'\\documentclass{article}\n\\begin{document}Example\\end{document}'
@@ -19,8 +21,6 @@ class LibraryTests(TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name).resolve()
-        self.projects = self.home/'OpenOverleaf Projects'
-        self.state = self.home/'Library/Application Support/OpenOverleaf'
         self.templates = self.home/'templates'
         for patch in [mock.patch.object(Path, 'home', return_value=self.home),
                       mock.patch.object(library, 'TEMPLATES', self.templates),
@@ -28,17 +28,18 @@ class LibraryTests(TestCase):
                       mock.patch.dict(package._import_roots, clear=True)]:
             patch.start()
             self.addCleanup(patch.stop)
+        self.projects = paths.projects_dir()
+        self.state = paths.state_dir()
 
     def test_migration_discovery_and_metadata(self):
         external = self.home/'external'/'paper.tex'
         external.parent.mkdir()
         external.write_bytes(TEX)
         self.state.mkdir(parents=True)
-        (self.state/'last.json').write_text(json.dumps({'main': str(external)}))
+        (self.state/'last.json').write_text(json.dumps({'main': str(external)}), encoding='utf8')
         entry = self.projects/'already-imported'/'main.tex'
         entry.parent.mkdir(parents=True)
         entry.write_bytes(TEX)
-        (self.projects/'alias').symlink_to(external.parent)
         recent, known = library.list_projects()
         self.assertEqual(library.resolve_project(recent['id']), external)
         self.assertEqual(library.resolve_project(known['id']), entry)
@@ -64,24 +65,43 @@ class LibraryTests(TestCase):
         key = library.register(main)['id']
         main.unlink()
         self.assertTrue(library.list_projects()[0]['missing'])
-        other = self.home/'outside.tex'
-        other.write_bytes(TEX)
-        main.symlink_to(other)
         with self.assertRaises(ValueError):
             library.resolve_project(key)
         with self.assertRaises(ValueError):
-            library.resolve_project(str(other))
+            library.resolve_project(str(main))
+
+    def test_symlink_paths(self):
+        main = library.import_tex('paper.tex', BytesIO(TEX), len(TEX))
+        key = library.register(main)['id']
+        main.unlink()
+        other = self.home/'external'/'outside.tex'
+        other.parent.mkdir()
+        other.write_bytes(TEX)
+        base = self.templates/'minimal'
+        base.mkdir(parents=True)
+        (base/'main.tex').write_bytes(TEX)
+        try:
+            main.symlink_to(other)
+            (self.projects/'alias').symlink_to(other.parent, target_is_directory=True)
+            (base/'secret').symlink_to(other)
+        except OSError:
+            if os.name == 'nt':
+                self.skipTest('Symbolic links require Windows Developer Mode or privileges')
+            raise
+        with self.assertRaises(ValueError):
+            library.resolve_project(key)
+        self.assertEqual(len(library.list_projects()), 1)
+        created = library.create_project('minimal', 'Project')
+        self.assertFalse((created.parent/'secret').exists())
 
     def test_template_and_file_import(self):
         base = self.templates/'minimal'
         (base/'assets').mkdir(parents=True)
         (base/'main.tex').write_bytes(TEX)
         (base/'assets'/'font.ttf').write_bytes(b'font')
-        (base/'secret').symlink_to(self.home/'external')
         first = library.create_project('minimal', 'Paper')
         self.assertEqual(first, self.projects/'Paper/main.tex')
         self.assertEqual((first.parent/'assets/font.ttf').read_bytes(), b'font')
-        self.assertFalse((first.parent/'secret').is_symlink())
         first.write_text('different')
         self.assertEqual((base/'main.tex').read_bytes(), TEX)
         second = library.import_tex('Paper.tex', BytesIO(TEX), len(TEX))
@@ -103,7 +123,8 @@ class LibraryTests(TestCase):
         main = library.finish_folder(token)
         self.assertEqual(main, self.projects/'Example/src/paper.tex')
         self.assertEqual(main.read_bytes(), TEX)
-        self.assertFalse((self.projects/'Example/a.py').stat().st_mode & 0o111)
+        if os.name != 'nt':
+            self.assertFalse((self.projects/'Example/a.py').stat().st_mode & 0o111)
         record = library.register(main)
         self.assertEqual(len(library.list_projects()), 1)
         package._import_roots.clear()
@@ -138,7 +159,6 @@ class LibraryTests(TestCase):
         self.assertEqual({p['id'] for p in registered}, {p['id'] for p in library.list_projects()})
 
     def test_separate_launchers_and_folder_collisions(self):
-        import os
         import subprocess
         import sys
         main = library.import_tex('shared.tex', BytesIO(TEX), len(TEX))
@@ -157,7 +177,8 @@ library.update_project(key, {name: "Custom" if name == "title" else True})
         def launch(field):
             return subprocess.run([sys.executable, '-c', program, field, key],
                                   cwd=Path(__file__).resolve().parent, check=True,
-                                  env={**os.environ, 'HOME': str(self.home)}, timeout=20)
+                                  env={**os.environ, 'HOME': str(self.home),
+                                       'USERPROFILE': str(self.home)}, timeout=25)
         with ThreadPoolExecutor(max_workers=3) as workers:
             list(workers.map(launch, ('title', 'pinned', 'archived')))
         projects = library.list_projects()
@@ -182,3 +203,31 @@ library.update_project(key, {name: "Custom" if name == "title" else True})
         self.assertEqual(library.register(created)['title'], 'Model: A/B')
         library.update_project(library.register(created)['id'], {'title':'After restart'})
         self.assertEqual(library.register(created)['title'], 'After restart')
+
+    def test_title_with_windows_device_name(self):
+        base = self.templates/'minimal'
+        base.mkdir(parents=True)
+        (base/'main.tex').write_bytes(TEX)
+        main = library.create_project('minimal', 'CON')
+        self.assertNotEqual(main.parent.name.upper(), 'CON')
+        self.assertEqual(library.register(main)['title'], 'CON')
+
+    def test_windows_exclusive_rename_and_lock_cleanup(self):
+        from types import SimpleNamespace
+        root = self.home/'.import-test'
+        root.mkdir()
+        (self.home/'Paper').mkdir()
+        filename = self.home/'projects.lock'
+        crt = mock.Mock()
+        with mock.patch.object(library, 'os', SimpleNamespace(name='nt')), \
+                mock.patch.object(library, 'msvcrt', crt, create=True):
+            with self.assertRaises(ValueError):
+                with library._locked(filename):
+                    raise ValueError('write failed')
+            crt.locking.assert_has_calls([mock.call(mock.ANY, crt.LK_LOCK, 1),
+                                          mock.call(mock.ANY, crt.LK_UNLCK, 1)])
+            with mock.patch.object(type(root), 'rename', autospec=True,
+                                   side_effect=[FileExistsError, None]) as rename:
+                dest = library._publish_directory(root, 'Paper')
+                self.assertEqual(dest, self.home/'Paper (2)')
+                rename.assert_has_calls([mock.call(root, self.home/'Paper'), mock.call(root, dest)])

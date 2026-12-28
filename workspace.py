@@ -3,7 +3,9 @@ import json
 import os
 import re
 import secrets
+import stat
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 TEXT = set(('.tex .bib .cls .sty .bst .bbx .cbx .lbx .clo .cfg .def .fd .dtx .ins .ltx '
@@ -12,15 +14,35 @@ TEXT = set(('.tex .bib .cls .sty .bst .bbx .cbx .lbx .clo .cfg .def .fd .dtx .in
 MAX_TEXT = 8 * 1024 * 1024
 MAX_FILE = 256 * 1024 * 1024
 TRASH = '.openoverleaf-trash'
+WINDOWS_DEVICE = re.compile(r'^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)', re.I)
+
+
+def is_link(path):
+    """Include directory junctions, which os.walk may descend into on Windows."""
+    if path.is_symlink():
+        return True
+    if os.name != 'nt':
+        return False
+    try:
+        return getattr(path.lstat(), 'st_reparse_tag', 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except FileNotFoundError:
+        return False
+
+
+def _bad_name(part, windows=os.name == 'nt'):
+    if not part or part.startswith('.') or ':' in part or any(ord(c) < 32 for c in part):
+        return True
+    # Reject Win32 aliases, reserved devices and alternate streams.
+    return windows and (part.endswith((' ', '.')) or WINDOWS_DEVICE.match(part)
+                        or any(c in part for c in '<>"|?*'))
 
 
 def location(main, relative):
     if not isinstance(relative, str) or not relative or '\\' in relative or any(
-            not part or part.startswith('.') or any(ord(c) < 32 for c in part)
-            for part in relative.split('/')):
+            _bad_name(part) for part in relative.split('/')):
         raise ValueError('请使用项目内的相对路径，不能包含隐藏文件或上级目录')
     path = main.parent / relative
-    if path.resolve() != path:
+    if path.resolve() != path or is_link(path):
         raise ValueError('拒绝访问符号链接')
     return path
 
@@ -34,11 +56,11 @@ def tree(main):
     files, dirs, text = [], [], []
     for current, children, names in os.walk(root):
         folder = Path(current)
-        children[:] = [d for d in children if not d.startswith('.') and not (folder/d).is_symlink()]
+        children[:] = [d for d in children if not d.startswith('.') and not is_link(folder/d)]
         dirs.extend((folder/d).relative_to(root).as_posix() for d in children)
         for name in names:
             p = folder/name
-            if name.startswith('.') or p.is_symlink() or not p.is_file():
+            if name.startswith('.') or is_link(p) or not p.is_file():
                 continue
             rel = p.relative_to(root).as_posix()
             files.append(rel)
@@ -46,14 +68,14 @@ def tree(main):
                 text.append(rel)
     trash = []
     bin_dir = root / TRASH
-    if bin_dir.is_dir() and not bin_dir.is_symlink():
+    if bin_dir.is_dir() and not is_link(bin_dir):
         for entry in sorted(bin_dir.iterdir(), key=lambda p: p.name):
-            if entry.is_symlink() or not (entry/'data').exists():
+            if is_link(entry) or is_link(entry/'data') or not (entry/'data').exists():
                 continue
             try:
                 info = entry/'info.json'
-                if not info.is_symlink() and info.stat().st_size < 16384:
-                    trash.append(dict(id=entry.name, path=json.loads(info.read_text())['path']))
+                if not is_link(info) and info.stat().st_size < 16384:
+                    trash.append(dict(id=entry.name, path=json.loads(info.read_text(encoding='utf-8'))['path']))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
     return dict(files=sorted(files), dirs=sorted(dirs), editable=sorted(text), trash=trash)
@@ -67,26 +89,76 @@ def new_path(main, relative):
     return path
 
 
+def _write_upload(output, stream, size, signature):
+    while size:
+        chunk = stream.read(min(size, 256 * 1024))
+        if not chunk:
+            raise ValueError('上传中断，请重试')
+        output.write(chunk)
+        size -= len(chunk)
+    if signature:
+        output.seek(0)
+        if output.read(len(signature)) != signature:
+            raise ValueError('文件内容与扩展名不匹配')
+
+
+def publish(staged, dest):
+    """Publish a closed staging file atomically without replacing any user file."""
+    if os.name == 'nt':
+        # Unlike POSIX rename, Windows rename fails when the destination exists.
+        staged.rename(dest)
+    else:
+        os.link(staged, dest)
+
+
+_DIR_FD = (hasattr(os, 'O_DIRECTORY') and hasattr(os, 'O_NOFOLLOW')
+           and {os.open, os.link, os.unlink} <= os.supports_dir_fd)
+
+
+@contextmanager
+def staged_upload(folder, stream, size, signature=b''):
+    """Stage bytes once and allow retrying a publication under a different leaf name."""
+    if is_link(folder) or folder.resolve() != folder:
+        raise ValueError('拒绝访问符号链接')
+    if not _DIR_FD:
+        # Windows may forbid rename/link of an open temporary file. The staging
+        # directory is inside the target folder so publication never crosses volumes.
+        with tempfile.TemporaryDirectory(dir=folder, prefix='.upload-') as temp:
+            staged = Path(temp)/'data'
+            with staged.open('x+b') as output:
+                _write_upload(output, stream, size, signature)
+            if is_link(folder) or folder.resolve() != folder:
+                raise ValueError('上传期间目录发生变更')
+            yield lambda name: publish(staged, folder/name)
+        return
+    # Pin the parent directory on platforms supporting descriptor-relative I/O.
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        temp = '.upload-' + secrets.token_hex(16)
+        fd = os.open(temp, os.O_CREAT | os.O_RDWR | os.O_EXCL, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, 'w+b') as output:
+                _write_upload(output, stream, size, signature)
+            yield lambda name: os.link(temp, name, src_dir_fd=directory, dst_dir_fd=directory)
+        finally:
+            os.unlink(temp, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
 def upload(main, relative, stream, size):
     if not 0 <= size <= MAX_FILE:
         raise ValueError('单个文件不能超过 256 MiB')
     dest = new_path(main, relative)
-    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix='.upload-') as tmp:
-        while size:
-            chunk = stream.read(min(size, 256 * 1024))
-            if not chunk:
-                raise ValueError('上传中断，请重试')
-            tmp.write(chunk)
-            size -= len(chunk)
-        tmp.flush()
-        os.link(tmp.name, dest)
+    with staged_upload(dest.parent, stream, size) as commit:
+        commit(dest.name)
     return relative
 
 
 def manage(main, data):
     action = data['action']
     bin_dir = main.parent / TRASH
-    if bin_dir.is_symlink():
+    if is_link(bin_dir):
         raise ValueError('无法访问回收站')
     if action == 'restore':
         key = data['trashId']
@@ -95,9 +167,9 @@ def manage(main, data):
         entry = bin_dir / key
         info = entry/'info.json'
         item = entry/'data'
-        if any(p.is_symlink() for p in [entry, info, item]) or not item.exists():
+        if any(is_link(p) for p in [entry, info, item]) or not item.exists():
             raise ValueError('该条目已移除')
-        dest = new_path(main, json.loads(info.read_text())['path'])
+        dest = new_path(main, json.loads(info.read_text(encoding='utf-8'))['path'])
         item.rename(dest)
         info.unlink()
         entry.rmdir()
@@ -121,7 +193,7 @@ def manage(main, data):
         elif action == 'trash':
             entry = bin_dir / secrets.token_hex(16)
             entry.mkdir(parents=True, mode=0o700)
-            (entry/'info.json').write_text(json.dumps({'path': relative}, ensure_ascii=False))
+            (entry/'info.json').write_text(json.dumps({'path': relative}, ensure_ascii=False), encoding='utf-8')
             path.rename(entry/'data')
         else:
             raise ValueError('未知文件操作')

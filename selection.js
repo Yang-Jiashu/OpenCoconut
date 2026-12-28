@@ -185,7 +185,7 @@
         ? before.match(/^\s*/)[0] + reply.trim() + before.match(/\s*$/)[0]
         : reply.trimEnd()
       ready = true
-      $('aiState').textContent = $('apply').hidden ? '已返回，正文未改动' : '核对后再替换，可用 ⌘ Z 撤销'
+      $('aiState').textContent = $('apply').hidden ? '已返回，正文未改动' : '核对后再替换，可用 ' + modifier + ' Z 撤销'
     } catch (e) {
       if (ticket === request) $('aiState').textContent = e.message
     } finally {

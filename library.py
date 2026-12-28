@@ -1,5 +1,4 @@
 """Local project catalogue and non-ZIP imports for OpenOverleaf."""
-import fcntl
 import json
 import os
 import re
@@ -11,17 +10,20 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
 import package
+import paths
 import workspace
 
 BASE = Path(__file__).resolve().parent
 TEMPLATES = BASE / 'templates'
 _UPLOADS = {}
 _LOCK = threading.Lock()
-
-
-def _projects():
-    return Path.home() / 'OpenOverleaf Projects'
+_CATALOG_LOCK = threading.Lock()
 
 
 def _title(value):
@@ -45,7 +47,7 @@ def _valid(main):
 def _record(entries, main, root, opened):
     path = str(main)
     for key, entry in entries.items():
-        if entry['path'] == path:
+        if Path(entry['path']) == main:
             if opened:
                 entry['opened'] = opened
             return key
@@ -57,11 +59,11 @@ def _record(entries, main, root, opened):
 
 def _migrate(entries, last):
     try:
-        state = json.loads(last.read_text())
+        state = json.loads(last.read_text(encoding='utf8'))
         main = Path(state['main'])
         root = Path(state.get('root', main.parent))
         if _valid(main):
-            if root not in main.parents or root.parent != _projects():
+            if root not in main.parents or root.parent != paths.projects_dir():
                 root = main.parent
             _record(entries, main, root, last.stat().st_mtime_ns // 1_000_000)
     except (OSError, ValueError, TypeError, KeyError):
@@ -69,14 +71,30 @@ def _migrate(entries, last):
 
 
 @contextmanager
+def _locked(filename):
+    # Multiple launcher windows can edit the catalogue in separate processes.
+    # A distinct lock file stays valid while projects.json is replaced.
+    with _CATALOG_LOCK, filename.open('a+b') as lock:
+        if os.name == 'nt':
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+
+@contextmanager
 def _catalogue():
-    # Multiple launcher windows may run separate Python processes.
-    state = Path.home() / 'Library/Application Support/OpenOverleaf'
+    state = paths.state_dir()
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     filename = state / 'projects.json'
-    with (state/'projects.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        before = filename.read_text() if filename.exists() else ''
+    with _locked(state/'projects.lock'):
+        before = filename.read_text(encoding='utf8') if filename.exists() else ''
         entries = json.loads(before) if before else {}
         if not before:
             _migrate(entries, state/'last.json')
@@ -107,7 +125,7 @@ def _summary(key, entry):
 def _files(root):
     for folder, dirs, names in os.walk(root):
         folder = Path(folder)
-        dirs[:] = [d for d in dirs if not package._hidden(d) and not (folder/d).is_symlink()]
+        dirs[:] = [d for d in dirs if not package._hidden(d) and not workspace.is_link(folder/d)]
         for name in names:
             path = folder/name
             if not package._hidden(name) and not path.is_symlink() and path.is_file():
@@ -124,12 +142,12 @@ def _detect(root):
 def list_projects():
     """Only walk new directories. A known entry keeps its metadata if temporarily offline."""
     with _catalogue() as entries:
-        known = {e['root'] for e in entries.values()}
-        home = _projects()
-        if home.is_dir() and not home.is_symlink():
+        known = {Path(e['root']) for e in entries.values()}
+        home = paths.projects_dir()
+        if home.is_dir() and not workspace.is_link(home):
             for root in home.iterdir():
-                if (str(root) in known or package._hidden(root.name)
-                        or root.is_symlink() or not root.is_dir()):
+                if (root in known or package._hidden(root.name)
+                        or workspace.is_link(root) or not root.is_dir()):
                     continue
                 try:
                     _record(entries, _detect(root), root, 0)
@@ -148,7 +166,7 @@ def register(main: Path):
         key = _record(entries, main, root, time.time_ns() // 1_000_000)
         # The native file picker may select a previously imported nested main file.
         saved = Path(entries[key]['root'])
-        if saved.parent == _projects() and saved in main.parents:
+        if saved.parent == paths.projects_dir() and saved in main.parents:
             package._import_roots[main] = saved
         return _summary(key, entries[key])
 
@@ -165,7 +183,7 @@ def resolve_project(key):
         main, root = Path(entry['path']), Path(entry['root'])
         if not _valid(main):
             raise ValueError('主文件已移动或无法读取，请重新打开主文件')
-        if root.parent == _projects() and root in main.parents:
+        if root.parent == paths.projects_dir() and root in main.parents:
             package._import_roots[main] = root
         return main
 
@@ -186,11 +204,34 @@ def update_project(key, changes):
 
 
 def _stage():
-    parent = _projects()
+    parent = paths.projects_dir()
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     if parent.is_symlink() or parent.resolve() != parent:
         raise ValueError('项目目录不能是符号链接')
     return tempfile.TemporaryDirectory(prefix='.import-', dir=parent)
+
+
+def _publish_directory(root, stem):
+    if os.name == 'nt':
+        # Windows rename is exclusive even for an empty destination directory.
+        # Let the rename reserve the name instead of first creating a directory.
+        for index in range(1, 10001):
+            dest = root.parent / (stem if index == 1 else f'{stem} ({index})')
+            try:
+                root.rename(dest)
+                return dest
+            except OSError:
+                # Existing directories can also report Windows access denied.
+                if not dest.exists() and not dest.is_symlink():
+                    raise
+        raise ValueError('同名项目过多，请更改项目名')
+    dest = package._destination(stem)
+    try:
+        root.rename(dest)  # POSIX can replace the empty directory we reserved.
+    except Exception:
+        dest.rmdir()
+        raise
+    return dest
 
 
 def _publish(root, title):
@@ -201,13 +242,8 @@ def _publish(root, title):
     except UnicodeDecodeError as exc:
         raise ValueError('请先将主文件转换为 UTF-8 再导入') from exc
     rel = main.relative_to(root)
-    stem = re.sub(r'[/\\:]', '-', title[:60]).strip('. ') or 'Project'
-    dest = package._destination(stem)
-    try:
-        root.rename(dest)  # Atomic on the same volume, replacing only our empty reservation.
-    except Exception:
-        dest.rmdir()
-        raise
+    stem = paths.safe_stem(title)
+    dest = _publish_directory(root, stem)
     main = dest / rel
     package._import_roots[main] = dest
     if stem != title:
