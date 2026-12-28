@@ -81,20 +81,28 @@ def _stamp(root):
                     if (len(files) >= 10000 or getattr(info, 'st_reparse_tag', 0)
                             or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))):
                         return None
-                    # On Windows, ctime is creation time and mtime can be restored
-                    # by a sync client. Include contents on filesystems with that risk.
                     key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
                     if stat.S_ISDIR(info.st_mode):
+                        # A directory's membership is represented by its children.
+                        # Windows can refresh a stale directory timestamp mid-run.
                         folders.append(entry.path)
+                        if os.name == 'nt':
+                            key = ('dir',)
                     elif os.name == 'nt':
-                        budget -= info.st_size
-                        if budget < 0:
-                            return None
+                        # Read size, identity and mtime from the same open handle
+                        # as the contents. FindFirstFile metadata can lag a save.
                         digest = hashlib.sha256()
                         with open(entry.path, 'rb') as stream:
+                            current = os.fstat(stream.fileno())
+                            if current.st_size > budget or not stat.S_ISREG(current.st_mode):
+                                return None
                             for data in iter(lambda: stream.read(256 * 1024), b''):
+                                budget -= len(data)
+                                if budget < 0:
+                                    return None
                                 digest.update(data)
-                        key += (digest.digest(),)
+                        key = (current.st_dev, current.st_ino, current.st_size,
+                               current.st_mtime_ns, digest.digest())
                     files[entry.path] = key
     except OSError:
         return None

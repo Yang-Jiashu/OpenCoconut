@@ -1,4 +1,5 @@
 """Run with python3 -m unittest test_compiler after installing Tectonic."""
+import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -190,6 +191,23 @@ class CacheTests(unittest.TestCase):
             self.assertNotEqual(edited, compiler._stamp(root))
             renamed.unlink()
             self.assertNotEqual(edited, compiler._stamp(root))
+
+    def test_windows_stamp_uses_open_file_data_not_cached_directory_times(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / 'sections'
+            folder.mkdir()
+            path = folder / 'part.tex'
+            path.write_bytes(b'first')
+            st = path.stat()
+            with patch.object(compiler.os, 'name', 'nt'):
+                original = compiler._stamp(root)
+                self.assertIsNotNone(original)
+                os.utime(folder, (1580000000, 1580000000))
+                self.assertEqual(original, compiler._stamp(root))
+                path.write_bytes(b'other')
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                self.assertNotEqual(original, compiler._stamp(root))
 
     def test_parent_paths_exclude_cache(self):
         with tempfile.TemporaryDirectory() as temp:
