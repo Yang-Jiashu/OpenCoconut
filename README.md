@@ -5,7 +5,7 @@
 **在本地写 LaTeX，边改边看 PDF。** 无需注册或订阅。自动保存、后台编译，出错时保留上一次成功的 PDF。
 
 - **边打字边看**　在 93 页 Llama 3 报告上连续改标题，[局部试排中位数为 30 毫秒](docs/guide.md#编译速度)。
-- **完整编译**　20 页测试稿改动后，从点编译到新版 PDF 首页显示，中位数为 1.39 秒。Apple M5，7 次。[同稿测速与 Overleaf 对照](docs/overleaf.md)
+- **完整编译**　20 页测试稿改动后，从点编译到新版 PDF 首页显示，中位数为 1.12 秒。Apple M5，7 次。[同稿测速与 Overleaf 对照](docs/overleaf.md)
 
 ![文件树、LaTeX 源码和 PDF 并排显示](docs/editor.png)
 
@@ -24,7 +24,8 @@
 ## 开始写作
 
 1. 从[顶会模板与 CFP](docs/guide.md#顶会模板与-cfp)起稿，或拖入可信的 ZIP、arXiv 源码包、文件夹或 `.tex`。导入会创建副本，「直接打开」会修改原稿。
-2. 点击「引用」搜索 BibTeX，按 **⌘ Enter** 或 **Ctrl Enter** 编译。双击 PDF 回到源码，点击椰子返回项目列表。
+2. 输入 `\cite{` 或 `\ref{` 自动补全，点击红色语法提示定位。按 **⌘ Enter** 或 **Ctrl Enter** 编译，双击 PDF 回到源码。
 3. 划选文字使用[写作 Skills](docs/guide.md#写作-skills)，或点击报错定位并查看 AI 修复建议。仅在确认发送后调用 Codex，可能消耗账号额度。
+4. 打开[项目工具](docs/guide.md#项目工具)查看字数、对比和回滚版本、邀请协作者批注修订，或连接本机 Zotero 和 GitHub。点椰子回到项目列表。
 
-OpenCoconut 是独立的本地编辑器，与 Overleaf 无隶属关系。目前不提供云同步或实时协作。
+OpenCoconut 是独立的本地编辑器，与 Overleaf 无隶属关系。

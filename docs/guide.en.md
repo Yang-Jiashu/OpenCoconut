@@ -4,7 +4,7 @@
 
 **Write LaTeX locally and see the compiled PDF as you edit.** Import an existing project or start from an official conference kit. The editor runs on macOS, Windows and Linux. The interface is in Simplified Chinese. Editing and compiling work without an account. AI assistance is optional.
 
-[Quick start](#quick-start) · [Build performance](#build-performance) · [Conference templates](#conference-templates) · [Project files](#project-files) · [Editing](#editing) · [Writing skills](#writing-skills) · [Troubleshooting](#troubleshooting)
+[Quick start](#quick-start) · [Build performance](#build-performance) · [Conference templates](#conference-templates) · [Project files](#project-files) · [Editing](#editing) · [Project tools](#project-tools) · [Writing skills](#writing-skills) · [Troubleshooting](#troubleshooting)
 
 ![The project tree, LaTeX editor and compiled PDF in OpenCoconut](editor.png)
 
@@ -30,6 +30,8 @@ cd OpenCoconut
 The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0) packages from npm and GitHub, verifies their hashes and installs them in `vendor/`. An existing `tectonic` on your PATH also works. Try **新建项目** (New project) → **空白文档** (Blank document). Tectonic may download additional TeX packages as needed.
 
 ## Build performance
+
+Across seven local edits to a [20-page test paper](../tools/benchmark.tex) on an Apple M5, the median time from clicking **编译** to seeing the updated first page of the full PDF was **1,116 ms (1.12 s)**. See the [benchmark method and Overleaf test link](overleaf.md).
 
 ### Continuous typing
 
@@ -139,7 +141,7 @@ The community maintains these records by edition. Check the official site before
 | Drop an Overleaf ZIP, arXiv `.tar.gz` or `.tgz`, folder or single `.tex` file onto the home page | The default import folder is `~/OpenCoconut Projects/`. Name collisions create separate copies. |
 | Choose **导入项目 → 直接打开本地主文件** (Open local main file) | **Edits are saved to the original directory.** Useful for existing Git checkouts. |
 | Drop files onto a folder in the tree or use **上传** | Add class files, bibliography databases, style files, fonts and figures. Existing files are protected against accidental overwrite. |
-| Click **导出 ZIP** or **下载 PDF** | Export the visible source files or download the most recent successful build. |
+| Choose **项目工具 → 导出 ZIP** or click **下载 PDF** in the PDF toolbar | Export the visible source files or download the most recent successful build. |
 
 The tree starts at the main file's directory. Keep the main file at the project root when possible. Click the coconut icon to return to the project library. Search, pin, rename or archive projects without moving the source directory. Deleted files can be restored from the project trash.
 
@@ -149,7 +151,9 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and project archive upl
 
 - Drag a divider to resize panes or double-click to reset it. Hide any pane using the toolbar. Page zoom runs from 70% to 150% and the PDF has separate zoom controls.
 - Autosave runs about 120 ms after typing stops or every 1.2 seconds during sustained typing. Auto-compile starts 200–400 ms after the last edit, depending on the previous build time. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
-- Click **引用** to search BibTeX by author, title, year or key. Use the arrow keys and Enter to insert a citation. The search covers up to 24 files, about 4.2 million characters and 5,000 entries.
+- Type `\cite{` or `\citep{` for bibliography keys, or `\ref{` or `\eqref{` for labels. Use ↑ and ↓ to choose, Enter or Tab to insert, Esc to dismiss and Ctrl+Space to reopen suggestions.
+- Click **引用** to search BibTeX by author, title, year or key. Use the arrow keys and Enter to insert a citation. The search covers up to 24 files, about 4.2 million characters and 5,000 entries. When editing a `.bib` file, search includes unsaved changes and is read-only.
+- Local syntax checks mark common mismatched braces, math delimiters and environments in red in the active `.tex` file. Click **语法提示** in the footer to cycle through the marked lines. Compile to check the full document.
 - Click a recognized error location to jump to the line. **AI 修复建议** previews the error and up to three lines of source. Review the excerpt before sending and approve any replacement separately.
 - Only nearby PDF pages are rendered. To add a figure, choose **插图** or drop a PDF, PNG or JPEG. Select a page, crop and set its width. The generated `\includegraphics` references the source file to preserve vector content. Cropping does not redact the source.
 
@@ -161,6 +165,51 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and project archive upl
 | Toggle comment | ⌘ / | Ctrl / |
 | Bold or italic | ⌘ B or ⌘ I | Ctrl B or Ctrl I |
 | Undo | ⌘ Z | Ctrl Z |
+
+## Project tools
+
+Open **项目工具** in the editor header to access these features.
+
+### Word and page counts
+
+Choose **篇幅与字数统计** or click the current file's estimate in the footer. The project estimate starts at the main file and follows static `\input`, `\include` and `\subfile` paths once each. It includes unsaved edits, headings and captions. Each CJK character counts as one unit. Other words and numbers count individually.
+
+The estimate skips the preamble, comments, math, verbatim blocks, labels and citation keys. Macros are not expanded. Dynamic paths and file or size limits can leave the count incomplete. The page count, when available, comes from the last successful PDF and may predate your edits.
+
+### History and reviews
+
+**历史版本与回滚** lists snapshots of the current file. Enter a name and click **保存版本** to keep a checkpoint. Select a version and use **对比** to compare it with another version or the current file. Green marks additions and red marks deletions. **回滚到此版本** restores that file and records a new version. Automatic snapshots rotate. Back up the hidden `.opencoconut/` folder separately to keep history and review notes outside the ZIP export.
+
+Select a passage or place the cursor on a line and open **批注与修订**. Enter a display name in **署名**, choose **添加批注** for a comment or **提出修订** for a replacement, then click **提交**. Names are self-reported. The owner can mark comments resolved (**标为已解决**) and accept (**接受**) or reject (**拒绝**) suggestions. A suggestion changes the source only when accepted.
+
+### Share one file
+
+Sharing is off by default. Open a `.tex` or `.bib` file and choose **邀请协作 → 共享当前文件 → 复制链接**. Give the complete URL, including its `#` fragment, only to trusted collaborators. **Anyone with the link and access to the guest port can read and directly edit the shared file.** Guest edits autosave. Guests can also comment and suggest changes. Their access is limited to this file.
+
+On the same computer, open the link in a browser. For another computer, use only a trusted [SSH tunnel](https://man.openbsd.org/ssh.1#L) to the **协作端口** (guest port). Keep the main editor port private. On the guest computer, replace both instances of `49152` with the displayed guest port and `user@host` with your authorized SSH account on the editor computer.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:49152:127.0.0.1:49152 user@host
+```
+
+Open the original link while the tunnel is running. Press Ctrl+C to close the tunnel. Closing the sharing dialog leaves sharing active. The link expires after eight hours, when the server exits or when the owner clicks **停止共享**. Replacing the file outside the editor also ends sharing.
+
+Editors check for saved changes about every two seconds. Concurrent edits may require a manual merge. Click **对比并合并** to see the disk version on the left and your local draft on the right. Use **复制本地草稿** to copy your draft and paste it somewhere safe. Merge the changes on the right or choose **填入磁盘版本** to fill it with the disk version. Only **保存合并结果** writes the result to disk.
+
+### Zotero Desktop
+
+Keep Zotero Desktop running on the same computer. Under **Settings → Advanced**, enable [Allow other applications on this computer to communicate with Zotero](https://www.zotero.org/support/dev/web_api/v3/local_api).
+
+Open **Zotero 文献同步** and choose a target such as `references.bib`. Search your personal library by title, author or year with **检索**. Check items on the current page, click **预览勾选文献**, review the BibTeX and click **确认写入**. Keys use `zotero_` plus the item ID. **刷新已关联文献** previews updates and skips manually edited entries. OpenCoconut reads local bibliographic metadata, leaves notes and attachments out and makes no changes to Zotero.
+
+### GitHub sync
+
+Use an existing, trusted Git clone with a GitHub `origin` and the main `.tex` file at its root. Install Git and authenticate with [`gh auth login`](https://cli.github.com/manual/gh_auth_login) or a system credential helper. Sync uses HTTPS even for SSH origins. Choose **导入项目 → 直接打开本地主文件** on the home page to edit the clone directly.
+
+**GitHub 双向同步** shows local status first. Click **检查远端差异** to fetch changes for the matching branch.
+
+- To upload, select files, enter a commit message and click **提交并推送**. Check the destination, file list and message for confidential information before confirming. If a push fails, the commit may remain locally. Check the remote before using **推送已有提交**.
+- If the remote is ahead and the working tree is clean, choose **拉取并快进** and confirm the fast-forward. Use Git outside the editor for staged changes, diverged branches or conflicts.
 
 ## Writing skills
 
@@ -185,4 +234,4 @@ To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sig
 
 [Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 tools/sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test` for the frontend tests.
 
-OpenCoconut is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.
+OpenCoconut is an independent project with no affiliation to Overleaf. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.

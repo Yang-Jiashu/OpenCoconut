@@ -34,3 +34,14 @@ py -3 -X utf8 -m unittest -v
 ```
 
 修改前端后，在根目录运行 `node --test`。GitHub Actions 会在 macOS、Windows 和 Linux 上检查资源结构、链接格式和两份使用指南中的会议表格，并运行应用测试。会议规则是否适用、官网是否有新版本，仍需人工确认。请勿仅修改核对日期。
+
+改动编辑器布局、写作工具或协作逻辑时，可以在临时项目中运行浏览器回归。脚本使用独立的项目目录和模拟的 Zotero 数据。把 `webkit` 作为脚本的最后一个参数即可验证 WebKit。
+
+```sh
+python3 run.py --setup-only
+python3 -m pip install playwright
+python3 -m playwright install chromium webkit
+python3 tests/browser/layout.py
+python3 tests/browser/writing.py
+python3 tests/browser/workspace.py
+```
