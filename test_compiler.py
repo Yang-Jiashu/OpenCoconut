@@ -58,17 +58,101 @@ See Section~\ref{intro}.
         for path, data in existing.items():
             path.write_bytes(data)
         self.compile()
+        # Trigger a real incremental run, bypassing unchanged-PDF reuse.
+        extra = self.root / 'section'
+        extra.mkdir()
+        (extra / 'note.tex').write_text('new')
         with patch.object(Path, 'symlink_to', side_effect=PermissionError('no symlinks')) as link:
             self.compile()
             self.assertTrue(link.called)
-        self.assertEqual({p: p.read_bytes() for p in self.root.iterdir()}, existing)
+        self.assertEqual({p: p.read_bytes() for p in self.root.iterdir() if p.is_file()}, existing)
+        self.assertEqual((extra / 'note.tex').read_text(), 'new')
 
     def test_bad_aux_retries_without_cache(self):
         self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
         self.compile()
         compiler._seed[Path('paper.aux')] = b'\\badcommand\n'
+        self.main.write_text(self.main.read_text().replace('Hello', 'Edited'))
         self.compile()
         self.assertNotIn(b'badcommand', compiler._seed[Path('paper.aux')])
+
+    def test_no_op_reuses_pdf_and_force_ignores_both_caches(self):
+        self.main.write_text(r'\documentclass{article}\begin{document}A\end{document}')
+        with patch.object(compiler.time, 'time', return_value=61) as clock:
+            first = compiler.build(self.main)
+            self.addCleanup(first.path.unlink, missing_ok=True)
+            self.assertTrue(first.etag)
+            with patch.object(compiler.subprocess, 'run', wraps=compiler.subprocess.run) as run:
+                same = compiler.build(self.main, displayed=first.etag)
+                self.assertEqual(same, compiler.Build(None, first.etag))
+                copy = self.compile()
+                self.assertNotEqual(first.path, copy)
+                self.assertEqual(first.path.read_bytes(), copy.read_bytes())
+                run.assert_not_called()
+                fresh = compiler.build(self.main, force=True, displayed=first.etag)
+                self.addCleanup(fresh.path.unlink, missing_ok=True)
+                self.assertIn('--hide', run.call_args.args[0])
+                clock.return_value += 60
+                self.compile()
+                self.assertEqual(run.call_count, 2)
+
+    def test_bibliography_and_labels_converge_before_publish(self):
+        refs = self.root / 'refs.bib'
+        refs.write_text('@article{key,author={Test},title={Original},journal={ABC},year={2024}}')
+        section = self.root / 'section.tex'
+        section.write_text(r'\section{Intro}\label{sec}Hello')
+        self.main.write_text(r'''\documentclass{article}
+\begin{document}
+\input{section}
+See Section~\ref{sec} and \cite{key}.
+\bibliographystyle{plain}\bibliography{refs}
+\end{document}''')
+        self.compile()
+        self.assertTrue(compiler._result.comparable)
+        with patch.object(compiler.subprocess, 'run', wraps=compiler.subprocess.run) as run:
+            section.write_text(r'\section{Intro}\label{sec}Edited')
+            self.compile()
+            run.assert_called_once()
+            self.assertIn('-r', run.call_args.args[0])
+            run.reset_mock()
+            refs.write_text(refs.read_text().replace('Original', 'Revised'))
+            self.compile()
+            self.assertIn(b'Revised', compiler._seed[Path('paper.bbl')])
+            self.assertNotIn('-r', run.call_args.args[0])
+            section.write_text(r'\section{First}\section{Intro}\label{sec}Edited')
+            self.compile()
+            self.assertIn(b'newlabel{sec}{{2}', compiler._seed[Path('paper.aux')])
+            self.assertNotIn('-r', run.call_args.args[0])
+        incremental = compiler._seed.copy()
+        fresh = compiler.compile_pdf(self.main, force=True)
+        self.addCleanup(fresh.unlink, missing_ok=True)
+        self.assertEqual(incremental, compiler._seed)
+
+    def test_concurrent_save_cannot_poison_cached_pdf(self):
+        self.main.write_text(r'\documentclass{article}\begin{document}A\end{document}')
+        self.compile()
+        previous = compiler._result
+        self.main.write_text(self.main.read_text().replace('A', 'B'))
+        original = compiler._compile
+
+        def save_while_compiling(*args):
+            built = original(*args)
+            self.main.write_text(self.main.read_text().replace('B', 'Changed'))
+            return built
+
+        with patch.object(compiler, '_compile', side_effect=save_while_compiling):
+            with self.assertRaisesRegex(ValueError, '编译期间'):
+                self.compile()
+        self.assertIs(compiler._result, previous)
+        self.compile()
+        self.assertIsNot(compiler._result, previous)
+
+    def test_large_outputs_skip_pdf_cache(self):
+        self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
+        with patch.object(compiler, '_CACHE_LIMIT', 1024):
+            self.compile()
+            self.assertIsNone(compiler._result.pdf)
+            self.assertIsNone(compiler._result.etag)
 
     def test_parallel_requests_have_independent_results(self):
         self.main.write_text(r'\documentclass{article}\begin{document}Hello\end{document}')
@@ -80,6 +164,23 @@ See Section~\ref{intro}.
 
 
 class CacheTests(unittest.TestCase):
+    def test_nested_asset_add_edit_rename_remove(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'fig').mkdir()
+            original = compiler._stamp(root)
+            path = root / 'fig' / 'data.pdf'
+            path.write_bytes(b'first')
+            added = compiler._stamp(root)
+            path.write_bytes(b'second')
+            edited = compiler._stamp(root)
+            renamed = path.rename(path.with_name('other.pdf'))
+            self.assertNotEqual(original, added)
+            self.assertNotEqual(added, edited)
+            self.assertNotEqual(edited, compiler._stamp(root))
+            renamed.unlink()
+            self.assertNotEqual(edited, compiler._stamp(root))
+
     def test_parent_paths_exclude_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)

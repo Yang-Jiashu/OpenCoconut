@@ -6,7 +6,7 @@
 
 **Write LaTeX locally and see the compiled PDF as you edit.** Import an existing project or start from an official conference kit. The editor runs on macOS, Windows and Linux. The interface is in Simplified Chinese. Editing and compiling work without an account. AI assistance is optional.
 
-[Quick start](#quick-start) · [Conference templates](#conference-templates) · [Project files](#project-files) · [Editing](#editing) · [Writing skills](#writing-skills) · [Troubleshooting](#troubleshooting)
+[Quick start](#quick-start) · [Build performance](#build-performance) · [Conference templates](#conference-templates) · [Project files](#project-files) · [Editing](#editing) · [Writing skills](#writing-skills) · [Troubleshooting](#troubleshooting)
 
 ![The project tree, LaTeX editor and compiled PDF in OpenOverleaf](docs/editor.png)
 
@@ -28,6 +28,24 @@ cd OpenOverleaf
 The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0) packages from npm and GitHub. It checks the archive hashes before installing files in the application directory. An existing `tectonic` executable on your PATH also works. No Node.js, Docker or full TeX Live installation is required.
 
 Keep the terminal open. The browser should open a local address on `127.0.0.1`. If necessary, copy the URL printed in the terminal. Choose **新建项目** (New project) and **空白文档** (Blank document) to try a build. Tectonic may download additional TeX packages as needed. Press **Ctrl+C** in the terminal to stop the server.
+
+## Build performance
+
+The first build of a new project runs the full compiler. Later edits reuse auxiliary files from the last successful build. For eligible BibTeX documents, the compiler can skip a redundant typesetting pass when the newly generated bibliography, labels, table of contents and other tracked auxiliary files match byte for byte. Changes trigger normal multi-pass compilation.
+
+The following example uses the bundled 20-page synthetic paper on macOS 26.3.1 with Apple Silicon, Python 3.9.6 and Tectonic 0.17.0.
+
+| Local compile time | [Previous version](https://github.com/Yang-Jiashu/OpenOverleaf/tree/5848647) | Current version |
+| --- | ---: | ---: |
+| Body edit, median of 7 | 353 ms | 302 ms |
+| Unchanged, median of 7 | 352 ms | 0.6 ms (cached PDF) |
+| First build, single run | 410 ms | 463 ms |
+
+Run `python3 -X utf8 benchmark.py --pages 20 --runs 7` or `py -3 -X utf8 benchmark.py --pages 20 --runs 7` on Windows. The script generates a multi-file project in a temporary directory, warms the package cache and times the compiler call. It excludes browser delays and rendering. Hardware, figures, pagination and references can affect the results.
+
+- Repeated builds within the same clock minute can reuse the last PDF after checking for project changes. If the browser has the same PDF open, the server skips sending it and the browser keeps the current view.
+- The service keeps only the latest result in memory, with separate 8 MiB limits for the PDF and the auxiliary files. Larger files, symlinks, untracked dependencies or large directory trees can disable some optimizations.
+- Hold **Shift** when clicking **编译** to force a full rebuild. This is useful for a final check before submitting or after changing your TeX environment.
 
 ## Conference templates
 
@@ -83,12 +101,13 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and ZIP uploads are lim
 ## Editing
 
 - Drag a divider to resize panes or double-click to reset it. Hide any pane using the toolbar. Page zoom runs from 70% to 150% and the PDF has separate zoom controls.
-- Autosave runs about 450 ms after typing stops. Auto-compile starts after about 850 ms. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
+- Autosave runs about 120 ms after typing stops or every 1.2 seconds during sustained typing. Auto-compile starts 200–400 ms after the last edit, depending on the previous build time. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
 - Only nearby PDF pages are rendered. To add a figure, choose **插图** or drop a PDF, PNG or JPEG. Select a page, crop and set its width. The generated `\includegraphics` references the source file to preserve vector content. Cropping does not redact the source.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
 | Compile now | ⌘ Enter | Ctrl Enter |
+| Force a full rebuild | ⌘ Shift Enter | Ctrl Shift Enter |
 | Find and replace | ⌘ F | Ctrl F |
 | Toggle comment | ⌘ / | Ctrl / |
 | Bold or italic | ⌘ B or ⌘ I | Ctrl B or Ctrl I |
@@ -104,7 +123,7 @@ To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sig
 
 - **Setup failed.** Check the Python version and write access. Run `python3 -X utf8 run.py --setup-only` to install dependencies separately. On Windows, substitute `py -3` for `python3`. Check access to npm, GitHub Releases and the Tectonic package service. Keep checksum verification enabled.
 - **No file picker.** On Linux, install Zenity, KDialog or Python Tk support. Importing a folder through the browser also works. Use `--no-browser` to open the printed URL manually.
-- **Build failed.** Check the main file and the first error in the log. The compiler runs with `--untrusted` and a 600-second timeout. Projects requiring shell escape, Biber, specific fonts or a particular TeX Live version may need changes. Windows falls back to full builds when symlinks are unavailable. Open only projects you trust.
+- **Build failed.** Check the main file and the first error in the log. The compiler runs with `--untrusted` and a 600-second timeout. Projects requiring shell escape, Biber, specific fonts or a particular TeX Live version may need changes. When symlinks are unavailable on Windows, the compiler tries a temporary copy for small projects and falls back to a full build if needed. Open only projects you trust.
 - **Updating.** Stop the server, run `git pull --ff-only` in your clone and relaunch. Back up any local work first. The default project directory is separate from the app. The library index, layout and preferences live in the following directories.
 
 | System | Settings |
@@ -115,6 +134,6 @@ To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sig
 
 ## Contributing and license
 
-[Contribute a skill, template or conference entry](CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application.
+[Contribute a skill, template or conference entry](CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test tests/scheduling.test.js` for the editor scheduling tests.
 
 OpenOverleaf is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](LICENSE). The engine, browser components and conference kits retain their respective licenses.

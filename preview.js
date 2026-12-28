@@ -45,6 +45,7 @@ window.Preview = class Preview {
     const anchor = this.anchor()
     this.release()
     this.doc = doc
+    this.etag = blob.etag
     this.root.style.setProperty('--paper-ratio', first.width / first.height)
     const pages = document.createDocumentFragment()
     for (let n = 1; n <= doc.numPages; n++) {
@@ -68,8 +69,13 @@ window.Preview = class Preview {
     this.schedule()
   }
 
-  clear() {
+  cancelPending() {
     this.generation++
+  }
+
+  clear() {
+    this.cancelPending()
+    this.etag = null
     this.release()
     this.root.replaceChildren()
     this.root.scrollTo(0, 0)

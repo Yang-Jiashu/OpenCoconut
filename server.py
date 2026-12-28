@@ -3,7 +3,7 @@ import os
 import threading
 from urllib.parse import unquote
 from figures import import_figure, list_figures, resolve_figure
-from compiler import compile_pdf
+import compiler
 from package import import_zip, export_zip, add_bundle
 import workspace
 import library
@@ -76,7 +76,7 @@ def assistant(prompt):
         return out.read_text(encoding='utf-8')
 
 
-def action(data):
+def action(data, displayed=None):
     op = data['op']
     if op == 'projects':
         return library.list_projects()
@@ -115,7 +115,7 @@ def action(data):
         with file_lock:
             return export_zip(main)
     if op == 'build':
-        return compile_pdf(main)
+        return compiler.build(main, force=data.get('force') is True, displayed=displayed)
     if op == 'figures':
         return list_figures(main)
     if op == 'figure':
@@ -156,22 +156,25 @@ def response_type(path):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def headers_for(self, size, mime):
-        self.send_response(200)
-        self.send_header('Content-Type', mime)
+    def headers_for(self, size, mime, etag=None):
+        self.send_response(204 if size is None else 200)
+        if size is not None:
+            self.send_header('Content-Type', mime)
+            self.send_header('Content-Length', str(size))
+        if etag:
+            self.send_header('ETag', etag)
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
-        self.send_header('Content-Length',str(size))
         self.end_headers()
 
     def reply(self, body, mime):
         self.headers_for(len(body), mime)
         self.wfile.write(body)
 
-    def send_path(self, path, temporary):
+    def send_path(self, path, temporary, etag=None):
         try:
             with path.open('rb') as f:
-                self.headers_for(os.fstat(f.fileno()).st_size, response_type(path))
+                self.headers_for(os.fstat(f.fileno()).st_size, response_type(path), etag)
                 shutil.copyfileobj(f, self.wfile, length=128 * 1024)
         finally:
             if temporary:
@@ -213,9 +216,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < size <= 32 * 1024 * 1024:
                     raise ValueError('文本请求过大')
                 data = json.loads(self.rfile.read(size))
-                value = action(data)
+                value = action(data, self.headers.get('X-Preview-ETag'))
+                if isinstance(value, compiler.Build):
+                    if value.path is None:
+                        return self.headers_for(None, None, value.etag)
+                    return self.send_path(value.path, True, value.etag)
                 if isinstance(value, Path):
-                    return self.send_path(value, data['op'] in ('build', 'export'))
+                    return self.send_path(value, data['op'] == 'export')
             response = dict(value=value)
         except (BrokenPipeError, ConnectionResetError):
             return

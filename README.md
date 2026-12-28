@@ -6,7 +6,7 @@
 
 **在本地写 LaTeX 论文，边改边看 PDF。** 支持 macOS、Windows 和 Linux。打开项目就能编辑和编译，无需注册、购买会员或配置 AI。适合准备会议投稿、管理多篇论文，以及从 Overleaf 源码包继续写作。
 
-[快速启动](#快速启动) · [顶会模板与 CFP](#顶会模板与-cfp) · [导入与保存](#导入与保存) · [写作 Skills](#写作-skills) · [常见问题](#常见问题)
+[快速启动](#快速启动) · [编译速度](#编译速度) · [顶会模板与 CFP](#顶会模板与-cfp) · [导入与保存](#导入与保存) · [写作 Skills](#写作-skills) · [常见问题](#常见问题)
 
 ![编辑器实拍。左侧是项目文件树，中间是 LaTeX 源码，右侧是本地编译的 PDF](docs/editor.png)
 
@@ -31,6 +31,24 @@ cd OpenOverleaf
 启动器会检查本地依赖，缺少时从 npm 和 GitHub 下载指定版本的 CodeMirror、PDF.js 和 [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0)，校验下载包后安装到应用目录。已有 `tectonic` 命令也可以直接使用。无需安装 Node.js、Docker 或完整 TeX Live。
 
 浏览器会自动打开 `http://127.0.0.1:<随机端口>`。保持终端运行，退出时按 **Ctrl+C**。若没有自动打开，复制终端中的地址。可先点「新建项目 → 空白文档」测试编译。首次使用某个宏包时可能需要额外下载。
+
+## 编译速度
+
+每次打开新项目都会先完整编译。后续改正文时，编辑器会复用上次成功编译的辅助文件。对于适用的 BibTeX 项目，只有新旧参考文献、交叉引用、目录等辅助文件逐字节一致，才会省去额外排版。引用、页码等发生变化时会自动继续编译。
+
+在 macOS 26.3.1（Apple Silicon、Python 3.9.6、Tectonic 0.17.0）上，用仓库自带的 20 页合成论文测试得到以下结果。
+
+| 本机编译耗时 | [优化前](https://github.com/Yang-Jiashu/OpenOverleaf/tree/5848647) | 优化后 |
+| --- | ---: | ---: |
+| 修改正文，7 次中位数 | 353 ms | 302 ms |
+| 内容不变，7 次中位数 | 352 ms | 0.6 ms（复用已有 PDF） |
+| 新项目首次编译，单次 | 410 ms | 463 ms |
+
+在仓库目录运行 `python3 -X utf8 benchmark.py --pages 20 --runs 7` 即可复测。Windows 可用 `py -3 -X utf8 benchmark.py --pages 20 --runs 7`。基准脚本在临时目录生成多文件论文，先预热宏包，再测本地编译调用，不含浏览器等待和绘制。硬件、图表复杂度、分页和参考文献都会影响结果。
+
+- **无改动时**，同一分钟内对同一项目再次编译，检查文件变化后可复用最近一次成功的 PDF。如果浏览器已有这份文件，会跳过下载和重绘，并显示「已复用 PDF」。
+- **缓存范围**仅限当前服务进程。最近一次编译的 PDF 和辅助文件各自最多缓存 8 MiB。超出限制仍可正常编译。含符号链接、无法追踪的依赖或大量文件时会跳过部分加速。
+- **强制完整编译**可按住 Shift 点击「编译」。提交前或更换编译环境后，建议用它核对最终输出。
 
 ## 顶会模板与 CFP
 
@@ -86,12 +104,13 @@ cd OpenOverleaf
 ## 编辑与预览
 
 - **布局**　拖动分隔线调宽，双击复位。顶栏三个按钮分别控制文件树、源码、PDF。整个页面可缩放至 70%–150%，右侧 PDF 还能单独缩放。
-- **编译**　停笔约 450 毫秒后保存，约 850 毫秒后开始编译。失败时保留上一份 PDF 并显示日志。长文档只绘制视口附近的页。关闭「自动编译」仍会保存源码。
+- **编译**　停笔约 120 毫秒后保存，连续输入时约每 1.2 秒触发一次保存。停笔后 200–400 毫秒自动编译，等待时间随上次编译耗时调整。失败时保留上一份 PDF 并显示日志。长文档只绘制视口附近的页。关闭「自动编译」仍会保存源码。
 - **插图**　点击「插图」或拖入 PDF、PNG、JPEG。多页 PDF 可以选页、框选裁剪并设置宽度。生成的 `\includegraphics` 引用原文件，保留矢量内容。裁剪只限制显示范围，不能用于擦除敏感信息。
 
 | 操作 | macOS | Windows / Linux |
 | --- | --- | --- |
 | 立即编译 | ⌘ Enter | Ctrl Enter |
+| 忽略缓存完整编译 | ⌘ Shift Enter | Ctrl Shift Enter |
 | 查找和替换 | ⌘ F | Ctrl F |
 | 切换注释 | ⌘ / | Ctrl / |
 | 加粗、斜体 | ⌘ B、⌘ I | Ctrl B、Ctrl I |
@@ -111,7 +130,7 @@ cd OpenOverleaf
 
 **没有弹出本地文件选择器？** Linux 可安装 Zenity、KDialog 或 Python Tk 支持。任何平台都可以在浏览器里导入文件夹副本。用 `--no-browser` 启动可手动打开终端地址。
 
-**模板编译失败？** 先确认主文件和依赖是否完整，查看日志中最早的错误。引擎使用 `--untrusted`，单次超时 600 秒。需要 shell escape、Biber、特定系统字体或指定 TeX Live 版本的项目可能需要调整。Windows 若不能创建符号链接，会回退到完整编译。请仅打开可信项目。
+**模板编译失败？** 先确认主文件和依赖是否完整，查看日志中最早的错误。引擎使用 `--untrusted`，单次超时 600 秒。需要 shell escape、Biber、特定系统字体或指定 TeX Live 版本的项目可能需要调整。Windows 若不能创建符号链接，会尝试在临时目录复制小项目，超过限制时回退到完整编译。请仅打开可信项目。
 
 **更新会影响论文吗？** 默认论文目录与应用源码分开。Git 安装可退出服务后在仓库目录运行 `git pull --ff-only` 再启动。项目索引、布局和默认 Skill 保存在对应的用户目录中。
 
@@ -123,6 +142,6 @@ cd OpenOverleaf
 
 ## 维护与许可
 
-欢迎[补充会议条目、模板和 Skills](CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试，Windows 可用 `py -3` 替代 `python3`。
+欢迎[补充会议条目、模板和 Skills](CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。可选用 Node.js 运行 `node --test tests/scheduling.test.js` 验证连续输入和编译调度。Windows 可用 `py -3` 替代 `python3`。
 
 独立项目，与 Overleaf 无隶属关系，不提供多人实时协作或 Overleaf 云同步。应用代码采用 [MIT](LICENSE) 许可。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。

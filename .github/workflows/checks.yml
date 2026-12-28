@@ -27,6 +27,8 @@ jobs:
           for script in *.js; do
             node --check "$script"
           done
+      - name: Verify save, compile and PDF refresh scheduling
+        run: node --test tests/scheduling.test.js
       - name: Install pinned editor assets and Tectonic
         run: python run.py --setup-only
       - name: Exercise desktop launch, file management and compilation

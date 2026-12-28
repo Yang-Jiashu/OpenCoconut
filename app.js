@@ -10,6 +10,7 @@ for (const el of document.querySelectorAll('[data-shortcut]')) {
   if (badge) badge.textContent = hint.replace('Enter', '↵')
   if (el.tagName === 'BUTTON') el.setAttribute('aria-keyshortcuts', (appleKeys ? 'Meta+' : 'Control+') + key)
 }
+$('compile').title += '，按住 Shift 点击或按 ' + modifier + ' Shift Enter 可忽略缓存重新编译'
 const cm = CodeMirror($('editor'), {
   mode: 'stex', lineNumbers: true, lineWrapping: true, tabSize: 2, dragDrop: false
 })
@@ -17,10 +18,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'worker.js'
 const sessionToken = document.querySelector('[name=session]').content
 let project, file, old, saveTimer, compileTimer, saving, zoom = 1
 let dirty = false, busy = false, pending = false, revision = 0, compiled = -1
+const SAVE_DELAY = 120, SAVE_LIMIT = 1200
+let autoDelay = 200, unsavedSince = null, loadId = 0
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
 
-async function api(op, args = {}, upload = null) {
+async function api(op, args = {}, upload = null, signal = undefined) {
   const headers = {'X-Session': sessionToken}
+  if (op === 'build' && preview.etag) headers['X-Preview-ETag'] = preview.etag
   if (upload) {
     headers['X-Project'] = project?.id || ''
     headers['X-Upload'] = args.token || ''
@@ -28,11 +32,17 @@ async function api(op, args = {}, upload = null) {
     headers['X-Filename'] = encodeURIComponent(args.path || upload.name)
   }
   const r = await fetch(upload ? '/' + op : '/', {
-    method: 'POST', headers,
+    method: 'POST', headers, signal,
     body: upload || JSON.stringify({op, id: project?.id, file, ...args})
   })
   if (!r.ok) throw Error('服务已断开，请重新启动')
+  if (op === 'build' && r.status === 204) return null
   const mime = r.headers.get('Content-Type')
+  if (op === 'build' && mime === 'application/pdf') {
+    const blob = await r.blob()
+    blob.etag = r.headers.get('ETag')
+    return blob
+  }
   if (mime === 'application/pdf' || mime === 'application/zip' || mime?.startsWith('image/')) return r.blob()
   const data = await r.json()
   if ('error' in data) throw Error(data.error)
@@ -40,6 +50,7 @@ async function api(op, args = {}, upload = null) {
 }
 
 function status(text, error = '') {
+  $('status').title = ''
   $('status').textContent = text
   $('status').style.color = error ? '#ac422e' : '#08775e'
   $('errors').hidden = !error
@@ -51,6 +62,7 @@ async function save() {
   if (saving) return saving
   saving = (async () => {
     while (dirty) {
+      unsavedSince = null
       const text = cm.getValue(old.includes('\r\n') ? '\r\n' : '\n'), version = revision
       await api('save', {old, text})
       old = text
@@ -62,51 +74,97 @@ async function save() {
 }
 
 function reportSaveError(error) {
+  cancelAutoBuild()
   $('saved').textContent = '未保存'
   status('保存失败', error.message)
 }
 
-async function build() {
+function cancelAutoBuild() {
   clearTimeout(compileTimer)
-  if (!project) return
-  try { await save() } catch (e) { return reportSaveError(e) }
-  if (busy) { pending = true; return }
-  busy = true
-  const version = revision, id = project.id, start = performance.now()
-  status('编译中…')
+  if (pending?.automatic) pending = false
+}
+
+function noteChange() {
+  revision++
+  pending = false
+  clearTimeout(compileTimer)
+  if (busy?.rendering) preview.cancelPending()
+}
+
+// Run at most one build and keep one trailing request. Typing invalidates that
+// request, so work for an obsolete revision cannot pile up behind a long job.
+async function build({force = false, automatic = false} = {}) {
+  if (!project || (automatic && !$('auto').checked)) return
+  clearTimeout(compileTimer)
+  if (busy) {
+    if (busy.owner === project && busy.version === revision) {
+      // Upgrade an unsent request in place. Once sent, only an explicit
+      // cache bypass may require a second pass for this revision.
+      if (!busy.sent || !force || busy.force) {
+        busy.force ||= force
+        busy.automatic &&= automatic
+        return
+      }
+    }
+    pending = {force:force || !!pending?.force, automatic:automatic && (!pending || pending.automatic)}
+    return
+  }
+
+  const job = busy = {owner:project, version:revision, force, automatic, controller:new AbortController()}
+  const current = () => busy === job && project === job.owner && revision === job.version
   try {
-    const blob = await api('build')
-    if (id !== project?.id || version !== revision) return
-    const elapsed = ((performance.now() - start) / 1000).toFixed(1)
-    const pages = await preview.show(blob)
-    if (!pages || id !== project?.id) return
-    compiled = version
-    const download = $('download')
-    if (download.href) URL.revokeObjectURL(download.href)
-    download.href = URL.createObjectURL(blob)
-    download.download = project.main.replace(/\.tex$/i, '.pdf')
-    download.hidden = false
-    if (version === revision) status('编译成功 · ' + pages + ' 页 · ' + elapsed + ' s')
+    try { await save() } catch (e) {
+      if (current()) reportSaveError(e)
+      return
+    }
+    if (!current() || (job.automatic && !$('auto').checked)) return
+    status('编译中…')
+    job.sent = true
+    const start = performance.now()
+    const blob = await api('build', job.force ? {force:true} : {}, null, job.controller.signal)
+    if (!current() || pending?.force) return
+    const elapsed = Math.round(performance.now() - start)
+    autoDelay = Math.min(400, Math.max(200, Math.round(elapsed / 4)))
+    let pages = preview.numPages
+    if (blob !== null) {
+      job.rendering = true
+      pages = await preview.show(blob)
+      if (!pages || !current()) return
+      const download = $('download')
+      if (download.href) URL.revokeObjectURL(download.href)
+      download.href = URL.createObjectURL(blob)
+      download.download = project.main.replace(/\.tex$/i, '.pdf')
+      download.hidden = false
+    }
+    compiled = job.version
+    status((blob === null ? '已复用 PDF' : '编译成功') + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
+    $('status').title = (blob === null ? 'PDF 未变化，已复用预览。' : '') +
+      '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'
   } catch (e) {
-    if (id === project?.id && version === revision)
-      status(compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
+    if (current()) status(compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
   } finally {
-    busy = false
-    if (pending) { pending = false; build() }
+    if (busy === job) {
+      const next = pending
+      busy = pending = false
+      if (next && project === job.owner) build(next)
+    }
   }
 }
 
 async function load(next, name) {
+  const origin = project, ticket = ++loadId
   cm.setOption('readOnly', true)
   $('files').disabled = $('openFile').disabled = true
   try {
     await save()
     const content = await api('read', {id: next.id, file: name})
+    if (ticket !== loadId || origin !== project) return
     const switched = project !== next
     if (switched) {
-      clearTimeout(compileTimer)
-      pending = false
-      revision++
+      noteChange()
+      if (busy) busy.controller.abort()
+      busy = false
+      autoDelay = 200
       compiled = -1
       preview.clear()
       if ($('download').href) URL.revokeObjectURL($('download').href)
@@ -140,23 +198,26 @@ async function load(next, name) {
     }
     window.refreshTree?.()
   } finally {
-    cm.setOption('readOnly', false)
-    $('files').disabled = $('openFile').disabled = false
+    if (ticket === loadId) {
+      cm.setOption('readOnly', false)
+      $('files').disabled = $('openFile').disabled = false
+    }
   }
 }
 
 cm.on('change', (_, change) => {
   if (change.origin === 'setValue') return
-  revision++
+  noteChange()
   dirty = true
-  pending = false
   $('saved').textContent = '等待保存'
   clearTimeout(saveTimer)
-  clearTimeout(compileTimer)
-  saveTimer = setTimeout(() => save().catch(reportSaveError), 450)
+  const now = performance.now()
+  unsavedSince ??= now
+  const delay = Math.min(SAVE_DELAY, Math.max(0, SAVE_LIMIT - (now - unsavedSince)))
+  saveTimer = setTimeout(() => save().catch(reportSaveError), delay)
   if ($('auto').checked) {
     status('等待编译…')
-    compileTimer = setTimeout(build, 850)
+    compileTimer = setTimeout(() => build({automatic:true}), autoDelay)
   } else status('已修改 · 待编译')
 })
 cm.on('cursorActivity', () => {
@@ -168,20 +229,20 @@ window.addEventListener('keydown', e => {
   if (!project || e.isComposing || document.querySelector('dialog[open]')) return
   if ((e.metaKey || e.ctrlKey) && ['Enter','s'].includes(e.key)) {
     e.preventDefault()
-    if (!e.repeat) build()
+    if (!e.repeat) build({force:e.key === 'Enter' && e.shiftKey})
   }
 })
 $('files').onchange = () => load(project, $('files').value).catch(e => {
   $('files').value = file
   status('打开失败', e.message)
 })
-$('compile').onclick = build
+$('compile').onclick = e => build({force:e?.shiftKey})
 $('auto').onchange = () => {
-  if ($('auto').checked && compiled !== revision) build()
+  if ($('auto').checked && compiled !== revision) build({automatic:true})
   else if (!$('auto').checked) {
-    clearTimeout(compileTimer)
-    pending = false
-    if (!busy && compiled !== revision && $('errors').hidden) status('已修改 · 待编译')
+    cancelAutoBuild()
+    if (compiled !== revision && $('errors').hidden && !(busy?.sent && busy.version === revision))
+      status('已修改 · 待编译')
   }
 }
 for (const [id, delta] of [['plus', .1], ['minus', -.1], ['zoom', 0]]) {
@@ -203,9 +264,9 @@ async function refreshFiles(changed = false) {
   $('files').replaceChildren(...project.files.map(f => new Option(f, f)))
   $('files').value = file
   await window.refreshTree?.(listing)
-  if (changed) {
-    revision++
-    if ($('auto').checked) build()
+  if (changed && current === project) {
+    noteChange()
+    if ($('auto').checked) build({automatic:true})
     else status('项目有变化 · 待编译')
   }
 }
