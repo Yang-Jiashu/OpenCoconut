@@ -1,11 +1,11 @@
 'use strict'
 ;(() => {
   const workspace = document.querySelector('main')
-  const titles = {projects:'我的项目', templates:'论文模板', skills:'写作 Skills', venues:'会议指南'}
+  const titles = {projects:'我的项目', templates:'通用起稿', skills:'写作 Skills', venues:'顶会模板与 CFP'}
   const subtitles = {
-    templates:'从可编译的初稿开始。正式投稿请使用对应会议的官方模板。',
+    templates:'通用文档只用于起草。正式投稿请前往「顶会模板与 CFP」获取当届官方格式。',
     skills:'选择常用 Skill，打开论文后划选文字，在 AI 助手中使用。',
-    venues:'按届次查看投稿要求和官方模板。下列内容为人工核对的摘要，提交前请复核官网。'
+    venues:'按届次查找官方模板和征稿通知（Call for Papers）。点击「投稿要求」查看核对日期与规则摘要。'
   }
   const icons = {
     file:'M5 3h9l5 5v13H5z M14 3v6h5M9 13h6m-6 4h4',
@@ -122,7 +122,7 @@
     const container = $('projectRows')
     if (!shown.length) {
       container.replaceChildren(el('div','emptyRow',q ? '没有匹配的项目' : filter === 'all'
-        ? '拖入一个 ZIP、文件夹或 .tex 文件，也可以从下面的模板开始。'
+        ? '拖入一个 ZIP、文件夹或 .tex 文件，也可以点击「新建项目」开始写作。'
         : filter === 'archived' ? '暂无归档项目' : '点击项目右侧的图钉，即可将常用论文置顶。'))
     } else container.replaceChildren(head,...shown.map(row))
   }
@@ -195,7 +195,9 @@
       const list = el('ul')
       list.append(...item.requirements.map(text => el('li','',text)))
       body.append(list, el('small','','核对日期 ' + item.checked + ' · 请以官网原文为准'))
-      actions.append(link('投稿指南',item.url),link('官方模板',item.templateUrl))
+      if (item.cfpUrl) actions.append(link('征稿通知', item.cfpUrl))
+      if (item.url !== item.cfpUrl && item.templateUrl) actions.append(link('作者指南',item.url))
+      if (item.templateUrl) actions.append(link('官方模板',item.templateUrl))
     } else body.textContent = item.prompt
     const use = button(venue ? '设为默认投稿会议' : '设为默认 Skill', async () => {
       const next = {...prefs, ...(venue ? {venue:item.id, skill:'venue-check'} : {skill:item.id})}
@@ -208,16 +210,48 @@
     actions.append(el('i'),use)
     dialog.showModal()
   }
-  function resourceCard(item,venue = false) {
+  const fields = {vision:'计算机视觉', ml:'机器学习', nlp:'自然语言处理', ai:'人工智能', data:'数据挖掘', graphics:'计算机图形学', other:'其他'}
+  const featured = ['iccv-2027','cvpr-2027','acl-2027','eccv-2026','icml-2027','iclr-2027','neurips-2026']
+  function venueCard(item) {
+    const card = el('article','resourceCard venueCard')
+    card.dataset.field = item.field
+    const label = el('div','cardLabel')
+    const acronym = item.title.replace(/\s+\d{4}$/, '')
+    label.append(el('b','',acronym),el('span','edition',item.title.slice(acronym.length).trim()),el('i'),el('small','fieldTag',fields[item.field]))
+    const actions = el('div','venueActions')
+    if (item.templateUrl) {
+      const title = item.archived ? '往届模板' : /\.zip$/i.test(item.templateUrl) ? '模板 ZIP' : '官方模板'
+      actions.append(link(title,item.templateUrl))
+    } else actions.append(el('span','waiting','模板待公布'))
+    if (item.cfpUrl) actions.append(link('CFP',item.cfpUrl))
+    else actions.append(link('官网',item.url))
+    actions.append(el('i'),button('投稿要求',()=>resource(item,true)))
+    card.append(label,el('p','',item.description),actions)
+    if (prefs.venue === item.id) card.classList.add('chosen')
+    return card
+  }
+  function drawVenues() {
+    const home = tab === 'projects'
+    const q = $('venueQuery').value.toLowerCase().trim()
+    const rank = v => v.archived ? 100 : featured.includes(v.id) ? featured.indexOf(v.id) : 99
+    const matches = catalog.venues.filter(v=>home || (
+      (!$('venueField').value || v.field === $('venueField').value) && (!$('readyOnly').checked || v.templateUrl) &&
+      [v.title,v.id,v.description,fields[v.field]].join(' ').toLowerCase().includes(q)))
+      .sort((a,b)=>rank(a) - rank(b))
+    $('venues').replaceChildren(...matches.slice(0,home ? 3 : undefined).map(venueCard))
+    if (!matches.length) $('venues').append(el('p','emptyRow','未找到匹配的会议，请更换关键词或筛选条件。'))
+  }
+  $('venueQuery').oninput = $('venueField').onchange = $('readyOnly').onchange = drawVenues
+  $('useZip').onclick = () => $('zipPicker').click()
+  function resourceCard(item) {
     const card = el('article','resourceCard')
     const top = el('div','cardLabel')
-    if (!venue) top.append(icon(item.id))
+    top.append(icon(item.id))
     top.append(el('b','',item.title))
-    if ((venue ? prefs.venue : prefs.skill) === item.id) top.append(el('small','defaultBadge','默认'))
+    if (prefs.skill === item.id) top.append(el('small','defaultBadge','默认'))
     const actions = el('div','resourceActions')
-    if (venue) actions.append(el('small','',item.checked + ' 核对'))
-    else actions.append(el('small','',item.mode === 'edit' ? '可替换选区' : '只读建议'))
-    actions.append(button(venue ? '查看要求 →' : '查看指令 →',()=>resource(item,venue)))
+    actions.append(el('small','',item.mode === 'edit' ? '可替换选区' : '只读建议'))
+    actions.append(button('查看指令 →',()=>resource(item,false)))
     card.append(top, el('p','',item.description),actions)
     return card
   }
@@ -225,10 +259,14 @@
     const home = tab === 'projects'
     $('templates').replaceChildren(...catalog.templates.slice(0,home ? 4 : undefined).map(templateCard))
     $('skills').replaceChildren(...catalog.skills.slice(0,home ? 3 : undefined).map(s=>resourceCard(s)))
-    $('venues').replaceChildren(...catalog.venues.map(v=>resourceCard(v,true)))
+    drawVenues()
   }
   async function fetchResources() {
     catalog = await api('catalog')
+    const selected = $('venueField').value
+    const groups = Object.keys(fields).filter(key=>catalog.venues.some(v=>v.field===key))
+    $('venueField').replaceChildren(new Option('全部领域',''), ...groups.map(key=>new Option(fields[key],key)))
+    if (groups.includes(selected)) $('venueField').value = selected
     $('templateChoice').replaceChildren(...catalog.templates.map(t=>new Option(t.title,t.id)))
     window.configureSkills(catalog,prefs)
     drawResources()
@@ -243,9 +281,10 @@
     const home = tab === 'projects'
     for (const part of ['projectArea','projectCommands','quickTitle','skillTitle']) $(part).hidden = !home
     $('reloadCatalog').hidden = home
-    $('templates').hidden = !home && tab !== 'templates'
+    $('templates').hidden = tab !== 'templates'
     $('skills').hidden = !home && tab !== 'skills'
-    $('venues').hidden = tab !== 'venues'
+    $('venues').hidden = !home && tab !== 'venues'
+    $('venueTools').hidden = tab !== 'venues'
     if (home) drawProjects()
     drawResources()
     window.scrollTo(0,0)

@@ -1,0 +1,13 @@
+{
+  "title": "ICCV 2025",
+  "field": "vision",
+  "description": "历史版本 · 仅供查阅 2025 年版式",
+  "url": "https://iccv.thecvf.com/Conferences/2025/AuthorGuidelines",
+  "cfpUrl": "https://iccv.thecvf.com/Conferences/2025/CallForPapers",
+  "templateUrl": "https://media.eventhosts.cc/Conferences/ICCV2025/ICCV2025-Author-Kit-Feb.zip",
+  "checked": "2026-12-28",
+  "requirements": [
+    "此模板仅适用于 2025 届。准备 2027 届稿件时，请查看 ICCV 2027 的公告。",
+    "2025 届初稿须匿名并使用当届官方样式。含图表的正文最多 8 页，超出部分仅可放置已引用的参考文献。"
+  ]
+}

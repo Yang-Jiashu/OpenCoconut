@@ -1,0 +1,14 @@
+{
+  "title": "AAAI 2027",
+  "field": "ai",
+  "description": "主技术赛道 · 研究内容与参考文献分别限页",
+  "url": "https://aaai.org/conference/aaai/aaai-27/submission-instructions/",
+  "cfpUrl": "https://aaai.org/conference/aaai/aaai-27/main-technical-track-call/",
+  "templateUrl": "https://aaai.org/authorkit27/",
+  "checked": "2026-12-28",
+  "requirements": [
+    "投稿 PDF 最多 9 页，其中非参考文献内容最多 7 页，第 8 和第 9 页只能放参考文献。伦理声明如有也计入正文。",
+    "采用 AAAI 当届双栏模板和 US Letter 纸型，使用 Type 1 或 TrueType 字体。",
+    "实行双盲评审。审稿版删除作者与机构信息，省去致谢。"
+  ]
+}

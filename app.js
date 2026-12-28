@@ -1,9 +1,14 @@
 'use strict'
 const $ = id => document.getElementById(id)
-const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
-if (modifier !== '⌘') {
-  for (const b of document.querySelectorAll('[title]')) b.title = b.title.replaceAll('⌘',modifier)
-  $('compile').querySelector('kbd').textContent = 'Ctrl ↵'
+const appleKeys = /Mac|iPhone|iPad/i.test(navigator.userAgentData?.platform || navigator.platform)
+const modifier = appleKeys ? '⌘' : 'Ctrl'
+for (const el of document.querySelectorAll('[data-shortcut]')) {
+  const key = el.dataset.shortcut
+  const hint = modifier + ' ' + key.replace('Shift+', appleKeys ? '⇧ ' : 'Shift ')
+  el.title += '（' + hint + '）'
+  const badge = el.querySelector('kbd')
+  if (badge) badge.textContent = hint.replace('Enter', '↵')
+  if (el.tagName === 'BUTTON') el.setAttribute('aria-keyshortcuts', (appleKeys ? 'Meta+' : 'Control+') + key)
 }
 const cm = CodeMirror($('editor'), {
   mode: 'stex', lineNumbers: true, lineWrapping: true, tabSize: 2, dragDrop: false
@@ -160,8 +165,11 @@ cm.on('cursorActivity', () => {
 })
 window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = '' } }
 window.addEventListener('keydown', e => {
-  if (!project || document.querySelector('dialog[open]')) return
-  if ((e.metaKey || e.ctrlKey) && ['Enter','s'].includes(e.key)) { e.preventDefault(); build() }
+  if (!project || e.isComposing || document.querySelector('dialog[open]')) return
+  if ((e.metaKey || e.ctrlKey) && ['Enter','s'].includes(e.key)) {
+    e.preventDefault()
+    if (!e.repeat) build()
+  }
 })
 $('files').onchange = () => load(project, $('files').value).catch(e => {
   $('files').value = file

@@ -1,0 +1,14 @@
+{
+  "title": "KDD 2027",
+  "field": "data",
+  "description": "研究赛道 · 第二轮征稿",
+  "url": "https://kdd2027.kdd.org/research-track-call-for-papers/",
+  "cfpUrl": "https://kdd2027.kdd.org/research-track-call-for-papers/",
+  "templateUrl": "https://www.overleaf.com/latex/templates/association-for-computing-machinery-acm-sig-proceedings-template/bmvfhcdnxfty",
+  "checked": "2026-12-28",
+  "requirements": [
+    "第二轮研究赛道的摘要和全文分别于 2027 年 1 月 18 日和 1 月 25 日 AoE 截止。每篇仅能选择一个赛道，不能转赛道。",
+    "采用英文 ACM 双栏匿名模板。投稿正文最多 8 页，参考文献和可选附录另计，须合并成一份 PDF。",
+    "录用后定稿的正文最多 9 页，整篇最多 12 页。参考文献和附录合计最多 3 页。"
+  ]
+}

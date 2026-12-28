@@ -38,7 +38,7 @@
     if (item.id !== 'venue-check') return item.prompt
     const venue = catalog.venues.find(v=>v.id===$('targetVenue').value)
     if (!venue) return '没有可用会议，请先更新本地会议指南。'
-    return [item.prompt, venue.title + ' · 核对日期 ' + venue.checked, venue.url,
+    return [item.prompt, venue.title + ' · 核对日期 ' + venue.checked, venue.cfpUrl || venue.url,
             ...venue.requirements].join('\n')
   }
 
@@ -122,7 +122,7 @@
     const venue = catalog.venues.find(v=>v.id===$('targetVenue').value)
     $('venueOptions').hidden = kind !== 'skill:venue-check'
     $('officialVenue').hidden = !venue
-    if (venue) $('officialVenue').href = venue.url
+    if (venue) $('officialVenue').href = venue.cfpUrl || venue.url
     $('skillDetails').hidden = !skill(kind)
     $('skillDetails').open = false
     $('skillInstructions').textContent = instructions(kind)

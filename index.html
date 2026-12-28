@@ -18,9 +18,9 @@
   <button class="brand" id="brand" aria-label="回到项目主页" title="返回我的项目"><span aria-hidden="true">🥥</span><strong>OpenOverleaf</strong></button>
   <div id="homeNav" role="navigation" aria-label="主页导航">
     <button data-tab="projects" aria-current="page">我的项目</button>
-    <button data-tab="templates">论文模板</button>
+    <button data-tab="venues">顶会模板与 CFP</button>
     <button data-tab="skills">Skills</button>
-    <button data-tab="venues">会议指南</button>
+    <button data-tab="templates">通用起稿</button>
   </div>
   <span id="project" hidden></span><i></i>
   <div id="layoutControls" hidden></div>
@@ -29,8 +29,8 @@
   <div id="editorActions" hidden>
     <button id="exportZip" title="下载整个项目的源文件">导出 ZIP</button>
     <button id="ai" title="使用写作 Skills">✦ AI 助手</button>
-    <label class="auto" title="关闭后仍会自动保存，按 ⌘ Enter 手动编译"><input type="checkbox" id="auto" checked>自动编译</label>
-    <button class="primary" id="compile" title="立即编译">▶　编译 <kbd>⌘ ↵</kbd></button>
+    <label class="auto" title="关闭后仍会自动保存，可手动编译" data-shortcut="Enter"><input type="checkbox" id="auto" checked>自动编译</label>
+    <button class="primary" id="compile" title="立即编译" data-shortcut="Enter">▶　编译 <kbd></kbd></button>
   </div>
 </header>
 <div id="home">
@@ -52,11 +52,19 @@
     </div>
     <div id="projectRows"></div>
   </div>
-  <div id="quickTitle" class="homeSection"><h2>从模板开始</h2><button data-tab="templates">全部模板 →</button></div>
+  <div id="quickTitle" class="homeSection"><h2>顶会模板与 CFP</h2><button data-tab="venues">全部会议 →</button></div>
+  <div id="venueTools" class="filterRow" hidden>
+    <label class="homeSearch"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="venueQuery" aria-label="搜索会议" placeholder="搜索 ICCV、ACL 或年份"></label>
+    <select id="venueField" aria-label="按领域筛选"><option value="">全部领域</option></select>
+    <label class="available"><input type="checkbox" id="readyOnly">仅显示有官方模板的会议</label>
+    <i></i>
+    <button id="useZip" class="primary">导入已下载的模板 ZIP</button>
+  </div>
+  <div id="venues" class="resourceGrid"></div>
   <div id="templates" class="templateGrid"></div>
   <div id="skillTitle" class="homeSection"><h2>写作 Skills</h2><button data-tab="skills">全部 Skills →</button></div>
   <div id="skills" class="resourceGrid"></div>
-  <div id="venues" class="resourceGrid" hidden></div>
+
   <div class="homeFoot"><span>资源随开源项目维护</span><a href="https://github.com/Yang-Jiashu/OpenOverleaf/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">贡献模板、Skills 或会议更新 ↗</a></div>
 </div>
 <dialog id="projectDialog">
@@ -64,7 +72,7 @@
     <nav><strong id="nameHeading">新建项目</strong><i></i><button type="button" data-close aria-label="关闭">×</button></nav>
     <label for="projectName">项目名称</label>
     <input id="projectName" required maxlength="120" autocomplete="off" placeholder="输入论文或项目名称">
-    <label id="chooseTemplate">起始模板<select id="templateChoice"></select></label>
+    <label id="chooseTemplate">通用起稿（非会议官方格式）<select id="templateChoice"></select></label>
     <p id="nameHint"></p><div class="row"><small role="alert"></small><i></i><button class="primary" id="confirmName">创建并打开</button></div>
   </form>
 </dialog>
@@ -98,14 +106,14 @@
       <button id="figures" title="插入 PDF、PNG 或 JPEG，也可直接拖入">＋ 插图</button>
     </nav>
     <div id="tools">
-      <button data-edit="undo" title="撤销 ⌘ Z">↶</button>
-      <button data-edit="redo" title="重做 ⇧ ⌘ Z">↷</button>
-      <button data-edit="bold" title="加粗 ⌘ B"><b>B</b></button>
-      <button data-edit="italic" title="斜体 ⌘ I"><em>I</em></button>
+      <button data-edit="undo" title="撤销" data-shortcut="Z">↶</button>
+      <button data-edit="redo" title="重做" data-shortcut="Shift+Z">↷</button>
+      <button data-edit="bold" title="加粗" data-shortcut="B"><b>B</b></button>
+      <button data-edit="italic" title="斜体" data-shortcut="I"><em>I</em></button>
       <button data-edit="math" title="行内公式">∑</button>
-      <button data-edit="comment" title="切换注释 ⌘ /">%</button>
+      <button data-edit="comment" title="切换注释" data-shortcut="/">%</button>
       <i></i>
-      <button data-edit="find" title="查找替换 ⌘ F">查找替换</button>
+      <button data-edit="find" title="查找替换" data-shortcut="F">查找替换</button>
     </div>
     <div id="findBar" hidden>
       <div><input id="findText" placeholder="查找当前文件" aria-label="查找"><button id="prevMatch">上一个</button><button id="nextMatch">下一个</button><button id="closeFind" title="关闭">×</button></div>

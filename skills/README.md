@@ -25,7 +25,10 @@
 在 [venues](venues/) 中按会议及年份创建独立 JSON，参考 [ACL 2027](venues/acl-2027.json)。保持往届数据和新一届要求分开。逐条核对征稿通知、作者指南与模板的适用年份和赛道。
 
 - `title` 和 `description` 写明会议、年份和投稿阶段。
-- `url` 指向当届官方通知，`templateUrl` 指向官方模板或下载页。两者必须为 HTTPS。
+- `field` 对应领域筛选，可选 `vision`、`nlp`、`ml`、`ai`、`graphics`、`data`、`other`。
+- `url` 指向当届官方作者指南或通知，`cfpUrl` 指向当届征稿通知。没有单独的征稿页时可将 `cfpUrl` 设为 `null`。
+- `templateUrl` 指向当届官方模板 ZIP、样式仓库或下载页。尚未公布时填写 `null`，请勿使用往届链接替代。所有网址均需使用 HTTPS。
+- 使用 `<会议>-<四位年份>.json` 命名。添加同名会议的新届次后，目录会自动标注较早的届次。
 - `checked` 用 `YYYY-MM-DD` 标记实际核对日期。仅在重新核对原文后更新。
 - `requirements` 提供 1–16 条简短中文摘要，单条不超过 300 个字符。说明页数包含哪些材料、截止日期和时区，并区分初投、答辩和定稿。避免复制会议原文。
 
@@ -37,9 +40,11 @@
 
 ## 提交前验证
 
-在仓库根目录运行以下命令。第一条仅校验资源格式。第二条在已安装 Tectonic 时会试编译所有内置模板，首次编译可能下载缺失宏包。
+在仓库根目录运行以下命令。第一条命令校验资源并将两份 README 的会议表格更新到最新状态。请把表格变更一并提交。第二条在已安装 Tectonic 时会试编译全部内置模板，首次编译可能下载缺少的宏包。
 
 ```sh
-python3 -c 'import resources; resources.catalog(strict=True)'
-python3 -m unittest -v test_resources
+python3 -X utf8 sync_venues.py
+python3 -X utf8 -m unittest -v test_resources
 ```
+
+在 Windows 上把 `python3` 替换成 `py -3`。如需只检查资源和文档是否一致，运行 `python3 -X utf8 sync_venues.py --check`。链接和会议政策的有效性需要人工核实。

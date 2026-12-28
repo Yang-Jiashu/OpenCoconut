@@ -1,0 +1,14 @@
+{
+  "title": "SIGGRAPH 2027",
+  "field": "graphics",
+  "description": "技术论文 · 期刊与会议两类录用标准",
+  "url": "https://s2027.siggraph.org/technical-papers-submissions-faq/",
+  "cfpUrl": "https://s2027.siggraph.org/program/technical-papers/",
+  "templateUrl": "https://www.siggraph.org/preparing-your-content/author-instructions/",
+  "checked": "2026-12-28",
+  "requirements": [
+    "2027 年 1 月 21 日截止提交表单，1 月 28 日截止论文和补充材料，1 月 29 日截止最后上传和冲突申报，均为 22:00 UTC。",
+    "技术论文统一投稿。期刊录用不设统一页数上限。若要同时获得会议录用资格，正文含图表最多 9 页，参考文献另计，主文档不能包含附录。",
+    "使用 ACM 双栏样式。LaTeX 的 acmart 版本至少为 2.21，推荐 acmtog、anonymous、review 选项，核对每页的稿件编号与页码。"
+  ]
+}

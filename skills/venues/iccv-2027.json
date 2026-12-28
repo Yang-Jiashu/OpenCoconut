@@ -1,0 +1,15 @@
+{
+  "title": "ICCV 2027",
+  "field": "vision",
+  "description": "主会 · 征稿已发布，作者指南与模板待公布",
+  "url": "https://iccv.thecvf.com/Conferences/2027/AuthorGuidelines",
+  "cfpUrl": "https://iccv.thecvf.com/Conferences/2027/CallForPapers",
+  "templateUrl": null,
+  "checked": "2026-12-28",
+  "requirements": [
+    "2027 年 3 月 4 日截止登记，3 月 11 日截止全文，3 月 18 日截止补充材料，均按 AoE 计算。登记与全文截止日期不延期。",
+    "通过 OpenReview 提交，全体作者均须更新个人资料。未使用机构邮箱的新账号审核可能需要两周。",
+    "3 月 11 日至 6 月 9 日评审期间，不得将高度相似的论文同时投给其他会议或研讨会。",
+    "核对时官方作者指南页仍待发布，尚无当届模板或页数规则可确认。请勿把 ICCV 2025 的要求直接套用于 2027 年。"
+  ]
+}

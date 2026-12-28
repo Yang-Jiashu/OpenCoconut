@@ -1,0 +1,120 @@
+# 🥥 OpenOverleaf
+
+[![Desktop tests](https://github.com/Yang-Jiashu/OpenOverleaf/actions/workflows/checks.yml/badge.svg)](https://github.com/Yang-Jiashu/OpenOverleaf/actions/workflows/checks.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-13765d)](LICENSE)
+[简体中文](README.md) · **English** · [Contributing](CONTRIBUTING.md)
+
+**Write LaTeX locally and see the compiled PDF as you edit.** Import an existing project or start from an official conference kit. The editor runs on macOS, Windows and Linux. The interface is in Simplified Chinese. Editing and compiling work without an account. AI assistance is optional.
+
+[Quick start](#quick-start) · [Conference templates](#conference-templates) · [Project files](#project-files) · [Editing](#editing) · [Writing skills](#writing-skills) · [Troubleshooting](#troubleshooting)
+
+![The project tree, LaTeX editor and compiled PDF in OpenOverleaf](docs/editor.png)
+
+## Quick start
+
+Install [Python 3.9 or newer](https://www.python.org/downloads/) and a modern web browser. The first launch requires internet access. [Download the source ZIP](https://github.com/Yang-Jiashu/OpenOverleaf/archive/refs/heads/main.zip) and extract it to a writable folder, or clone the repository.
+
+```sh
+git clone https://github.com/Yang-Jiashu/OpenOverleaf.git
+cd OpenOverleaf
+```
+
+| System | Automatic engine installation | Launch from the project folder |
+| --- | --- | --- |
+| macOS | Apple Silicon and Intel | Double-click `启动.command` or run `sh start.sh` |
+| Windows | x64 | Double-click `start.bat` or run `py -3 -X utf8 run.py` in PowerShell |
+| Linux | x86_64 and ARM64 | Run `sh start.sh` |
+
+The launcher downloads missing CodeMirror, PDF.js and [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0) packages from npm and GitHub. It checks the archive hashes before installing files in the application directory. An existing `tectonic` executable on your PATH also works. No Node.js, Docker or full TeX Live installation is required.
+
+Keep the terminal open. The browser should open a local address on `127.0.0.1`. If necessary, copy the URL printed in the terminal. Choose **新建项目** (New project) and **空白文档** (Blank document) to try a build. Tectonic may download additional TeX packages as needed. Press **Ctrl+C** in the terminal to stop the server.
+
+## Conference templates
+
+Open **顶会模板与 CFP** to search by conference, year or field. **投稿要求** shows a summary of submission rules and when they were checked.
+
+1. Follow the official template link for the correct edition and track. Download the LaTeX kit from the organizer or the linked repository.
+2. Choose **导入已下载的模板 ZIP** to import the downloaded ZIP, or drag the extracted project folder onto the home page. For a style-only package, use **上传** (Upload) in an existing project.
+3. Check the main file, review mode and anonymity settings. Compile the sample before adding your manuscript.
+
+As of December 28, 2026, [ICCV 2027 has published its CFP](https://iccv.thecvf.com/Conferences/2027/CallForPapers). The 2027 template is still pending. The ICCV 2025 kit is listed separately for reference. We imported the ICCV 2025 and CVPR 2027 official ZIPs on macOS and compiled both samples to five-page PDFs.
+
+<!-- venues:begin -->
+
+| Conference | Call for papers | Template or author kit | Checked |
+| --- | --- | --- | --- |
+| ICCV 2027 | [CFP](https://iccv.thecvf.com/Conferences/2027/CallForPapers) | Pending | 2026-12-28 |
+| CVPR 2027 | [CFP](https://cvpr.thecvf.com/Conferences/2027/CallForPapers) | [LaTeX ZIP](https://media.eventhosts.cc/Conferences/CVPR2027/author-kit-CVPR2027-v1-latex.zip) | 2026-12-28 |
+| ECCV 2026 | [CFP](https://eccv.ecva.net/Conferences/2026/CallForPapers) | [Template](https://github.com/paolo-favaro/paper-template) | 2026-12-28 |
+| ACL 2027 | [CFP](https://2027.aclweb.org/calls/main/) | [Template](https://github.com/acl-org/acl-style-files) | 2026-12-28 |
+| AAAI 2027 | [CFP](https://aaai.org/conference/aaai/aaai-27/main-technical-track-call/) | [Template](https://aaai.org/authorkit27/) | 2026-12-28 |
+| ICLR 2027 | [CFP](https://iclr.cc/Conferences/2027/CallForPapers) | [LaTeX ZIP](https://media.iclr.cc/Conferences/ICLR2027/iclr-2027-style-files.zip) | 2026-12-28 |
+| ICML 2027 | [CFP](https://icml.cc/Conferences/2027/CallForPapers) | [LaTeX ZIP](https://media.icml.cc/Conferences/ICML2027/styles/icml2027.zip) | 2026-12-28 |
+| KDD 2027 | [CFP](https://kdd2027.kdd.org/research-track-call-for-papers/) | [Template](https://www.overleaf.com/latex/templates/association-for-computing-machinery-acm-sig-proceedings-template/bmvfhcdnxfty) | 2026-12-28 |
+| SIGGRAPH 2027 | [CFP](https://s2027.siggraph.org/program/technical-papers/) | [Template](https://www.siggraph.org/preparing-your-content/author-instructions/) | 2026-12-28 |
+| EMNLP 2026 | [CFP](https://2026.emnlp.org/calls/main_conference_papers/) | [Template](https://github.com/acl-org/acl-style-files) | 2026-12-28 |
+| NeurIPS 2026 | [CFP](https://neurips.cc/Conferences/2026/CallForPapers) | [LaTeX ZIP](https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip) | 2026-12-28 |
+| ICCV 2025 (archive) | [CFP](https://iccv.thecvf.com/Conferences/2025/CallForPapers) | [LaTeX ZIP](https://media.eventhosts.cc/Conferences/ICCV2025/ICCV2025-Author-Kit-Feb.zip) | 2026-12-28 |
+
+<!-- venues:end -->
+
+<details>
+<summary>Browse the conference directory</summary>
+
+![Conference directory with year and field filters](docs/conferences.png)
+
+</details>
+
+The community maintains these records by edition. Check the official site before submitting. **通用起稿** offers four general starters for early drafts. Switch to the official style for submission.
+
+## Project files
+
+| Action | What happens |
+| --- | --- |
+| Drop an Overleaf source ZIP, folder or single `.tex` file onto the home page | A copy is created in `OpenOverleaf Projects` under your home directory. Name collisions create separate copies. |
+| Choose **导入项目 → 直接打开本地主文件** (Open local main file) | **Edits are saved to the original directory.** Useful for existing Git checkouts. |
+| Drop files onto a folder in the tree or use **上传** | Add class files, bibliography databases, style files, fonts and figures. Existing files are protected against accidental overwrite. |
+| Click **导出 ZIP** or **下载 PDF** | Export the visible source files or download the most recent successful build. |
+
+The tree starts at the main file's directory. Keep the main file at the project root when possible. Click 🥥 to return to the project library. Search, pin, rename or archive projects without moving the source directory. Deleted files can be restored from the project trash.
+
+The editor accepts UTF-8 text up to 8 MiB per file. File and ZIP uploads are limited to 256 MiB, or 128 MiB through the figure dialog. ZIPs must be unencrypted and use Store or Deflate compression. Extraction is limited to 1 GiB and 10,000 entries. Hidden files, symlinks and trash are excluded from ZIP exports.
+
+## Editing
+
+- Drag a divider to resize panes or double-click to reset it. Hide any pane using the toolbar. Page zoom runs from 70% to 150% and the PDF has separate zoom controls.
+- Autosave runs about 450 ms after typing stops. Auto-compile starts after about 850 ms. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
+- Only nearby PDF pages are rendered. To add a figure, choose **插图** or drop a PDF, PNG or JPEG. Select a page, crop and set its width. The generated `\includegraphics` references the source file to preserve vector content. Cropping does not redact the source.
+
+| Action | macOS | Windows / Linux |
+| --- | --- | --- |
+| Compile now | ⌘ Enter | Ctrl Enter |
+| Find and replace | ⌘ F | Ctrl F |
+| Toggle comment | ⌘ / | Ctrl / |
+| Bold or italic | ⌘ B or ⌘ I | Ctrl B or Ctrl I |
+| Undo | ⌘ Z | Ctrl Z |
+
+## Writing skills
+
+To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sign in and make sure the terminal launching OpenOverleaf can find `codex`. Select text in the source or the PDF and click **✦ Skills**. Choose polishing, rewriting, reviewing, LaTeX troubleshooting or a conference checklist. Review the response before clicking **替换选区** (Replace selection). Replacement from the PDF requires a current preview and a unique match in the active source file.
+
+**Privacy.** The server listens on the local loopback interface. Saving and compiling do not invoke AI. **发送给 Codex** sends the selected content or log, instructions and additional request to Codex and may count against your account usage. Review any confidential text, paths and applicable conference policies first.
+
+## Troubleshooting
+
+- **Setup failed.** Check the Python version and write access. Run `python3 -X utf8 run.py --setup-only` to install dependencies separately. On Windows, substitute `py -3` for `python3`. Check access to npm, GitHub Releases and the Tectonic package service. Keep checksum verification enabled.
+- **No file picker.** On Linux, install Zenity, KDialog or Python Tk support. Importing a folder through the browser also works. Use `--no-browser` to open the printed URL manually.
+- **Build failed.** Check the main file and the first error in the log. The compiler runs with `--untrusted` and a 600-second timeout. Projects requiring shell escape, Biber, specific fonts or a particular TeX Live version may need changes. Windows falls back to full builds when symlinks are unavailable. Open only projects you trust.
+- **Updating.** Stop the server, run `git pull --ff-only` in your clone and relaunch. Back up any local work first. The default project directory is separate from the app. The library index, layout and preferences live in the following directories.
+
+| System | Settings |
+| --- | --- |
+| macOS | `~/Library/Application Support/OpenOverleaf/` |
+| Windows | `%USERPROFILE%\AppData\Local\OpenOverleaf\` |
+| Linux | `~/.local/state/OpenOverleaf/` |
+
+## Contributing and license
+
+[Contribute a skill, template or conference entry](CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application.
+
+OpenOverleaf is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](LICENSE). The engine, browser components and conference kits retain their respective licenses.

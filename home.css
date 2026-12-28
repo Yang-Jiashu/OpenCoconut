@@ -120,3 +120,20 @@ body.is-editor header>i{display:none}
   .homeTitle{gap:15px}
 }
 @media(max-width:1000px){#homeNav button{padding:7px 9px}#homeNav{margin:0}}
+#venueTools{margin:0 0 23px}
+#venueTools select,#venueTools button{font-size:13px;padding:7px 11px}
+.available{display:flex;align-items:center;gap:4px;color:#4a6272;font-size:13px;cursor:pointer}
+.venueCard{--tone:#196c5c;--tint:#e4f6ef;gap:13px;padding:20px}
+.venueCard[data-field=ml]{--tone:#5655a1;--tint:#eeedff}
+.venueCard[data-field=nlp]{--tone:#99611f;--tint:#fdf0dc}
+.venueCard[data-field=ai],.venueCard[data-field=data]{--tone:#3e65a1;--tint:#eaf2fc}
+.venueCard[data-field=graphics]{--tone:#8d417b;--tint:#f7e9f5}
+.venueCard.chosen{border-color:#429c82}
+.venueCard .cardLabel{gap:7px}
+.venueCard b{font-size:20px;letter-spacing:-.3px}
+.venueCard .edition{font-size:17px;font-variant-numeric:tabular-nums;color:#65808e}
+.fieldTag{background:var(--tint);color:var(--tone);border-radius:6px;padding:3px 8px;font-size:12px}
+.venueActions{display:flex;gap:15px;align-items:center;border-top:1px solid #e6ecef;padding-top:12px;flex-wrap:wrap}
+.venueActions .waiting{font-size:12px;color:#6f7e89}
+.venueActions button{padding:5px 10px;font-size:12px}
+#venues .emptyRow{grid-column:1/-1}

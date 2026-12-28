@@ -8,5 +8,7 @@
     "使用 CVPR 2027 模板，正文含图表最多 8 页。参考文献和强制的 LLM Usage Statement 另计。",
     "正文之后、参考文献之前必须设置 LLM Usage Statement。仅用于语言润色也须披露，未使用时也须声明。",
     "审稿版及补充材料须匿名，不得通过外链扩充提交内容。答辩使用官方模板，限 1 页 PDF。"
-  ]
+  ],
+  "field": "vision",
+  "cfpUrl": "https://cvpr.thecvf.com/Conferences/2027/CallForPapers"
 }

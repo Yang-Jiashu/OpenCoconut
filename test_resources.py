@@ -20,6 +20,26 @@ class ResourceTests(unittest.TestCase):
         self.assertTrue(items['venues'])
         json.dumps(items, allow_nan=False)
 
+    def test_mark_older_editions_without_assuming_release_year(self):
+        items = resources._mark_archives([dict(id=slug) for slug in
+            ['demo-2027', 'demo-2023', 'demo-2026', 'other-2025', 'demo']])
+        self.assertEqual([item['archived'] for item in items], [False, True, True, False, False])
+
+    def test_pending_template_and_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve()/'upcoming-2027.json'
+            record = dict(title='Upcoming', description='Example', checked='2026-12-28',
+                          field='vision', url='https://example.org/authors',
+                          cfpUrl='https://example.org/call', templateUrl=None,
+                          requirements=['Example rule'])
+            path.write_text(json.dumps(record))
+            self.assertEqual(resources._venue(path), dict(record, id=path.stem))
+            for field, value in [('field', 'unknown'), ('cfpUrl', 'javascript:alert(1)'),
+                                 ('templateUrl', 'https://example.org\\@other.org/')]:
+                path.write_text(json.dumps({**record, field: value}))
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    resources._venue(path)
+
     def test_skip_invalid_records_without_losing_valid_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -30,7 +50,10 @@ class ResourceTests(unittest.TestCase):
                 (directory/'venues').mkdir(parents=True)
                 skill = directory/'demo.md'
                 skill.write_text('# Demo\nDescription\n## edit\nUse plain text.')
-                (directory/'external.md').symlink_to(skill)
+                try:
+                    (directory/'external.md').symlink_to(skill)
+                except (OSError, NotImplementedError):
+                    pass  # Windows may require extra privileges to create links.
                 (directory/'bad.md').write_text('# Unsupported\nDescription\n## execute\nNo.')
                 (directory/'venues/bad.json').write_text(json.dumps(dict(
                     title='Test', description='Example', checked='2026-01-01',

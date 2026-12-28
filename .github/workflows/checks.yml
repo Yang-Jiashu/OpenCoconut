@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Validate community resources
-        run: python -c 'import resources; resources.catalog(strict=True)'
+        run: python sync_venues.py --check
       - name: Check JavaScript
         shell: bash
         run: |

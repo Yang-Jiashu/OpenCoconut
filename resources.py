@@ -63,8 +63,13 @@ def _venue(path):
     rules = item['requirements']
     if not isinstance(rules, list) or not 1 <= len(rules) <= 16:
         raise ValueError('会议要求需包含 1 到 16 条要点')
-    return dict(entry, checked=checked.isoformat(), requirements=[_string(s) for s in rules],
-                url=_link(item['url']), templateUrl=_link(item['templateUrl']))
+    field = item.get('field', 'other')
+    if field not in ('vision', 'nlp', 'ml', 'ai', 'graphics', 'data', 'other'):
+        raise ValueError('不支持的会议领域')
+    return dict(entry, field=field, checked=checked.isoformat(),
+                requirements=[_string(s) for s in rules], url=_link(item['url']),
+                cfpUrl=_link(item['cfpUrl']) if item.get('cfpUrl') is not None else None,
+                templateUrl=_link(item['templateUrl']) if item.get('templateUrl') is not None else None)
 
 
 def _load(inputs, parse, strict):
@@ -82,6 +87,19 @@ def _load(inputs, parse, strict):
     return list(entries.values())
 
 
+def _mark_archives(venues):
+    """Mark older editions only when a newer record exists for the same conference."""
+    latest = {}
+    for item in venues:
+        name, _, year = item['id'].rpartition('-')
+        if re.fullmatch('[0-9]{4}', year):
+            latest[name] = max(latest.get(name, ''), year)
+    for item in venues:
+        name, _, year = item['id'].rpartition('-')
+        item['archived'] = len(year) == 4 and year.isdigit() and year < latest.get(name, '')
+    return venues
+
+
 def catalog(strict=False):
     """Use strict=True when validating contributions, e.g. in CI."""
     path = BASE/'templates/catalog.json'
@@ -96,6 +114,11 @@ def catalog(strict=False):
         templates = []
     folder = BASE/'skills'
     skills = sorted(p for p in folder.glob('*.md') if p.name != 'README.md')
-    venues = sorted((folder/'venues').glob('*.json'))
+    # Keep the existing default and put newer editions before archive records.
+    def venue_order(path):
+        name, _, year = path.stem.rpartition('-')
+        return (name != 'acl', -int(year) if re.fullmatch('[0-9]{4}', year) else 0, path.stem)
+
+    venues = sorted((folder/'venues').glob('*.json'), key=venue_order)
     return dict(templates=_load(templates, _template, strict),
-                skills=_load(skills, _skill, strict), venues=_load(venues, _venue, strict))
+                skills=_load(skills, _skill, strict), venues=_mark_archives(_load(venues, _venue, strict)))

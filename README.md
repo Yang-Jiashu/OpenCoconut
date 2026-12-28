@@ -1,63 +1,128 @@
 # 🥥 OpenOverleaf
 
-在 Mac 上管理多篇论文，在文件树、源码和 PDF 三栏之间自由切换。独立的 MIT 开源项目，与 Overleaf 无隶属关系。
+[![Desktop tests](https://github.com/Yang-Jiashu/OpenOverleaf/actions/workflows/checks.yml/badge.svg)](https://github.com/Yang-Jiashu/OpenOverleaf/actions/workflows/checks.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-13765d)](LICENSE)
+**简体中文** · [English](README.en.md) · [贡献指南](CONTRIBUTING.md)
 
-## 启动
+**在本地写 LaTeX 论文，边改边看 PDF。** 支持 macOS、Windows 和 Linux。打开项目就能编辑和编译，无需注册、购买会员或配置 AI。适合准备会议投稿、管理多篇论文，以及从 Overleaf 源码包继续写作。
 
-需要 macOS、Python 3.9+（可通过 Xcode Command Line Tools 安装）和首次下载依赖所需的网络连接。
+[快速启动](#快速启动) · [顶会模板与 CFP](#顶会模板与-cfp) · [导入与保存](#导入与保存) · [写作 Skills](#写作-skills) · [常见问题](#常见问题)
+
+![编辑器实拍。左侧是项目文件树，中间是 LaTeX 源码，右侧是本地编译的 PDF](docs/editor.png)
+
+## 快速启动
+
+安装 [Python 3.9 或更新版本](https://www.python.org/downloads/)和现代浏览器。首次使用需要网络。可选用以下两种方式获取源码。
+
+- **不使用 Git**　[下载源码 ZIP](https://github.com/Yang-Jiashu/OpenOverleaf/archive/refs/heads/main.zip)，解压到可写目录，再运行下表中的启动文件。
+- **使用 Git**　在终端运行以下命令，然后按系统选择启动命令。
 
 ```sh
 git clone https://github.com/Yang-Jiashu/OpenOverleaf.git
 cd OpenOverleaf
-bash 启动.command
 ```
 
-首次启动会下载 Tectonic 0.17、CodeMirror 5 和 PDF.js 3。以后可直接双击「启动.command」。保留终端窗口，按 Ctrl+C 退出服务。页面只监听本机随机端口，启动后进入项目主页，点击左上角 🥥 可保存并返回。
+| 系统 | 自动安装引擎的架构 | 如何启动 |
+| --- | --- | --- |
+| macOS | Apple Silicon、Intel | 双击 `启动.command`，或运行 `sh start.sh` |
+| Windows | x64 | 双击 `start.bat`，或在 PowerShell 运行 `py -3 -X utf8 run.py` |
+| Linux | x86_64、ARM64 | 在项目目录运行 `sh start.sh` |
 
-## 管理论文
+启动器会检查本地依赖，缺少时从 npm 和 GitHub 下载指定版本的 CodeMirror、PDF.js 和 [Tectonic](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0)，校验下载包后安装到应用目录。已有 `tectonic` 命令也可以直接使用。无需安装 Node.js、Docker 或完整 TeX Live。
 
-- 在主页搜索论文、按打开时间或名称排序、置顶常用项目，或用「•••」重命名、归档和恢复。改名只修改主页显示名，归档保留磁盘文件。
-- 从空白文档、英文期刊、双栏会议、中文报告四套通用起稿模板中创建独立副本。正式投稿请按目标会议当届要求切换官方样式。
-- 主页会识别 `~/OpenOverleaf Projects/` 下的论文，以及上个版本记录的最近一个项目。项目索引、默认 Skill 和布局保存在 `~/Library/Application Support/OpenOverleaf/`，不写入论文目录。
+浏览器会自动打开 `http://127.0.0.1:<随机端口>`。保持终端运行，退出时按 **Ctrl+C**。若没有自动打开，复制终端中的地址。可先点「新建项目 → 空白文档」测试编译。首次使用某个宏包时可能需要额外下载。
 
-## 项目和文件
+## 顶会模板与 CFP
 
-| 要做什么 | 操作 |
-| --- | --- |
-| 从 Overleaf 迁入论文 | 点击主页「导入项目 → ZIP 压缩包」，或把 ZIP 拖到主页。项目会解压到 `~/OpenOverleaf Projects/` 下的独立目录，自动识别主文件。重复导入会新增副本。 |
-| 导入非 ZIP 项目 | 在主页选择或拖入整个文件夹或单个 .tex，会在本机新建副本。论文引用其他文件时请选择整个文件夹。 |
-| 继续编辑本地项目 | 点「导入项目 → 直接打开本地主文件」选择项目独立文件夹里的主 .tex。**自动保存直接修改本地文件**，不会同步到 Overleaf。 |
-| 补充样式、参考文献、字体或素材 | 左侧「上传」支持多选，也可把文件拖到目标文件夹。单独上传一个 ZIP 时勾选「解压到当前项目」，可追加没有主文件的依赖包，保留包内目录，不覆盖同名文件。仍需在源码里引用相应宏包。 |
-| 编辑和管理 | 搜索文件名，点击打开。支持新建、移动、重命名、移到回收站及还原。鼠标悬停在文件名上显示操作。当前主文件受保护。移动后请更新源码引用。 |
-| 导出 | 「导出 ZIP」保存项目源文件及素材，排除回收站、隐藏文件和符号链接。「下载 PDF」保存最后一次编译成功的文件。 |
+打开 **顶会模板与 CFP**，按会议名、年份或研究领域筛选。CFP 即 Call for Papers（征稿通知）。点「投稿要求」可以查看作者指南、核对日期和规则摘要。
 
-文本编辑支持 UTF-8 的 .tex、.bib、.sty、.cls、.bst、.csv、.json、脚本等，单个文件最多 8 MiB。二进制文件可以管理，脚本不会因上传而执行。单文件上传及 ZIP 上限 256 MiB，ZIP 需为未加密的标准 Store 或 Deflate 格式，解压后不超过 1 GiB 和 10,000 个条目。建议将主文件放在项目根目录，文件树以主文件所在目录为范围。
+1. 从目标届次的官方入口下载 LaTeX 作者包。如果网页打开的是 GitHub 仓库，按会议说明选择相应版本。
+2. 点「导入已下载的模板 ZIP」，或把解压后的项目文件夹拖入主页。项目会导入为本地副本。
+3. 确认主文件和评审版本，先编译一次原模板，再替换正文、图表与引用。仅含样式的包可在已有项目左侧「上传」中解压。
+
+**ICCV 2027** 已发布[征稿通知](https://iccv.thecvf.com/Conferences/2027/CallForPapers)。截至 2026-12-28 核对时，当届作者包尚待公布。下表将 ICCV 2025 单列为往届参考。已在 macOS 上实际导入并编译 ICCV 2025 和 CVPR 2027 的官方 ZIP，两份示例均生成 5 页 PDF。
+
+<!-- venues:begin -->
+
+| 会议 | 征稿通知 | 模板或作者包 | 核对日期 |
+| --- | --- | --- | --- |
+| ICCV 2027 | [CFP](https://iccv.thecvf.com/Conferences/2027/CallForPapers) | 待公布 | 2026-12-28 |
+| CVPR 2027 | [CFP](https://cvpr.thecvf.com/Conferences/2027/CallForPapers) | [LaTeX ZIP](https://media.eventhosts.cc/Conferences/CVPR2027/author-kit-CVPR2027-v1-latex.zip) | 2026-12-28 |
+| ECCV 2026 | [CFP](https://eccv.ecva.net/Conferences/2026/CallForPapers) | [模板入口](https://github.com/paolo-favaro/paper-template) | 2026-12-28 |
+| ACL 2027 | [CFP](https://2027.aclweb.org/calls/main/) | [模板入口](https://github.com/acl-org/acl-style-files) | 2026-12-28 |
+| AAAI 2027 | [CFP](https://aaai.org/conference/aaai/aaai-27/main-technical-track-call/) | [模板入口](https://aaai.org/authorkit27/) | 2026-12-28 |
+| ICLR 2027 | [CFP](https://iclr.cc/Conferences/2027/CallForPapers) | [LaTeX ZIP](https://media.iclr.cc/Conferences/ICLR2027/iclr-2027-style-files.zip) | 2026-12-28 |
+| ICML 2027 | [CFP](https://icml.cc/Conferences/2027/CallForPapers) | [LaTeX ZIP](https://media.icml.cc/Conferences/ICML2027/styles/icml2027.zip) | 2026-12-28 |
+| KDD 2027 | [CFP](https://kdd2027.kdd.org/research-track-call-for-papers/) | [模板入口](https://www.overleaf.com/latex/templates/association-for-computing-machinery-acm-sig-proceedings-template/bmvfhcdnxfty) | 2026-12-28 |
+| SIGGRAPH 2027 | [CFP](https://s2027.siggraph.org/program/technical-papers/) | [模板入口](https://www.siggraph.org/preparing-your-content/author-instructions/) | 2026-12-28 |
+| EMNLP 2026 | [CFP](https://2026.emnlp.org/calls/main_conference_papers/) | [模板入口](https://github.com/acl-org/acl-style-files) | 2026-12-28 |
+| NeurIPS 2026 | [CFP](https://neurips.cc/Conferences/2026/CallForPapers) | [LaTeX ZIP](https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip) | 2026-12-28 |
+| ICCV 2025（往届） | [CFP](https://iccv.thecvf.com/Conferences/2025/CallForPapers) | [LaTeX ZIP](https://media.eventhosts.cc/Conferences/ICCV2025/ICCV2025-Author-Kit-Feb.zip) | 2026-12-28 |
+
+<!-- venues:end -->
+
+<details>
+<summary>查看会议目录截图</summary>
+
+![可按年份和研究领域检索的会议目录](docs/conferences.png)
+
+</details>
+
+会议条目按届次由社区维护，页面不会自动抓取变更。投稿前请复核当届官网。**通用起稿**另提供空白文档、英文期刊、双栏会议和中文报告，适合起草，不能替代会议的正式样式。
+
+## 导入与保存
+
+| 你的材料 | 在哪里操作 | 原文件会怎样 |
+| --- | --- | --- |
+| Overleaf 源码 ZIP、项目文件夹或单个 `.tex` | 主页「导入项目」，也可直接拖入 | 复制到用户主目录下的 `OpenOverleaf Projects`，重名时创建新副本 |
+| 现有本地或 Git 项目 | 「导入项目 → 直接打开本地主文件」 | **直接保存到原目录**，适合配合 Git 管理 |
+| 补充的 `.sty`、`.cls`、`.bib`、字体或图表 | 左侧文件树「上传」或拖到指定目录 | 追加到当前项目。同名文件不会被覆盖 |
+| 需要交付或备份的论文 | 顶栏「导出 ZIP」或预览栏「下载 PDF」 | 导出可见项目文件或最后一次成功编译的 PDF |
+
+- 点击左上角 🥥 保存并回到项目列表。可以搜索、排序、置顶、重命名和归档。项目改名仅修改显示名，归档不会删除文件。文件树中删除的文件可从回收站还原。
+- 文件树以主文件所在目录为范围。建议把主文件放在项目根目录。有多个入口时，可用「直接打开本地主文件」指定要编译的 `.tex`。
+- 只编辑 UTF-8 文本，单个文本上限 8 MiB。普通文件和 ZIP 上传上限 256 MiB，插图弹窗上传上限 128 MiB。ZIP 支持未加密的 Store 或 Deflate，解压后最多 1 GiB、10,000 项。隐藏文件、符号链接和回收站不进入导出包。
 
 ## 编辑与预览
 
-- 顶栏的三个分栏按钮分别收起或展开文件树、源码和 PDF。拖动分隔条调宽，双击恢复默认宽度。全部隐藏时点「恢复三栏」。
-- 顶栏缩放调整整个界面（70%–150%），预览栏另有 PDF 缩放按钮。点击百分比复位，分栏和页面缩放会跨启动保存。
+- **布局**　拖动分隔线调宽，双击复位。顶栏三个按钮分别控制文件树、源码、PDF。整个页面可缩放至 70%–150%，右侧 PDF 还能单独缩放。
+- **编译**　停笔约 450 毫秒后保存，约 850 毫秒后开始编译。失败时保留上一份 PDF 并显示日志。长文档只绘制视口附近的页。关闭「自动编译」仍会保存源码。
+- **插图**　点击「插图」或拖入 PDF、PNG、JPEG。多页 PDF 可以选页、框选裁剪并设置宽度。生成的 `\includegraphics` 引用原文件，保留矢量内容。裁剪只限制显示范围，不能用于擦除敏感信息。
 
-- 停止输入约 450 毫秒后保存，约 850 毫秒后开始编译。⌘ Enter 立即编译。取消「自动编译」仍会自动保存。出错时显示日志并保留上次的 PDF。
-- ⌘ F 查找替换当前文件，⌘ / 切换注释，⌘ B 和 ⌘ I 添加 LaTeX 粗体和斜体，⌘ Z 撤销。
-- 点击「插图」或拖入 PDF、PNG、JPEG。PDF 可以选页、拖框裁剪、设置宽度和图注。插入时通过 graphicx 引用原文件，保留现有矢量内容。裁剪只影响显示范围，不能用于涂黑或删除敏感内容。插图弹窗直接上传上限 128 MiB。
-- 预览只为屏幕附近的页分配画布，翻页后释放旧画布。编译进程串行运行，复用上一次成功的辅助文件（最多 8 MiB），缓存导致失败时会重试干净编译。首次使用的宏包可能需要联网下载。
-- 划选源码或预览 PDF 文字，选择润色、精简、按要求修改或提问。源码可扩选整段。PDF 文字仅在当前 .tex 中有唯一字面匹配且预览是最新版本时允许替换。公式和断行可能无法匹配，可直接选择源码。
+| 操作 | macOS | Windows / Linux |
+| --- | --- | --- |
+| 立即编译 | ⌘ Enter | Ctrl Enter |
+| 查找和替换 | ⌘ F | Ctrl F |
+| 切换注释 | ⌘ / | Ctrl / |
+| 加粗、斜体 | ⌘ B、⌘ I | Ctrl B、Ctrl I |
+| 撤销 | ⌘ Z | Ctrl Z |
 
-## Skills 和会议指南
+## 写作 Skills
 
-在主页选定一个默认 Skill 或投稿会议。打开论文后，用鼠标选中一段源码或 PDF 文字，点击「✦ Skills」查看指令。支持学术润色、摘要重写、压缩篇幅、模拟评审、证据检查、LaTeX 排错和会议投稿检查。只读检查不会替换原文。
+可选安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)，确保启动编辑器的终端能找到 `codex` 命令。macOS 还会尝试查找 ChatGPT 客户端内的 CLI。
 
-会议指南提供按届次整理的规则摘要、核对日期和官方模板链接，覆盖 [ACL 2027](https://2027.aclweb.org/calls/main/)、[ICML 2027](https://icml.cc/Conferences/2027/CallForPapers)、[ICLR 2027](https://iclr.cc/Conferences/2027/AuthorGuidelines)、[CVPR 2027](https://cvpr.thecvf.com/Conferences/2027/AuthorGuidelines) 和 [NeurIPS 2026](https://neurips.cc/Conferences/2026/MainTrackHandbook)。这些条目由社区维护，不会自动联网核查。请以当届官方通知为准。
+在源码或 PDF 上划选文字，点击「✦ Skills」。可选择润色、摘要重写、精简、模拟评审、证据检查、LaTeX 排错或会议投稿检查。选定目标会议后，可以展开查看本次检查使用的规则。只读检查不会替换正文，编辑类建议需点击「替换选区」才会写入。PDF 选文只有在当前源码中唯一匹配且预览最新时才可直接替换。
 
-欢迎[补充模板、Skills 或会议条目](CONTRIBUTING.md)。本地资源修改后在相应栏目点「刷新本地资源」。如需从远端更新，先保存论文，退出服务，在仓库目录运行 `git pull --ff-only` 并重新启动。
+**隐私**　编辑器只监听本机回环地址。普通保存和编译不调用 AI。点击「发送给 Codex」会提交所选内容或日志、指令和补充要求，并可能使用账号额度。发送前请检查未公开材料、个人路径和会议的 AI 使用政策。
 
-## 可选 AI
+## 常见问题
 
-安装并登录支持 `exec --ephemeral` 和 `--ignore-user-config` 的 Codex CLI，或使用包含该工具的 ChatGPT Mac 客户端。点击「发送给 Codex」才会提交显示的选段或日志及要求，可能消耗账号额度。请先检查是否含有本地路径或未发表的内容。返回的建议可编辑，点击「替换选区」才会写入正文。
+**首次启动失败？** 检查 Python 版本和应用目录的写入权限。运行 `python3 -X utf8 run.py --setup-only` 可单独验证依赖，Windows 将 `python3` 换为 `py -3`。需要访问 npm 和 GitHub Releases，首次编译还要能下载 Tectonic 宏包。校验失败时请检查网络或代理，勿跳过校验。
 
-## 范围与测试
+**没有弹出本地文件选择器？** Linux 可安装 Zenity、KDialog 或 Python Tk 支持。任何平台都可以在浏览器里导入文件夹副本。用 `--no-browser` 启动可手动打开终端地址。
 
-仅用于可信的本地项目。Tectonic 使用 `--untrusted`，单次超时 600 秒。依赖 shell escape、Biber、特定 TeX Live 版本或系统字体的模板可能需要调整。暂不支持多人协作和外部编辑器实时同步。应用代码采用 MIT 许可证，安装脚本下载的第三方工具遵循各自的许可证。
+**模板编译失败？** 先确认主文件和依赖是否完整，查看日志中最早的错误。引擎使用 `--untrusted`，单次超时 600 秒。需要 shell escape、Biber、特定系统字体或指定 TeX Live 版本的项目可能需要调整。Windows 若不能创建符号链接，会回退到完整编译。请仅打开可信项目。
 
-安装依赖后运行 `python3 -m unittest -v` 检查编译、ZIP、插图和文件操作。
+**更新会影响论文吗？** 默认论文目录与应用源码分开。Git 安装可退出服务后在仓库目录运行 `git pull --ff-only` 再启动。项目索引、布局和默认 Skill 保存在对应的用户目录中。
+
+| 系统 | 设置位置 |
+| --- | --- |
+| macOS | `~/Library/Application Support/OpenOverleaf/` |
+| Windows | `%USERPROFILE%\AppData\Local\OpenOverleaf\` |
+| Linux | `~/.local/state/OpenOverleaf/` |
+
+## 维护与许可
+
+欢迎[补充会议条目、模板和 Skills](CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试，Windows 可用 `py -3` 替代 `python3`。
+
+独立项目，与 Overleaf 无隶属关系，不提供多人实时协作或 Overleaf 云同步。应用代码采用 [MIT](LICENSE) 许可。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。

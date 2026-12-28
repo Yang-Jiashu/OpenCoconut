@@ -1,7 +1,7 @@
 {
   "title": "ACL 2027",
   "description": "主会 · ARR 评审与 ACL 定向提交",
-  "url": "https://2027.aclweb.org/calls/main/",
+  "url": "https://aclrollingreview.org/cfp",
   "templateUrl": "https://github.com/acl-org/acl-style-files",
   "checked": "2026-12-28",
   "requirements": [
@@ -10,5 +10,7 @@
     "投稿正文上限为长文 8 页、短文 4 页。录用后定稿可分别增至 9 页和 5 页。",
     "采用双向匿名评审和官方 ACL 模板。必须包含 Limitations，关键证据应放在正文中。",
     "核对 ARR 的服务贡献者资格及登记要求。作者和服务贡献者均需更新 OpenReview 个人资料。"
-  ]
+  ],
+  "field": "nlp",
+  "cfpUrl": "https://2027.aclweb.org/calls/main/"
 }

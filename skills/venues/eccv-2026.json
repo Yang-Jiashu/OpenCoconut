@@ -1,0 +1,14 @@
+{
+  "title": "ECCV 2026",
+  "field": "vision",
+  "description": "主会 · Springer LNCS 版式与匿名要求",
+  "url": "https://eccv.ecva.net/Conferences/2026/SubmissionPolicies",
+  "cfpUrl": "https://eccv.ecva.net/Conferences/2026/CallForPapers",
+  "templateUrl": "https://github.com/paolo-favaro/paper-template",
+  "checked": "2026-12-28",
+  "requirements": [
+    "采用 ECCV 2026 当届 LNCS 模板。正文含图表最多 14 页，额外页面只能列出已引用的参考文献。",
+    "初稿必须匿名。转投时重新核对字体和页边距，不能沿用 CVPR 或旧版 ECCV 的版式。",
+    "每位作者都须在 OpenReview 补全个人资料并申报机构和个人利益冲突。"
+  ]
+}
