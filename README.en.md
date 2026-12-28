@@ -31,21 +31,32 @@ Keep the terminal open. The browser should open a local address on `127.0.0.1`. 
 
 ## Build performance
 
-The first build of a new project runs the full compiler. Later edits reuse auxiliary files from the last successful build. For eligible BibTeX documents, the compiler can skip a redundant typesetting pass when the newly generated bibliography, labels, table of contents and other tracked auxiliary files match byte for byte. Changes trigger normal multi-pass compilation.
+We imported three arXiv source archives on Apple Silicon running macOS 26.3.1, Python 3.9.6 and Tectonic 0.17.0. These are individual local compiler calls with TeX packages already available. They exclude typing delays, HTTP and browser rendering. Hardware, fonts, packages and figures affect the results.
 
-The following example uses the bundled 20-page synthetic paper on macOS 26.3.1 with Apple Silicon, Python 3.9.6 and Tectonic 0.17.0.
+| Report | Files | Local pages | First build | Title edit | Unchanged PDF reuse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Llama 3](https://arxiv.org/abs/2407.21783v3) | 157 | 93 | 17.09 s | 6.01 s | 9 ms |
+| [GPT-4](https://arxiv.org/abs/2303.08774v6) | 25 | 100 | 4.98 s | 3.25 s | 2 ms |
+| [DeepSeek-V3](https://arxiv.org/abs/2412.19437v2) | 24 | 53 | 4.85 s | 3.35 s | 2 ms |
 
-| Local compile time | [Previous version](https://github.com/Yang-Jiashu/OpenOverleaf/tree/5848647) | Current version |
-| --- | ---: | ---: |
-| Body edit, median of 7 | 353 ms | 302 ms |
-| Unchanged, median of 7 | 352 ms | 0.6 ms (cached PDF) |
-| First build, single run | 410 ms | 463 ms |
+- **Large images.** Two transparent PNGs in Llama 3 contain over 100 million pixels combined. Reusing losslessly encoded image objects reduced median warm build time from 12.02 to 6.02 seconds. Median peak Tectonic RSS fell from about 938 to 273 MiB over three trials per mode. Initial image preparation took about 1.9 seconds. After edits, text and 72 dpi renders matched a full rebuild with the same compatibility settings on all 246 pages across the three reports.
+- **Editing.** Saving new content cancels obsolete builds for the same project. Changes to labels, contents or bibliography trigger normal multi-pass compilation. Visible PDF pages get priority, with nearby pages prepared in the direction of scrolling. A labeled previous frame stays visible during updates and zoom changes. Only nearby file tree rows are mounted.
+- **Reopening.** The service caches up to four projects. Temporary PDFs share a 96 MiB budget with a 32 MiB per-file limit. Auxiliary files and lossless image objects each have a 16 MiB total budget. The browser keeps up to three reduced page snapshots. Restoration requires matching project files and the same PDF identifier. Reopening across a clock-minute boundary triggers a background recheck. The server cache is released on shutdown.
 
-Run `python3 -X utf8 benchmark.py --pages 20 --runs 7` or `py -3 -X utf8 benchmark.py --pages 20 --runs 7` on Windows. The script generates a multi-file project in a temporary directory, warms the package cache and times the compiler call. It excludes browser delays and rendering. Hardware, figures, pagination and references can affect the results.
+### Import and benchmark arXiv reports
 
-- Repeated builds within the same clock minute can reuse the last PDF after checking for project changes. If the browser has the same PDF open, the server skips sending it and the browser keeps the current view.
-- The service keeps only the latest result in memory, with separate 8 MiB limits for the PDF and the auxiliary files. Larger files, symlinks, untracked dependencies or large directory trees can disable some optimizations.
-- Hold **Shift** when clicking **编译** to force a full rebuild. This is useful for a final check before submitting or after changing your TeX environment.
+Download **TeX Source** from the paper page. Drop the `.tar.gz`, `.tgz` or ZIP onto the home page. Only open trusted projects. Benchmarks edit a temporary copy and remove it on exit. Run twice to allow for package downloads. Substitute `py -3` for `python3` on Windows.
+
+```sh
+python3 -X utf8 benchmark.py --archive "2407.21783.tar.gz" --runs 3
+python3 -X utf8 benchmark.py --pages 20 --runs 7
+```
+
+The first command needs a literal `\title{...}` at the beginning of a line in the main file. Replace the filename with your local archive path. The second command generates a multi-file paper.
+
+**Compatibility mode** recognizes some source archives with a matching `.bbl`. If the declared bibliography databases are absent, the compiler can use the supplied bibliography. Adaptations for specific pdfTeX spacing options, fonts, Chinese text and bundled PDF alternatives to EPS figures apply to a temporary input tree. Click **兼容排版** in the preview toolbar to inspect the changes or select **原始模式** for the original instructions. Project and exported sources stay intact. Fonts, pagination and figures may differ from the published arXiv PDF. Adding citations still requires the appropriate databases.
+
+Hold **Shift** and click **编译** to bypass build and image caches in the current mode. Before submitting, check references, equations, figures and page limits.
 
 ## Conference templates
 
@@ -89,14 +100,14 @@ The community maintains these records by edition. Check the official site before
 
 | Action | What happens |
 | --- | --- |
-| Drop an Overleaf source ZIP, folder or single `.tex` file onto the home page | A copy is created in `OpenOverleaf Projects` under your home directory. Name collisions create separate copies. |
+| Drop an Overleaf ZIP, arXiv `.tar.gz` or `.tgz`, folder or single `.tex` file onto the home page | A copy is created in `OpenOverleaf Projects` under your home directory. Name collisions create separate copies. |
 | Choose **导入项目 → 直接打开本地主文件** (Open local main file) | **Edits are saved to the original directory.** Useful for existing Git checkouts. |
 | Drop files onto a folder in the tree or use **上传** | Add class files, bibliography databases, style files, fonts and figures. Existing files are protected against accidental overwrite. |
 | Click **导出 ZIP** or **下载 PDF** | Export the visible source files or download the most recent successful build. |
 
 The tree starts at the main file's directory. Keep the main file at the project root when possible. Click 🥥 to return to the project library. Search, pin, rename or archive projects without moving the source directory. Deleted files can be restored from the project trash.
 
-The editor accepts UTF-8 text up to 8 MiB per file. File and ZIP uploads are limited to 256 MiB, or 128 MiB through the figure dialog. ZIPs must be unencrypted and use Store or Deflate compression. Extraction is limited to 1 GiB and 10,000 entries. Hidden files, symlinks and trash are excluded from ZIP exports.
+The editor accepts UTF-8 text up to 8 MiB per file. File and project archive uploads are limited to 256 MiB, or 128 MiB through the figure dialog. ZIPs must be unencrypted and use Store or Deflate compression. Extraction is limited to 1 GiB and 10,000 entries. Hidden files, symlinks and trash are excluded from ZIP exports.
 
 ## Editing
 
@@ -134,6 +145,6 @@ To enable AI, install [Codex CLI](https://developers.openai.com/codex/cli/), sig
 
 ## Contributing and license
 
-[Contribute a skill, template or conference entry](CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test tests/scheduling.test.js` for the editor scheduling tests.
+[Contribute a skill, template or conference entry](CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenOverleaf/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test tests/scheduling.test.js tests/preview.test.js` for the editor scheduling tests.
 
 OpenOverleaf is an independent project with no affiliation to Overleaf. It does not provide real-time collaboration or cloud synchronization. The application is [MIT licensed](LICENSE). The engine, browser components and conference kits retain their respective licenses.

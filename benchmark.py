@@ -1,4 +1,4 @@
-"""Time local compilation of a generated, multi-file LaTeX paper."""
+"""Benchmark a generated paper or an isolated copy of a real source archive."""
 import argparse
 import re
 import statistics
@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import compiler
+import package
 
 
 def paper(root, pages):
@@ -71,27 +72,52 @@ def measure(main):
         pdf.unlink(missing_ok=True)
 
 
+def archive_paper(root, archive):
+    """Exercise the normal importer with its destination redirected to a scratch folder."""
+    from unittest.mock import patch
+    with patch.object(package, 'projects_dir', return_value=root), archive.open('rb') as data:
+        source = package.import_zip(archive.name, data, archive.stat().st_size)
+    original = source.read_bytes()
+    match = re.search(rb'(?m)^[ \t]*\\title\{', original)
+    if not match:
+        raise ValueError(r'Archive benchmark needs a literal \title{...} in the main file.')
+    point = match.end()
+
+    def edit(index):
+        # Keep each revision the same length and always start from the original.
+        source.write_bytes(original[:point] + f'{index:03d} '.encode() + original[point:])
+    return source, edit
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog='Only compile_pdf is timed. Browser rendering, HTTP, edits and PDF checks '
-               'are excluded. A separate untimed build warms the TeX package cache. '
+               'are excluded. For real reports, run twice to warm TeX packages. '
                'First-time package downloads may require internet access.')
-    parser.add_argument('--pages', type=int, default=20, help='generated pages (default: 20)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--archive', type=Path, help='trusted ZIP, .tar.gz or .tgz with a literal title')
+    mode.add_argument('--pages', type=int, default=20, help='generated pages (default: 20)')
     parser.add_argument('--runs', type=int, default=3, help='trials per repeated case (default: 3)')
     args = parser.parse_args()
     if min(args.pages, args.runs) < 1:
         parser.error('--pages and --runs must be positive integers')
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
-        print('Warming up TeX packages (untimed)...', flush=True)
-        measure(paper(root / 'warmup', 1))
-        source = paper(root / 'paper', args.pages)
-        print(f'Synthetic paper: {args.pages} pages, {args.runs} trials per repeated case')
+        if args.archive:
+            source, edit = archive_paper(root, args.archive)
+            print(f'Archive copy: {source.name}, {args.runs} title edits', flush=True)
+        else:
+            print('Warming up TeX packages (untimed)...', flush=True)
+            measure(paper(root / 'warmup', 1))
+            source = paper(root / 'paper', args.pages)
+            def edit(index):
+                revise(source, index)
+            print(f'Synthetic paper: {args.pages} pages, {args.runs} trials per repeated case')
         print(f'First build:      {measure(source):.4f} s', flush=True)
         edits, unchanged = [], []
         for index in range(1, args.runs + 1):
-            revise(source, index)
+            edit(index)
             edits.append(measure(source))
             unchanged.append(measure(source))
         print(f'Edited median:    {statistics.median(edits):.4f} s')
