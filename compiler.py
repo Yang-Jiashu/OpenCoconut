@@ -237,7 +237,7 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
                 args.extend(['--hide', main.with_suffix(suffix).name])
         if mode != 'clean' or overlay:
             try:
-                cwd = _shadow(cwd, tmp / 'inputs', {} if mode == 'clean' else warm, overlay)
+                cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay)
             except (OSError, NotImplementedError):
                 if mode == 'clean':
                     raise ValueError('无法创建兼容排版临时目录，请检查可用空间或使用原始模式。')

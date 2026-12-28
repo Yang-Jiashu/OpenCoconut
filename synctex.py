@@ -1,5 +1,6 @@
 """A bounded, lazy line index for Tectonic's PDF SyncTeX output."""
 import io
+import os
 import re
 import secrets
 import zlib
@@ -43,8 +44,18 @@ def _source(raw, cwd, main):
     # The temporary shadow may have vanished. Strip its prefix lexically,
     # then apply the same checks as the editor to the *original* workspace.
     try:
-        path = Path(raw.decode('utf8'))
-        relative = (path.relative_to(cwd) if path.is_absolute() else path).as_posix()
+        name = raw.decode('utf8')
+        # Windows may print a verbatim drive path or dereference the input
+        # symlink into the real project. Test only known prefixes lexically.
+        if os.name == 'nt':
+            name = re.sub(r'^[/\\]{2}\?[/\\](?=[A-Za-z]:[/\\])', '', name)
+        path = Path(name)
+        if path.is_absolute():
+            if path.is_relative_to(cwd):
+                path = path.relative_to(cwd)
+            else:
+                path = path.relative_to(main.parent)
+        relative = path.as_posix()
         if workspace.editable(workspace.location(main, relative)):
             return relative
     except (OSError, RuntimeError, ValueError):

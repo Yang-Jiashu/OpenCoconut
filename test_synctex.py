@@ -53,6 +53,15 @@ Opening sentences on the first page.\par
         self.assertEqual(result['main.tex'], [[3, 1, 72.0, 134.76]])
         self.assertEqual([p[:2] for p in result['parts/one.tex']], [[1, 2], [2, 2]])
 
+    def test_incremental_paths_can_also_point_to_the_original_project(self):
+        shadow = self.root/'gone'
+        source = str(self.main)
+        if self.main.drive:
+            source = '\\\\?\\' + source
+        lines = f'Input:1:{source}\nInput:2:{self.part}\n{{1\ng1,3:4736287,8865055\ng2,1:1000,2000\n}}1\n'
+        data = synctex.Index('token', shadow, pack(lines))
+        self.assertEqual(set(synctex.mapping(data, self.main)), {'main.tex','parts/one.tex'})
+
     def test_outside_hidden_and_unsupported_paths_are_not_published(self):
         outside = self.root / 'external.tex'
         outside.write_text('outside')
@@ -143,6 +152,11 @@ Opening sentences on the first page.\par
         self.part.write_text('\n'+self.part.read_text())
         second = self.build()
         positions = compiler.sync_map(self.main, second.sync)
+        if 'main.tex' not in positions:
+            index = self.cache.lookup(self.main).metadata.sync
+            inputs = [r for r in gzip.decompress(index.packed).splitlines()
+                      if r.startswith(b'Input:') and r.endswith((b'main.tex', b'one.tex'))] if index else []
+            self.fail(f'Missing main anchor for {inputs!r} in {index.cwd if index else None}, keys {list(positions)}')
         self.assertIn([3, 1], [p[:2] for p in positions['main.tex']])
         body = [p[:2] for p in positions['parts/one.tex']]
         self.assertIn([2, 2], body)
