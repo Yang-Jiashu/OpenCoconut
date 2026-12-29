@@ -177,12 +177,21 @@ def background_writer(page, editor, start):
     rewrite('翻译')
     assert '已取消' in tool(page, 'cancel_rewrite', {})['status']
     rewrite('润色')
-    page.click('#voiceStop')
+    page.evaluate("""() => {
+        mockVoice.channel.receive({type:'output_audio_buffer.started'})
+        mockVoice.channel.receive({type:'input_audio_buffer.speech_started'})
+        mockVoice.channel.receive({type:'input_audio_buffer.speech_stopped'})
+    }""")
     assert page.evaluate('tasks[5].signal.aborted')
+    page.evaluate("tasks[5].resolve('Interrupted draft')")
+    assert not page.is_visible('#voiceProposal')
+    rewrite('用新的要求精简')
+    page.click('#voiceStop')
+    assert page.evaluate('tasks[6].signal.aborted')
     assert not page.is_checked('#voiceWriter')
     start()
     assert 'error' in rewrite('未授权')
-    assert page.evaluate('tasks.length') == 6
+    assert page.evaluate('tasks.length') == 7
     page.click('#voiceClose')
     print('Non-blocking writer, consent, replacement, cancellation, stale results and approval passed')
 

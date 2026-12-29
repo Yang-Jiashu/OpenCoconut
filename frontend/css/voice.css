@@ -70,3 +70,12 @@ body.is-editor.voice-open {
 #voiceMiniOptions small { color:#476275; margin-top:4px }
 #voiceConnected,#voiceFrame { color:var(--accent); font-weight:550; font-size:.96em }
 #voiceFrame { display:flex; align-items:center; gap:5px; flex-wrap:wrap }
+
+#codexPanel { background:white; border:1px solid var(--line); border-radius:12px; padding:11px 12px }
+#codexLabel { color:var(--accent); font-weight:600; cursor:pointer }
+#codexPanel p { margin:8px 0; line-height:1.5 }
+#codexLog:not(:empty) { margin-top:8px; color:var(--muted); font-size:.95em }
+#voicePanel:not(.codex-only) #codexShowVoice,
+#voicePanel.codex-only :is(#voiceSettingsOpen,#voiceCall,#voiceNotice,#voiceExamples) { display:none }
+#voicePanel.codex-only .voiceBar { padding-bottom:10px; border-bottom:1px solid var(--line) }
+#voicePanel.codex-only #codexShowVoice { color:var(--accent); background:#e4f7ef }

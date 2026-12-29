@@ -127,7 +127,9 @@ window.VoiceRTC = class VoiceRTC {
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
         // Server VAD cancels generation and truncates unplayed WebRTC audio.
+        const interrupted = this.active || this.playing || this.waiting
         this.invalidate()
+        if (interrupted) this.options.onInterrupt?.()
         this.hearing = true
         break
       case 'input_audio_buffer.speech_stopped':
@@ -211,6 +213,7 @@ window.VoiceRTC = class VoiceRTC {
     if (this.active || this.waiting) this.send({type:'response.cancel', event_id:'manual_cancel'})
     if (this.playing) this.send({type:'output_audio_buffer.clear'})
     this.invalidate()
+    this.options.onInterrupt?.()
     this.state()
   }
 

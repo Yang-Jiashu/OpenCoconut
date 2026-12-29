@@ -4,7 +4,7 @@
   const proposal = $('voiceProposal'), replacement = $('voiceReplacement')
   const {protocol, capture, matches, dispatch} = window.VoiceTools
   const delegate = $('voiceWriter')
-  let writer, writing, lookup = 0
+  let writer, writing, codex, lookup = 0
   const states = {connecting:'连接中', listening:'正在听', hearing:'听你说', speaking:'回答中', thinking:'思考中', available:'已允许调用'}
   let config, settings, settingsError, owner, target, pending, call, state, muted, request = 0, saving = false
   // The local-only ModelBest credential never enters the OpenAI settings API.
@@ -14,7 +14,7 @@
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
   const inProject = () => !panel.hidden && !!owner && owner === project
-  const stale = {error:'请用户在语音面板重新指定选区或光标。'}
+  const stale = {error:'请用户在 OpenCoconut 面板中重新指定选区或光标。'}
 
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
@@ -22,7 +22,7 @@
     $('voiceStart').disabled = (!useDesktop && !config?.hasKey) || !valid() || (delegate.checked && !writer)
     $('voiceStart').textContent = useDesktop ? '允许桌面调用' : '开始对话'
     $('voiceStop').textContent = useDesktop ? '断开' : '结束'
-    $('voiceClose').title = useDesktop ? '撤销桌面授权并关闭' : '结束通话并关闭'
+    if (useDesktop && codex) $('voiceStart').disabled = true
     $('voiceOpen').classList.toggle('live', ready)
     $('voiceStop').hidden = !active
     $('voiceSettingsOpen').disabled = active
@@ -32,7 +32,7 @@
     $('voiceMute').textContent = muted ? '取消静音' : '静音'
     $('voiceMute').setAttribute('aria-pressed', String(muted))
     $('voiceShare').disabled = active && !ready
-    $('voiceShare').textContent = active ? '共享当前选区或光标' : '使用当前选区或光标'
+    codexControls()
     $('voiceStatus').classList.toggle('live', ready && !muted)
     $('voiceStatus').textContent = muted ? '已静音' : states[state] || '未连接'
     $('voiceNotice').hidden = active
@@ -55,7 +55,7 @@
     controls()
     if (useDesktop) {
       $('voiceDestination').textContent = 'CPM-o Desktop · 本机工具'
-      $('voicePrivacy').textContent = '授权后，本机工具可读取下方选区、提出修改、编译、查询状态、翻页和缩放。选区可能发给桌面端模型。写入需你确认。'
+      $('voicePrivacy').textContent = '授权后，本机工具可读取下方选区、提出修改、编译、查询状态、翻页和缩放。选区可能发给桌面端模型。写入需你确认。与 Codex 插件共用本机连接，请先断开另一端。'
       $('voiceConnected').textContent = 'CPM-o Desktop · 在桌面端控制麦克风'
       return
     }
@@ -279,12 +279,14 @@
   $('aiVoiceSettings').onclick = $('voiceSettingsOpen').onclick = openSettings
 
   function clearProposal() {
+    $('voiceReviewLabel').textContent = '核对修改'
     pending = null
     proposal.hidden = true
     $('voiceDiff').replaceChildren()
     replacement.value = ''
   }
   function displayTarget(next) {
+    if (codex) codex.context = null
     cancelWriting()
     clearProposal()
     target = next
@@ -405,6 +407,7 @@
   let navigation = 0
   const actions = {
     rewrite(instruction) {
+      if (pending?.fromCodex) return {error:'请先在编辑器中处理 Codex 的修改建议。'}
       if (!writer || !valid()) return stale
       if (!target.text.trim()) return {error:'请先共享一段正文。光标处听写请使用 propose_edit。'}
       if (pending && replacement.value !== pending.suggestion)
@@ -413,6 +416,7 @@
       cancelWriting()
       clearProposal()
       message('')
+      if (codex) codex.context = null
       writing = {instruction, source:target, controller:new AbortController()}
       $('voiceTask').textContent = instruction
       $('voiceWriting').hidden = false
@@ -430,12 +434,15 @@
       return {text:target.text, mode:target.text ? 'replace' : 'insert'}
     },
     propose(text) {
+      if (pending?.fromCodex) return {error:'请先在编辑器中处理 Codex 的修改建议。'}
       if (!valid()) return stale
       if (text === target.text) return {error:'与选区相同，没有改动。'}
       if (pending && replacement.value !== pending.suggestion)
         return {error:'用户正在手动编辑建议，请等待用户确认或放弃。'}
       cancelWriting()
+      if (codex) codex.context = null
       pending = target
+      pending.fromCodex = false
       pending.fromWriter = false
       pending.suggestion = text
       replacement.value = text
@@ -484,10 +491,10 @@
         compiled === revision ? '编译成功' : '待编译', pages:preview.numPages || 0,
         ...(writer ? {writing:writing ? '改稿中' : pending ? '待用户确认' : '空闲'} : {})}
     },
-    async build(page) {
-      const session = call, turn = session.turn, version = revision
+    async build(page, session = call) {
+      const turn = session.turn, version = revision
       const ticket = page ? ++navigation : navigation
-      const current = () => call === session && session.turn === turn && inProject() &&
+      const current = () => (call === session || codex === session) && session.turn === turn && inProject() &&
         version === revision && ticket === navigation && !document.querySelector('dialog[open]')
       await build({targetPage:page ? () => current() && page : undefined})
       if (!current()) return {error:'操作已过期，请重新核对当前状态。'}
@@ -497,6 +504,106 @@
         return {...result, ...actions.page(page)}
       return result
     }
+  }
+
+  // Codex is an additional controller of this editor, independent of the
+  // microphone. The grant never carries audio, page images or model keys.
+  function codexControls() {
+    const button = $('codexConnect')
+    button.disabled = !codex && (!valid() || useDesktop && !!call)
+    button.textContent = codex ? '断开 Codex' : '允许 Codex 调用'
+    button.classList.toggle('primary', !codex)
+    const label = panel.classList.contains('codex-only') ? '本机连接' : 'Codex 插件'
+    $('codexLabel').textContent = codex ? label + (codex.owner ? ' · 已授权' : ' · 连接中') : label
+    $('codexTips').hidden = !!pending || !panel.classList.contains('codex-only')
+    const conflict = '请先断开 CPM-o Desktop。'
+    if (!codex && useDesktop && call) $('codexLog').textContent = conflict
+    else if ($('codexLog').textContent === conflict) $('codexLog').textContent = ''
+    $('voiceShare').textContent = codex && call ? '同时共享给 Codex 和语音助手' :
+      codex || call ? '共享当前选区或光标' : '使用当前选区或光标'
+    $('voiceClose').title = codex && call ? '断开 Codex 并结束通话' :
+      codex ? '断开 Codex 并关闭面板' : useDesktop ? '撤销桌面授权并关闭' : '结束通话并关闭'
+  }
+  function codexView(only) {
+    panel.classList.toggle('codex-only', only)
+    $('voiceHeading').textContent = only ? 'Codex 插件' : '语音改稿'
+    $('voiceClose').setAttribute('aria-label', only ? '关闭 Codex 插件面板' : '关闭语音改稿')
+    controls()
+  }
+  $('codexShowVoice').onclick = () => codexView(false)
+
+  function interrupted() {
+    // Do not allow a delayed rewrite, navigation or Codex edit to take over
+    // after the user changed direction. Keep already visible diffs for review.
+    cancelWriting()
+    if (codex) {
+      codex.turn++
+      codex.context = null
+    }
+  }
+
+  function codexTool(session, name, args) {
+    if (session !== codex || !inProject() || document.querySelector('dialog[open]')) return stale
+    if (name === 'interrupt_voice') {
+      if (!call?.ready || useDesktop) return {error:'没有可打断的内置语音会话。'}
+      call.interrupt()
+      return {status:'已发出打断指令，通话仍在继续。'}
+    }
+    if (name === 'get_status') {
+      return {...actions.status(), page:preview.proofPage() || null,
+        voice:muted ? 'muted' : state || 'offline', selection:valid(),
+        review:pending ? '待用户确认' : writing ? '改稿中' : '空闲'}
+    }
+    if (name === 'read_selection') {
+      const content = actions.read()
+      if (content.error) return content
+      session.context ||= crypto.randomUUID().replaceAll('-', '')
+      return {...content, context:session.context}
+    }
+    if (name === 'propose_edit') {
+      if (!session.context || args.context !== session.context || !valid())
+        return {error:'共享选区或指令已变化，请重新读取并核对用户意图。'}
+      if (pending || writing) return {error:'已有修改在处理，请先在编辑器中完成或放弃。'}
+      const result = dispatch(actions, name, {replacement:args.replacement})
+      if (!result.error) {
+        pending.fromCodex = true
+        session.context = null
+        $('voiceReviewLabel').textContent = '核对 Codex 修改'
+      }
+      return result
+    }
+    return dispatch({...actions, build:page => actions.build(page, session)}, name, args)
+  }
+
+  $('codexConnect').onclick = () => {
+    if (codex) return codex.stop()
+    if (!inProject() || !valid() || (useDesktop && call)) return
+    const info = $('codexLog')
+    const connection = new window.DesktopBridge({
+      projectId:project.id, codex:true,
+      onState:value => {
+        if (codex !== connection) return
+        info.textContent = value === 'available' ? '已授权，可在 Codex 中使用 OpenCoconut 插件。' : '正在授权…'
+        controls()
+      },
+      onTool:(name, args) => codexTool(connection, name, args),
+      onTranscript:text => { if (codex === connection) info.textContent = text },
+      onEnd:reason => {
+        if (codex !== connection) return
+        codex = null
+        info.textContent = reason
+        controls()
+      }
+    })
+    codex = connection
+    connection.start()
+  }
+  window.workspaceTools.codex = () => {
+    window.openVoice()
+    codexView(!call)
+    $('codexPanel').open = true
+    $('codexPanel').scrollIntoView({block:'nearest'})
+    $('codexConnect').focus({preventScroll:true})
   }
 
   $('voiceStart').onclick = () => {
@@ -515,6 +622,7 @@
       tools, instructions,
       connect:(sdp, signal) => api('voiceConnect', {revision:model.revision,sdp}, null, signal),
       onState:next => { if (call === session && next !== state) { state = next; controls() } },
+      onInterrupt:interrupted,
       onProgress:text => { if (call === session) message(text) },
       onTranscript:text => {
         if (call !== session) return
@@ -548,11 +656,13 @@
   window.openVoice = (retarget = false) => {
     if (!project) return
     if (!panel.hidden) {
-      if (retarget && !call) share()
-      else if (retarget) message('点击「共享当前选区或光标」切换改稿位置。')
+      if (retarget) codexView(false)
+      if (retarget && !call && !codex) share()
+      else if (retarget) message('点击「' + $('voiceShare').textContent + '」切换改稿位置。')
       return
     }
     owner = project
+    codexView(false)
     panel.hidden = false
     document.body.classList.add('voice-open')
     $('voiceOpen').setAttribute('aria-expanded','true')
@@ -563,6 +673,9 @@
   window.closeVoice = () => {
     if (panel.hidden) return
     request++
+    codex?.stop()
+    $('codexPanel').open = false
+    $('codexLog').textContent = ''
     call?.stop()
     resetWriter()
     owner = config = null

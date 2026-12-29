@@ -276,6 +276,27 @@ Select text in the source or the PDF and click **✦ Skills**. Choose polishing,
 
 The app stores service, address and model name locally. A manually entered key lives only in the server process. Reenter it after quitting or switching providers or base URLs. Alternatively, save the target first, set `OPENCOCONUT_AI_KEY` and restart. The environment key stays bound to its initial provider and address. Clearing the key disables automatic loading.
 
+## Codex plugin
+
+The local MCP plugin connects Codex to a running OpenCoconut editor. It uses the editor’s shared selection, review workflow, build queue, PDF viewer and duplex interruption controls. Using the plugin alone requires no microphone or voice API key.
+
+**Install once.** With `python3` and a Codex CLI that supports `codex plugin`, run these commands from the OpenCoconut repository containing `.agents/plugins/marketplace.json`. See the [Codex plugin guide](https://developers.openai.com/codex/plugins/build/).
+
+```sh
+codex plugin marketplace add .
+codex plugin add opencoconut@opencoconut-local
+```
+
+1. Open a paper and select source text or place the insertion cursor. Choose **项目工具 → Codex 插件**, check the excerpt and click **允许 Codex 调用**.
+2. In a new Codex chat, try “Use OpenCoconut to polish the shared passage and preserve citations and equations.” Review the diff in OpenCoconut and click **确认应用** to apply.
+3. Ask “Use OpenCoconut to compile and show page 2.” To talk at the same time, click **显示语音**, configure a built-in voice service and start a call. Speak over the reply or ask Codex to interrupt it and return to page 1.
+
+**Scope.** Local processes with access to the same user’s grant file can call the tools. Shared text may reach Codex. The plugin sends no microphone audio, page images or voice credentials. Click **共享当前选区或光标** to change the shared target. Sharing again, editing the source or interrupting a reply invalidates earlier edit contexts. The tools provide no direct file writes or general desktop control.
+
+Click **断开 Codex** to keep talking without Codex. Closing the panel also ends the voice call. Only one external client, Codex or CPM-o Desktop, can connect at a time. To uninstall, run `codex plugin remove opencoconut@opencoconut-local`.
+
+**Test the integration.** With Playwright, Chromium and LaTeX set up, run `python3 tests/browser/codex_plugin.py --codex-cli`. It uses an isolated Codex profile, simulated voice events and a real two-page build without calling an online model.
+
 ## Voice editing
 
 ### Keep talking while the text assistant edits
@@ -293,7 +314,7 @@ Choose **CPM-o 内置双工** in **语音 → 设置** to use the [embedded CPM-
 - **ModelBest** uses a key with MiniCPM-o 5.5 access. Reloading the page or saving another provider clears the key from memory.
 - **自托管** connects to a self-hosted semantic-v5 WebSocket service. Start the service first and enter its endpoint. For example, a local worker might use `ws://127.0.0.1:8000/v1/realtime`. Enable **使用排队网关** only for gateways that emit `session.queue_done` before initialization. Remote endpoints require WSS. Use a trusted endpoint that accepts browser connections without custom authorization headers. Keep credentials out of URLs. The editor never forwards the ModelBest key to this endpoint.
 
-When you speak over the reply, the local audio thread lowers playback volume while the model decides whether to yield. Disable **插话时自动压低助手音量** if noise triggers it. Press **打断** to stop playback immediately and request listening on the next audio unit. Use **取消改稿** separately to cancel pending drafts.
+When you speak over the reply, the local audio thread lowers playback volume while the model decides whether to yield. Disable **插话时自动压低助手音量** if noise triggers it. Press **打断** to stop playback, discard outstanding drafts and request listening on the next audio unit. Visible suggestions remain available for review. Press **取消改稿** to cancel just the pending draft.
 
 **Local checks** require Playwright, Chromium and a working LaTeX setup. Run `python3 tests/browser/minicpm.py` to test attenuation with synthetic audio. Run `python3 tools/benchmark_duplex.py` to compare separate and combined tools. It edits page 16 of an 18-page sample, times tool dispatch through painting the new page, then checks the PDF text. Each mode has two warmups and eleven measured runs. No live microphone, model inference or network delay enters the measurements.
 

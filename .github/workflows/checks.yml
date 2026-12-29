@@ -51,3 +51,4 @@ jobs:
           python tests/browser/minicpm.py
           python tests/browser/desktop_bridge.py
           python tests/browser/desktop_bridge.py --foreground
+          python tests/browser/codex_plugin.py

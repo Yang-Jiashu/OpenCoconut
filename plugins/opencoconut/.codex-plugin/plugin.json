@@ -1,0 +1,21 @@
+{
+  "name": "opencoconut",
+  "version": "0.1.0",
+  "description": "Use OpenCoconut’s live LaTeX editor, PDF preview and duplex voice controls from Codex.",
+  "license": "MIT",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "OpenCoconut",
+    "shortDescription": "在 OpenCoconut 改稿、编译、翻页和打断语音。",
+    "category": "Productivity",
+    "brandColor": "#007A60",
+    "defaultPrompt": [
+      "润色我在 OpenCoconut 共享的段落，保留引用和公式，给我看差异。",
+      "编译当前论文并定位到 PDF 第 2 页。",
+      "打断 OpenCoconut 正在播放的回答。"
+    ],
+    "logo": "./assets/coconut.svg",
+    "composerIcon": "./assets/coconut.svg",
+    "websiteURL": "https://github.com/Yang-Jiashu/OpenCoconut"
+  }
+}

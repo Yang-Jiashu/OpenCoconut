@@ -113,6 +113,27 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.action('reply', requestId=request['id'], result={})
 
+    def test_codex_grant_has_a_separate_scope_and_requires_edit_context(self):
+        self.owner = self.action('openCodex')['owner']
+        grant = self.path.with_name('codex-bridge.json')
+        self.token = json.loads(grant.read_text())['token']
+        self.assertFalse(self.path.exists())
+        with self.assertRaises(ValueError):
+            self.action('open')
+        for name, args in [('interrupt_voice', {'source': 'system'}), ('go_to_line', {'line': True}),
+                           ('propose_edit', {'replacement': 'missing context'}),
+                           ('propose_edit', {'replacement': 'bad context', 'context': 'X' * 32})]:
+            self.assertIn('error', self.post(data=dict(name=name, args=args)))
+        for name, args in [('interrupt_voice', {}), ('go_to_line', {'line': 1}),
+                           ('propose_edit', {'replacement': 'valid', 'context': 'a' * 32})]:
+            self.assertTrue(bridge.valid(name, args, codex=True))
+            self.assertFalse(bridge.valid(name, args))
+        self.action('close')
+        self.assertFalse(grant.exists())
+        old = self.token
+        self.arm()
+        self.assertIn('error', self.post(**{'X-OpenCoconut-Bridge': old}))
+
     def test_expiry(self):
         self.arm()
         with patch.object(bridge, '_WAIT', 0.02), patch.object(bridge, '_POLL', 0.02):

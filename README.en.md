@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>Download</strong></a> ·
   <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut"><strong>VS Code extension</strong></a> ·
+  <a href="docs/guide.en.md#codex-plugin"><strong>Codex plugin</strong></a> ·
   <a href="docs/guide.en.md">User guide</a> ·
   <a href="README.md">简体中文</a>
 </p>

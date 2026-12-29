@@ -55,6 +55,7 @@
   <hr>
   <button role="menuitem" data-tool="zotero"><svg viewBox="0 0 24 24"><path d="M3 4h8v16H3zM6 8h2M13 5l5-1 4 15-5 1z"/></svg>Zotero 文献同步</button>
   <button role="menuitem" data-tool="git"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8M18 9q0 5-6 5t-6 3"/></svg>GitHub 双向同步</button>
+  <button role="menuitem" data-tool="codex"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m8 9 3 3-3 3m5 0h4"/></svg>Codex 插件</button>
   <button role="menuitem" data-tool="aiSettings"><svg viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>模型设置</button>
   <button role="menuitem" data-tool="acceleration" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0H4ZM12 14l5-6M5 11h2M12 5v2M17 11h2"/><circle cx="12" cy="14" r="1.5"/></svg>本机加速</button>
   <hr>
@@ -156,7 +157,7 @@
 <aside id="voicePanel" aria-labelledby="voiceHeading" hidden>
   <div class="voiceBar">
     <strong id="voiceHeading">语音改稿</strong><i></i>
-    <button id="voiceSettingsOpen">设置</button><button id="voiceClose" aria-label="关闭语音改稿" title="结束通话并关闭">×</button>
+    <button id="codexShowVoice">显示语音</button><button id="voiceSettingsOpen">设置</button><button id="voiceClose" aria-label="关闭语音改稿" title="结束通话并关闭">×</button>
   </div>
   <div id="voiceCall">
     <div id="voiceStatus" role="status">未连接</div>
@@ -188,15 +189,27 @@
         <div class="row"><button id="voiceCancelPage">取消</button><button id="voiceSendPage" class="primary">发送本页</button></div>
       </div>
     </div>
+    <details id="codexPanel">
+      <summary id="codexLabel">Codex 插件</summary>
+      <p>允许本机插件读取上方共享选区、提议改稿、编译、定位源码和 PDF、打断语音。选区可发送给 Codex，写入仍需你确认。</p>
+      <p>可与内置语音同时使用。授权不会打开麦克风。</p>
+      <button id="codexConnect" class="primary" disabled>允许 Codex 调用</button>
+      <div id="codexLog" role="status"></div>
+    </details>
     <div id="voiceMessage" role="status"></div>
     <div id="voiceProposal" hidden>
-      <b>核对修改</b>
+      <b id="voiceReviewLabel">核对修改</b>
       <div id="voiceDiff" aria-label="建议改动"></div>
       <label for="voiceReplacement">建议稿 · 可编辑</label>
       <textarea id="voiceReplacement" maxlength="12000" spellcheck="false" dir="auto"></textarea>
       <div class="row"><button id="voiceDiscard">放弃</button><i></i><button class="primary" id="voiceApply">确认应用</button></div>
     </div>
     <div id="voiceReply" dir="auto" hidden></div>
+    <div id="codexTips"><b>在 Codex 中试试</b>
+      <p>“用 OpenCoconut 润色共享选段，保留公式和引用。”</p>
+      <p>“编译并跳到第 2 页。”</p>
+      <p>“打断语音回答，翻回第 1 页。”</p>
+    </div>
     <div id="voiceExamples"><b>试着说</b>
       <p>“把选中这段缩短三分之一，保留引用。”</p>
       <p>“在光标处写一个交叉熵公式。”</p>

@@ -51,7 +51,8 @@ def _publish(path, token, port):
 
 
 class _Session:
-    def __init__(self, path, port, project):
+    def __init__(self, path, port, project, codex=False):
+        self.codex = codex
         self.path = path
         self.project = project
         self.owner = secrets.token_urlsafe(32)
@@ -98,10 +99,12 @@ def editor(state, port, data):
     command = data.get('command')
     with _lock:
         session = _current()
-        if command == 'open':
+        if command in ('open', 'openCodex'):
             if session:
                 raise ValueError('已有窗口正在共享，请先断开。')
-            _active = _Session(state / 'desktop-bridge.json', port, data['id'])
+            codex = command == 'openCodex'
+            path = state / ('codex-bridge.json' if codex else 'desktop-bridge.json')
+            _active = _Session(path, port, data['id'], codex)
             return dict(owner=_active.owner)
         if not session or session.project != data['id'] or session.owner != data.get('owner'):
             raise ValueError('桌面连接已失效。')
@@ -138,9 +141,20 @@ def editor(state, port, data):
         raise ValueError('桌面连接已失效。')
 
 
-def valid(name, args):
-    if not isinstance(args, dict):
+def valid(name, args, *, codex=False):
+    if not isinstance(name, str) or not isinstance(args, dict):
         return False
+    if codex:
+        if name == 'go_to_line':
+            return set(args) == {'line'} and type(args['line']) is int and 0 < args['line'] < 2**53
+        if name == 'interrupt_voice':
+            return not args
+        if name == 'propose_edit':
+            context = args.get('context')
+            if (not isinstance(context, str) or len(context) != 32
+                    or any(c not in '0123456789abcdef' for c in context)):
+                return False
+            args = {k: v for k, v in args.items() if k != 'context'}
     if name == 'propose_edit' and set(args) == {'replacement'}:
         text = args['replacement']
         return isinstance(text, str) and len(text) <= 12000 and text.strip() != '' and '\0' not in text
@@ -161,7 +175,7 @@ def call(token, data, peer=None):
         session = _current()
         if not session or not token.isascii() or not secrets.compare_digest(session.token, token):
             raise ValueError('未授权的桌面连接。')
-        if not isinstance(data, dict) or set(data) != {'name', 'args'} or not valid(**data):
+        if not isinstance(data, dict) or set(data) != {'name', 'args'} or not valid(**data, codex=session.codex):
             raise ValueError('无效的工具或参数。')
         if len(session.jobs) >= _LIMIT:
             raise ValueError('工具队列已满。')

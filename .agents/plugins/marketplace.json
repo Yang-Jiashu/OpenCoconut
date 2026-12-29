@@ -1,0 +1,10 @@
+{
+  "name": "opencoconut-local",
+  "interface": { "displayName": "OpenCoconut" },
+  "plugins": [{
+    "name": "opencoconut",
+    "source": { "source": "local", "path": "./plugins/opencoconut" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+    "category": "Productivity"
+  }]
+}

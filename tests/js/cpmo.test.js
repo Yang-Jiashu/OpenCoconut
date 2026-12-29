@@ -148,6 +148,43 @@ test('a late tool completion from an interrupted reply cannot start a writer', a
   assert.deepEqual(calls,['next'])
 })
 
+test('manual interruption before first audio suppresses a delayed answer', async t => {
+  const {client, connect, receive, played} = setup(t)
+  await connect()
+  receive('response.think.begin', {})
+  assert.equal(client.thinking, true)
+  client.interrupt()
+  receive('response.spoken.delta', {audio:'late'})
+  receive('response.spoken.end', {reason:'listen'})
+  receive('response.spoken.delta', {audio:'new'})
+  assert.deepEqual(played, ['stop', ['new', 24000]])
+})
+
+test('a server yield during speech retires both partial calls and late results', async t => {
+  let interrupted = 0, calls = 0
+  const {client, connect, receive, sent, played} = setup(t, {
+    onInterrupt:() => interrupted++,
+    onTool:async () => { calls++; await next(); return {text:'selection'} }
+  })
+  await connect()
+  const done = id => receive('response.tool_call.done', {
+    tool_call_id:id, call:{name:'read_selection', arguments:'{}'}
+  })
+  receive('response.spoken.delta', {audio:'speech'})
+  receive('response.tool_call.begin', {tool_call_id:'partial'})
+  done('running')
+  receive('response.spoken.end', {reason:'listen'})
+  receive('response.spoken.end', {reason:'listen'})
+  done('partial')
+  done('new')
+  await next()
+  assert.equal(interrupted, 1)
+  assert.equal(client.turn, 1)
+  assert.equal(played.at(-1), 'stop')
+  assert.equal(calls, 2)
+  assert.deepEqual(sent.filter(e => e.type === 'input.tool_result').map(e => e.tool_call_id), ['new'])
+})
+
 test('bounded backpressure and ACK timeout release capture, playback and socket', async t => {
   const {client, connect, ended, timers} = setup(t)
   await connect()

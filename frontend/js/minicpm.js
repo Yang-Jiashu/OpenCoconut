@@ -218,7 +218,7 @@
           // "listen" yields to the user. A normal turn end lets queued audio
           // finish playing. slot_eos and tts_pad are not turn boundaries.
           if (e.reason === 'listen' || e.reason === 'turn_eos') {
-            if (e.reason === 'listen' && this.inReply) this.audio.interrupt()
+            if (e.reason === 'listen' && this.inReply) this.invalidateTurn()
             if (!this.skipping && e.reason === 'turn_eos' && typeof e.full_text === 'string' && e.full_text)
               this.options.onTranscript(e.full_text.slice(0,6000))
             this.transcript = ''
@@ -289,15 +289,22 @@
       this.muted = !!value
       this.audio?.mute(this.muted)
     }
+    invalidateTurn() {
+      this.turn++
+      for (const [id,status] of this.calls)
+        if (status === 'collecting' || status === 'running') this.mark(id,'aborted')
+      this.inReply = this.thinking = false
+      this.transcript = ''
+      this.audio.interrupt()
+      this.options.onInterrupt?.()
+      this.state()
+    }
     interrupt() {
       if (!this.ready) return
-      this.turn++
-      for (const [id,status] of this.calls) if (status === 'collecting') this.mark(id,'aborted')
       this.forceListen = true
-      this.skipping = this.skipping || !!this.inReply
-      this.inReply = this.thinking = false
-      this.audio.interrupt()
-      this.state()
+      // A spoken delta can arrive after the user cuts off a thinking turn.
+      this.skipping = this.skipping || !!this.inReply || !!this.thinking
+      this.invalidateTurn()
     }
     stop() { this.finish('') }
     finish(message) {
