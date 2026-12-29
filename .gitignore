@@ -30,3 +30,6 @@ output/playwright/
 !templates/**/*.bib
 !tools/benchmark.tex
 !tools/demo/sample.tex
+
+/dist/
+*.vsix

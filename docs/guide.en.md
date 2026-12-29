@@ -326,3 +326,13 @@ Calls send microphone audio and approved content to the selected service. API ch
 [Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 tools/sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test` for the frontend tests.
 
 OpenCoconut is an independent project with no affiliation to Overleaf. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.
+
+## Version updates
+
+Extract the OpenCoconut ZIP from [GitHub Releases](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) into a writable folder. Older copies without an updater need this one-time upgrade. Keep the existing project directory.
+
+Open **版本与更新** at the bottom of the library. ZIP installations check the public GitHub release metadata at startup at most once per 24 hours. Select manual checks or automatic downloads if preferred. The installer verifies the GitHub asset SHA-256 and packaged version, then prepares dependencies in a separate folder. Fully quit the app or stop the local service and relaunch to activate the update. A failed download leaves the running version intact.
+
+Updates cover the editor and compiler service. To upgrade a native wrapper or launcher, extract a fresh ZIP when indicated in release notes. For recovery, run `python3 run.py --original` or `py -3 run.py --original` on Windows. To stay on the original version, quit and rename `.opencoconut/current` in the installation directory to `current.bak`. Leave manuscript folders untouched.
+
+Git clones default to manual checks. Save local changes before running `git pull --ff-only` in the source repository. The [VS Code extension](../vscode/README.md) checks for releases separately and asks before installing a new VSIX.

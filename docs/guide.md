@@ -306,3 +306,19 @@ python3 -X utf8 tools/benchmark.py --pages 20 --runs 7 --replay
 欢迎[补充会议条目、模板和 Skills](../CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。用 Node.js 运行 `node --test` 验证前端。Windows 可用 `py -3` 替代 `python3`。
 
 独立项目，与 Overleaf 无隶属关系，不连接 Overleaf 云端项目。应用代码采用 [MIT](../LICENSE) 许可。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。
+
+## 版本更新
+
+从 [GitHub Releases](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) 下载名称以 OpenCoconut 开头的 ZIP，完整解压到可写文件夹。以前没有「版本与更新」的安装需要首次换用这个包，保留原项目目录即可。
+
+主页底部的「版本与更新」显示当前版本。默认在启动时检查稳定版，每 24 小时最多一次。检查仅向 GitHub 请求公开发布信息。可改成仅手动检查，也可选择自动下载。点击「下载更新」后，等显示已准备好，再完全退出应用或停止本地服务，重新打开即可。无需卸载。检查和下载失败时可继续使用当前版本。
+
+安装器核对 GitHub 提供的 SHA-256 和包内版本，准备好依赖后才切换启动目录。旧版文件、论文和设置保留。更新的是编辑器和编译服务。若发行说明要求升级原生窗口或启动器，请另存新版 ZIP 并从新目录启动。
+
+如遇启动异常，在原始解压目录运行 `python3 run.py --original`，Windows 用 `py -3 run.py --original`。要恢复原始版本，可退出后把解压目录下的 `.opencoconut/current` 改名为 `current.bak`。请勿改动论文文件夹下的同名目录。Git 克隆默认仅手动检查，请先保存自己的修改，然后在源码仓库用 `git pull --ff-only` 更新。
+
+### VS Code 插件
+
+下载同一发行版的 .vsix 文件，打开 VS Code 的「扩展 → … → 从 VSIX 安装」。打开可信的本地项目，在主文件按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter**。保存后自动编译，出错时保留上一版预览，在「问题」面板点错误可跳回源码。子文件可在开头写 `% !TeX root = ../main.tex` 指定主文件。
+
+插件激活时每天检查一次正式版，确认后才安装。可关闭 `opencoconut.checkUpdates`，或运行 `OpenCoconut: Check for Extension Updates` 手动检查。项目管理、语音和 AI 改稿仍在桌面版使用。

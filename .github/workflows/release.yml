@@ -1,0 +1,53 @@
+name: Publish stable packages
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate release and build ZIP and VSIX
+        run: |
+          set -eu
+          node --test tests/js/vscode.test.js
+          python3 -m unittest tests.python.test_updates
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/vsce" @vscode/vsce@4.1.1
+          python3 tools/package_release.py --tag "$GITHUB_REF_NAME" --vsce "$RUNNER_TEMP/vsce/node_modules/.bin/vsce"
+          cd dist
+          sha256sum --check SHA256SUMS
+          unzip -tq ./*.zip
+          unzip -tq ./*.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distribution
+          path: dist/
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "OpenCoconut $GITHUB_REF_NAME" \
+            --notes "桌面版请下载 OpenCoconut-*.zip，解压后按 README 启动。VS Code 用户请下载 .vsix，选择「从 VSIX 安装」。两种方式均需 Python 3.9+，首次启动和编译需联网。更新入口在主页底部或 VS Code 命令面板。 [使用指南](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide.md)" \
+            ./*.zip ./*.vsix SHA256SUMS

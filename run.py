@@ -1,23 +1,11 @@
-"""Cross-platform entry point. No third-party Python dependencies."""
-import argparse
+"""Stable launcher. The selected payload supplies the CLI and all app code."""
 import sys
 
 if __name__ == '__main__':
     if sys.version_info < (3, 9):
         sys.exit('Please install Python 3.9 or newer.')
-    args = argparse.ArgumentParser(description='OpenCoconut local LaTeX editor')
-    args.add_argument('--setup-only', action='store_true', help='install and verify dependencies, then exit')
-    args.add_argument('--no-browser', action='store_true', help='print the localhost URL without opening it')
-    options = args.parse_args()
-    from backend import bootstrap, font_warmup
-    try:
-        bootstrap.ensure()
-    except Exception as error:
-        sys.exit(f'Setup failed: {error}\nSee docs/guide.md or docs/guide.en.md for troubleshooting.')
-    font_warmup.start(setup=options.setup_only)
-    if not options.setup_only:
-        from backend import server
-        try:
-            server.serve(open_browser=not options.no_browser)
-        except KeyboardInterrupt:
-            pass
+    import launcher
+    root = launcher.ROOT if '--original' in sys.argv else launcher.active(launcher.ROOT)
+    sys.path.insert(0, str(root))
+    from backend.cli import main
+    main()

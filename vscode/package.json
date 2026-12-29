@@ -1,0 +1,40 @@
+{
+  "name": "opencoconut",
+  "displayName": "OpenCoconut",
+  "publisher": "Yang-Jiashu",
+  "version": "0.1.0",
+  "description": "Compile LaTeX with OpenCoconut, preview the PDF beside the source and navigate errors.",
+  "license": "MIT",
+  "engines": { "vscode": "^1.96.0" },
+  "repository": { "type": "git", "url": "https://github.com/Yang-Jiashu/OpenCoconut.git" },
+  "categories": ["Other"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:latex", "onLanguage:tex"],
+  "contributes": {
+    "commands": [
+      { "command": "opencoconut.preview", "title": "OpenCoconut: Compile and Preview PDF", "icon": "$(open-preview)" },
+      { "command": "opencoconut.rebuild", "title": "OpenCoconut: Rebuild from Scratch" },
+      { "command": "opencoconut.export", "title": "OpenCoconut: Save PDF As..." },
+      { "command": "opencoconut.update", "title": "OpenCoconut: Check for Extension Updates" }
+    ],
+    "menus": { "editor/title": [
+      { "command": "opencoconut.preview", "when": "resourceExtname == .tex && isWorkspaceTrusted", "group": "navigation" }
+    ] },
+    "keybindings": [
+      { "command": "opencoconut.preview", "key": "ctrl+alt+enter", "mac": "cmd+alt+enter", "when": "editorTextFocus && resourceExtname == .tex && isWorkspaceTrusted" }
+    ],
+    "configuration": {
+      "title": "OpenCoconut",
+      "properties": {
+        "opencoconut.buildOnSave": { "type": "boolean", "default": true, "description": "Recompile the active preview on project saves." },
+        "opencoconut.checkUpdates": { "type": "boolean", "scope": "application", "default": true, "description": "Check GitHub Releases once daily when active. Installation requires confirmation." },
+        "opencoconut.python": { "type": "string", "scope": "machine", "default": "", "description": "Absolute path to a Python 3.9+ executable. Leave empty to detect." }
+      }
+    }
+  }
+}

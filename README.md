@@ -12,7 +12,7 @@
 
 ## 快速启动
 
-安装 [Python 3.9+](https://www.python.org/downloads/)，[下载源码 ZIP](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip) 并解压。首次启动和编译需联网下载依赖。
+安装 [Python 3.9+](https://www.python.org/downloads/)，[下载正式版 OpenCoconut ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) 并解压。首次启动和编译需联网下载依赖。
 
 | 系统 | 在解压目录启动 |
 | --- | --- |
@@ -21,6 +21,10 @@
 | Linux | 运行 `sh start.sh` |
 
 浏览器模式会自动打开本机页面，保留终端，按 **Ctrl+C** 退出。[启动帮助](docs/guide.md#快速启动)
+
+**版本更新**　ZIP 版每天检查一次正式版。主页底部「版本与更新」可开启自动下载，重启生效。[更新说明](docs/guide.md#版本更新)
+
+**VS Code**　在[正式版页面](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)下载 .vsix，选择「扩展 → … → 从 VSIX 安装」。打开 .tex 后按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter** 编译并排预览。[插件说明](vscode/README.md)
 
 ## 开始写作
 

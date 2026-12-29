@@ -70,6 +70,7 @@
     </div>
     <button id="reloadCatalog" hidden>刷新本地资源</button>
   </div>
+  <button id="updateNotice" hidden></button>
   <div id="homeNotice" role="status" hidden></div>
   <div id="projectArea">
     <div class="filterRow">
@@ -93,8 +94,22 @@
   <div id="skillTitle" class="homeSection"><h2>写作 Skills</h2><button data-tab="skills">全部 Skills →</button></div>
   <div id="skills" class="resourceGrid"></div>
 
-  <div class="homeFoot"><span>资源随开源项目维护</span><a href="https://github.com/Yang-Jiashu/OpenCoconut/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">贡献模板、Skills 或会议更新 ↗</a></div>
+  <div class="homeFoot"><button id="version" aria-haspopup="dialog">版本与更新</button><a href="https://github.com/Yang-Jiashu/OpenCoconut/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">贡献模板、Skills 或会议更新 ↗</a></div>
 </div>
+<dialog id="updatesDialog" aria-labelledby="updatesTitle">
+  <nav><strong id="updatesTitle">版本与更新</strong><i></i><button data-close>关闭</button></nav>
+  <p id="updateStatus" role="status"></p>
+  <label for="updateMode">启动时检查 GitHub 正式版</label>
+  <select id="updateMode">
+    <option value="notify">每天检查，有新版本时提醒</option>
+    <option value="auto">每天检查并下载，重启后自动切换</option>
+    <option value="off">仅手动检查</option>
+  </select>
+  <p id="updateHint"></p>
+  <div class="row"><a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest" target="_blank" rel="noopener noreferrer">更新记录 ↗</a><i></i>
+    <button id="checkUpdate">检查更新</button><button id="installUpdate" class="primary" hidden>下载更新</button>
+  </div>
+</dialog>
 <dialog id="projectDialog">
   <form id="nameForm">
     <nav><strong id="nameHeading">新建项目</strong><i></i><button type="button" data-close aria-label="关闭">×</button></nav>
@@ -365,4 +380,5 @@
 <script src="cpmo-core.js"></script><script src="mini-audio.js"></script><script src="minicpm.js"></script>
 <script src="desktop-bridge.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice.js"></script>
+<script src="updates.js"></script>
 </body></html>

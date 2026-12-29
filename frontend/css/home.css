@@ -137,3 +137,9 @@ body.is-editor header>i{display:none}
 .venueActions .waiting{font-size:12px;color:#6f7e89}
 .venueActions button{padding:5px 10px;font-size:12px}
 #venues .emptyRow{grid-column:1/-1}
+#version{color:var(--accent);border:0;background:none;font-size:13px;padding:4px 0}
+#updateNotice{background:#e2f8f0;border-color:#a1dbc7;color:#10634e;white-space:normal;margin-bottom:16px;text-align:left}
+#updatesDialog{width:460px}
+#updatesDialog p{line-height:1.55;overflow-wrap:anywhere}
+#updateHint{color:var(--muted);font-size:13px}
+#updatesDialog .row{flex-wrap:wrap}

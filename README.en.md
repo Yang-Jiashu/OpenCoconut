@@ -12,7 +12,7 @@
 
 ## Quick start
 
-Install [Python 3.9+](https://www.python.org/downloads/), [download the source ZIP](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip) and extract it. The first launch and build need internet access to download dependencies.
+Install [Python 3.9+](https://www.python.org/downloads/), [download the OpenCoconut release ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) and extract it. The first launch and build need internet access to download dependencies.
 
 | System | Launch from the extracted folder |
 | --- | --- |
@@ -21,6 +21,10 @@ Install [Python 3.9+](https://www.python.org/downloads/), [download the source Z
 | Linux | Run `sh start.sh` |
 
 In browser mode, keep the terminal open. Press **Ctrl+C** to exit. [Launch help](docs/guide.en.md#quick-start)
+
+**Updates** run a daily stable release check on ZIP installations. Open **版本与更新** at the bottom of the library to enable automatic downloads for the next launch. [Update guide](docs/guide.en.md#version-updates)
+
+**VS Code** users can download the .vsix from [Releases](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) and choose **Extensions → … → Install from VSIX…**. Open a .tex file and press **⌘⌥Enter** or **Ctrl+Alt+Enter** for a side-by-side preview. [Extension guide](vscode/README.md)
 
 ## Start writing
 
