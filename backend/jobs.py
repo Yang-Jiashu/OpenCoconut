@@ -14,13 +14,20 @@ class Cancelled(ValueError):
     """A newer edit or build superseded this request."""
 
 
-def _communicate(child, timeout):
+def _communicate(child, timeout, body=None):
     # POSIX wait(timeout) can sleep up to 50 ms past the child's exit.
-    # Logs go straight to disk, so we can block in waitpid and only wake
-    # a watchdog at the deadline. Keep normal pipe I/O and Windows waits.
+    # Use a deadline watchdog for disk logs and parked stdin-only passes.
+    # Keep communicate's multiplexing for output pipes and Windows waits.
+    payload = {} if body is None else {'input': body}
     if (os.name != 'posix' or timeout is None or timeout <= 0
-            or any(stream is not None for stream in (child.stdin, child.stdout, child.stderr))):
-        return child.communicate(timeout=timeout)
+            or child.stdout is not None or child.stderr is not None
+            or (child.stdin is not None and body is None)):
+        return child.communicate(timeout=timeout, **payload)
+
+    if child.stdin is not None:
+        # The preamble writer parks a nonblocking pipe. communicate() with
+        # no timeout uses one blocking write and waitpid for this case.
+        os.set_blocking(child.stdin.fileno(), True)
 
     expired = False
 
@@ -34,7 +41,7 @@ def _communicate(child, timeout):
     timer = threading.Timer(timeout, expire)
     timer.start()
     try:
-        result = child.communicate()
+        result = child.communicate(**payload)
     finally:
         timer.cancel()
         timer.join()
@@ -90,10 +97,7 @@ class Job:
                 self._process = child
                 # A save may have landed during Popen or before adoption.
                 self.check()
-            if body is None:
-                result = _communicate(child, timeout)
-            else:
-                result = child.communicate(input=body, timeout=timeout)
+            result = _communicate(child, timeout, body)
         except BaseException:
             child.kill()
             child.wait()

@@ -15,7 +15,9 @@ from contextlib import suppress
 from pathlib import Path
 
 _IDLE_SECONDS = 20
+_RAPID_SECONDS = 0.9
 _MAX_SOURCE = 2 * 1024 * 1024
+_MAX_PREFIX = 256 * 1024
 _BEGIN = re.compile(rb'(?m)^[ \t]*\\begin\{document\}')
 _UNSAFE = re.compile(rb'filemoddate|filesize|filedump|mdfivesum|elapsedtime|randomseed|'
                      rb'uniformdeviate|normaldeviate|\\(?:openin|readline|catcode|'
@@ -92,7 +94,7 @@ atexit.register(clear)
 
 
 class _Pass:
-    timer = child = None
+    timer = child = writer = None
 
     def __init__(self, main, info, overlay, prefix, source):
         self.main = main
@@ -121,6 +123,36 @@ class _Pass:
         fd = self.child.stdin.fileno()
         os.set_blocking(fd, False)
         self.tail = data[os.write(fd, data):]
+        if self.tail:
+            # The pipe can hold less than a single chapter. Continue feeding
+            # at most one bounded prefix while the engine is reading it.
+            self.stop = threading.Event()
+            writer = threading.Thread(target=self._feed, args=(fd,), daemon=True)
+            writer.start()
+            self.writer = writer
+
+    def _feed(self, fd):
+        deadline = time.monotonic() + 3
+        pending = memoryview(self.tail)
+        try:
+            while pending and not self.stop.is_set() and time.monotonic() < deadline:
+                try:
+                    pending = pending[os.write(fd, pending):]
+                except BlockingIOError:
+                    self.stop.wait(0.025)
+                except OSError:
+                    break
+        finally:
+            self.tail = bytes(pending)
+
+    def stop_feeding(self):
+        if self.writer:
+            self.stop.set()
+            self.writer.join()
+            self.writer = None
+
+    def arm(self):
+        self.ready_at = time.monotonic()
         self.timer = threading.Timer(_IDLE_SECONDS, _expire, (self,))
         self.timer.daemon = True
         self.timer.start()
@@ -134,6 +166,7 @@ class _Pass:
                 and _other_files(overlay, Path(main.name)) == self.overlay)
 
     def close(self):
+        self.stop_feeding()
         if self.timer:
             self.timer.cancel()
             self.timer = None
@@ -160,14 +193,13 @@ def _prefix(source, edit_line):
     if type(edit_line) is int and 1 < edit_line <= 65536:
         end = source.find(br'\end{document}', stop)
         if end > stop:
-            lines = source[:min(65534, end)].split(b'\n', edit_line - 1)
+            lines = source[:min(_MAX_PREFIX, end)].split(b'\n', edit_line - 1)
             stop = max(stop, sum(len(line) + 1 for line in lines[:-1]))
     return source[:stop]
 
 
-def start(main, info, overlay, stage, edit_line=None):
-    """Called under the build lock. Never block the response on TeX input."""
-    global _idle
+def prepare(main, info, overlay, stage, edit_line=None):
+    """Create an isolated candidate. It cannot serve requests until published."""
     if (os.name != 'posix' or os.environ.get('OPENCOCONUT_PREAMBLE') == '0'
             or (os.cpu_count() or 1) < 4 or not info.graph or not info.comparable
             or info.strict or info.minute != int(time.time() // 60)
@@ -186,16 +218,33 @@ def start(main, info, overlay, stage, edit_line=None):
         prefix = _prefix(source, edit_line)
         if not prefix:
             return
-        with _lock:
-            if _idle:
-                _idle.close()
-                _idle = None
-            worker = _Pass(main, info, overlay, prefix, source)
-            worker.start(stage)
-            _idle = worker
+        worker = _Pass(main, info, overlay, prefix, source)
+        worker.start(stage)
+        return worker
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         if worker:
             worker.close()
+
+
+def publish(worker, info):
+    """The build lock serializes publishers. Expiry starts only at handoff."""
+    global _idle
+    if not worker:
+        return
+    with _lock:
+        if _idle:
+            _idle.close()
+            _idle = None
+        try:
+            worker.info = info
+            worker.arm()
+            _idle = worker
+        except RuntimeError:
+            worker.close()
+
+
+def start(main, info, overlay, stage, edit_line=None):
+    publish(prepare(main, info, overlay, stage, edit_line), info)
 
 
 def covers(main, previous, stamp, overlay, source):
@@ -214,7 +263,7 @@ def _release(worker):
     worker.close()
 
 
-def take(main, previous, stamp, overlay, job, stack):
+def take(main, previous, stamp, overlay, job, stack, on_match=None):
     """Finish with the *current* body. The caller still verifies every auxiliary."""
     global _idle, _consuming
     with _lock:
@@ -230,11 +279,18 @@ def take(main, previous, stamp, overlay, job, stack):
                 or br'\endinput' in data or _sensitive(main, data)
                 or worker.loads != _LOADS.findall(data)):
             return
+        # Stop the nonblocking writer before Job.finish switches the same
+        # descriptor to blocking mode. Send the unsent suffix exactly once.
+        worker.stop_feeding()
         body = worker.tail + data[len(worker.prefix):]
         if not body:
             return
         with _lock:
             _consuming = previous
+        # After a writing pause the next pass can use idle time instead of
+        # competing with the PDF that the user is currently waiting for.
+        if on_match and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
+            on_match()
         if job.finish(worker.child, body, timeout=5) == 0:
             result = worker.cwd, worker.out, worker.deps
             stack.callback(_release, worker)

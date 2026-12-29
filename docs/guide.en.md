@@ -55,16 +55,29 @@ Open **文件大纲** below the file tree to jump between sections in the curren
 
 ### Repeated body edits
 
-On macOS and Linux with at least four logical cores and pipe support, OpenCoconut can typeset up to the previous edit in the main file during idle time. Eligible BibTeX projects have stable auxiliary files and at least 16 KiB of TeX sources. The next build checks the prefix, all other project inputs and temporary overrides before continuing. It still checks references and bibliography output. Earlier edits, new images and edits to separate chapters typically use the regular build path.
+On macOS and Linux with at least four logical cores and pipe support, OpenCoconut can typeset up to 256 KiB before the previous edit in the main file. Eligible BibTeX projects have stable auxiliary files and at least 16 KiB of TeX sources. During rapid edits, the next pass can start processing this prefix while the current build finishes. After a longer pause, preparation waits until the current build ends.
 
-One extra engine may use CPU and memory for up to 20 seconds while idle. Set `OPENCOCONUT_PREAMBLE=0` before launch to disable it. Windows uses regular incremental builds. Faster lossless compression can slightly increase PDF size on projects with large images. Shift-click the build button to bypass these optimizations.
+Reuse requires matching source bytes, other inputs, temporary overrides and all auxiliary files. Earlier edits or changes to references or figures may require a regular build. One extra engine may use CPU and memory and expires after 20 idle seconds. Set `OPENCOCONUT_PREAMBLE=0` before launch to disable it. Windows uses regular incremental builds. Faster lossless compression can slightly increase PDF size on projects with large images. Shift-click the build button to bypass these optimizations.
 
-**Measurement**　On an Apple M5 with Chromium 149, Tectonic 0.17.0 and cached packages, we edited first-page body text seven times in a 26-page Gemma 3 demo. Median time from clicking Build until the first page of the new full PDF was painted dropped from 1,970 ms at `f806fce` to 770 ms. Each edit followed an untimed 1.2-second pause available for preparation. In a second set of seven edits with no added pause between revisions, the median dropped from 1,975 ms to 1,489 ms. Importing projects and editing the preamble have different costs.
+With auto-build enabled, accepting a voice or AI suggestion, pasting, inserting a figure or a citation from the search dialog, and replacing all matches schedule a build after about 16 ms. Continuous typing still waits for a pause.
 
-With Playwright and Chromium installed, run the following against a trusted archive. Replace the phrase after `--before` with unique first-page prose in the main source. The tool uses a temporary copy and checks each new revision on screen. Pass `--pause-ms 0` to omit the pause.
+**Time to display the first page of the new full PDF**. We compared the build logic in `1e54b07` with this update on an Apple M5, Chromium 149 and Tectonic 0.17.0 with cached packages. Each cell reports the median of 21 edits across three runs of seven. [Measurements in CSV](benchmarks/edit-latency.csv)
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| 20-page benchmark, automatic build on acceptance | 586 ms | 389 ms |
+| 26-page Gemma 3 demo, automatic build on acceptance | 1,475 ms | 959 ms |
+| Same 26-page report, consecutive manual builds | 1,475 ms | 1,042 ms |
+| Same 26-page report, manual builds with a 1.2 s pause before each edit | 787 ms | 753 ms |
+| 20-page benchmark, consecutive manual builds | 356 ms | 356 ms |
+
+Automatic timing starts at a simulated voice edit and includes the save and scheduling delay. No model is called. Manual timing starts at the build click. Both timers stop after the first page of the new full PDF paints. The script then checks the revision text. There is no added pause except where shown. Imports, first builds and pre-edit pauses are excluded. Individual runs vary. One consecutive manual build of the 26-page report still took 1,720 ms after optimization.
+
+With Playwright and Chromium installed, run the following against a trusted archive. Replace the phrase after `--before` with unique first-page prose in the main source. The tool uses a temporary copy. Omit `--auto` for manual builds or use `--pause-ms 1200` to pause for 1.2 seconds before each edit.
 
 ```sh
-python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present the newest"
+python3 tools/benchmark_ui.py --auto
+python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present the newest" --auto --pause-ms 0
 ```
 
 ### Previous build measurements

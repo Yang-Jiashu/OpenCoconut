@@ -419,6 +419,44 @@ test('undo and redo request replay promptly, while the auto toggle still wins', 
   assert.equal(e.builds.length, 2)
 })
 
+test('confirmed edits save and compile promptly even in a long paper with an active instant preview', async () => {
+  for (const origin of ['ai', 'voice-edit', 'paste', 'citation', 'figure', 'replaceAll']) {
+    const e = editor()
+    e.preview.numPages = 45
+    e.preview.instant = {change(){ e.ui.instant.hidden = false }, clear(){}}
+    e.edit('typing')
+    await e.tick(50)
+    e.edit('intermediate', origin)
+    e.edit('confirmed', origin)
+    await e.tick(15)
+    assert.equal(e.builds.length, 0)
+    await e.tick(1)
+    assert.deepEqual(e.saves().map(r => r.text), ['confirmed'])
+    assert.deepEqual(e.builds.map(r => r.time), [66])
+    e.builds[0].finish('new')
+    await e.tick(500)
+    assert.equal(e.saves().length, 1)
+    assert.equal(e.builds.length, 1)
+  }
+})
+
+test('typing again or disabling auto cancels a confirmed edit timer without losing the save', async () => {
+  const e = editor()
+  e.edit('proposed', 'voice-edit')
+  await e.tick(8)
+  e.edit('revised')
+  await e.tick(199)
+  assert.equal(e.builds.length, 0)
+  await e.tick(1)
+  e.builds[0].finish('revised')
+  await e.tick()
+  e.edit('accepted', 'ai')
+  e.auto(false)
+  await e.tick(500)
+  assert.equal(e.builds.length, 1)
+  assert.deepEqual(e.saves().map(r => r.text), ['revised', 'accepted'])
+})
+
 test('manual compilation and large imports can preview with automatic builds off', async () => {
   const e = editor()
   e.auto(false)

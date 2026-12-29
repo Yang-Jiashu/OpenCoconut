@@ -419,9 +419,27 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                  and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
         interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
         with ExitStack() as stack, tempfile.TemporaryDirectory() as work:
-            parked = None
+            def stage(directory, seed):
+                # Prepare only a disposable copy, even on symlink-capable hosts.
+                inputs = {**overlay, Path(main.name): b''}
+                return _stage(main, seed, 'probe', directory / 'probe', inputs)
+
+            parked = candidate = None
             if interactive and probe:
-                parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack)
+                # The current TeX pass can finish while the next one reads the
+                # same prefix. Keep the candidate private until aux convergence
+                # and the final input stamp check. Any failure reaps both jobs.
+                speculative = stack.enter_context(ExitStack())
+
+                def prepare_next():
+                    nonlocal candidate
+                    job.check()
+                    candidate = preamble.prepare(main, previous.metadata, overlay,
+                                                 lambda d: stage(d, warm), edit_line)
+                    if candidate:
+                        speculative.callback(candidate.close)
+
+                parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack, prepare_next)
             else:
                 preamble.clear()
             deadline = time.monotonic() + 600
@@ -455,11 +473,14 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 entry = _cache.store(main, pdf if stamp is not None and seed else None,
                                      seed, info, retain=retain)
             if interactive and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
-                def stage(directory):
-                    # Never replace the original, even on a symlink-capable host.
-                    inputs = {**overlay, Path(main.name): b''}
-                    return _stage(main, entry.seed, 'probe', directory / 'probe', inputs)
-                preamble.start(main, info, overlay, stage, edit_line)
+                if (candidate and parked and seed == warm and info.comparable and info.graph
+                        and candidate.matches(main, previous.metadata, stamp, overlay)):
+                    speculative.pop_all()
+                    preamble.publish(candidate, info)
+                else:
+                    if candidate:
+                        speculative.close()
+                    preamble.start(main, info, overlay, lambda d: stage(d, entry.seed), edit_line)
             return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None)
 
 

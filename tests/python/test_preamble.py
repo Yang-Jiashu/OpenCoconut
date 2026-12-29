@@ -34,6 +34,14 @@ class PrefixTests(unittest.TestCase):
         self.assertNotIn(br'\end{document}', preamble._prefix(PAPER, 60000))
         self.assertIsNone(preamble._prefix(b'not a LaTeX source', 1))
 
+    def test_long_chapter_prefix_stops_on_a_line_before_the_edit(self):
+        long = PAPER.replace(b'Formula', b'% A long chapter\n' * 18000 + b'Formula')
+        prefix = preamble._prefix(long, long.count(b'\n') - 4)
+        self.assertGreater(len(prefix), 65536)
+        self.assertLessEqual(len(prefix), preamble._MAX_PREFIX)
+        self.assertTrue(long.startswith(prefix))
+        self.assertTrue(prefix.endswith(b'\n'))
+
     def test_non_seekable_and_dynamic_sources_are_excluded(self):
         for command in (br'\openin5=\x', br'\filesize{main.tex}', br'\mdfivesum file {\jobname}',
                         br'\verbatiminput{Main.TeX}', br'\inputminted{tex}{\x}'):
@@ -89,6 +97,75 @@ class PreambleIntegrationTests(unittest.TestCase):
         self.build(force=True)
         self.assertEqual(seed, compiler._cache.lookup(self.main).seed)
         self.assertIsNone(preamble._idle)
+
+    def test_only_publish_overlapping_pass_after_exact_convergence(self):
+        original = preamble.prepare
+        prepared = []
+
+        def capture(*args):
+            worker = original(*args)
+            prepared.append(worker)
+            self.assertIsNone(preamble._idle)
+            return worker
+
+        with patch.object(preamble, 'prepare', capture), patch.object(preamble, '_RAPID_SECONDS', 120):
+            self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+            self.build(True)
+            self.assertEqual(prepared, [preamble._idle])
+            self.assertIs(preamble._idle.info, compiler._cache.lookup(self.main).metadata)
+            self.main.write_bytes(PAPER.replace(b'Formula', br'\section{More}\label{more} Formula'))
+            self.build(True)
+            # The speculative worker used the old label table and must be replaced.
+            self.assertEqual(len(prepared), 3)
+            self.assertIsNotNone(prepared[1].child.poll())
+            self.assertFalse(prepared[1].cwd.exists())
+            self.assertIs(prepared[2], preamble._idle)
+            self.assertIn(b'newlabel{more}', (preamble._idle.cwd / 'main.aux').read_bytes())
+
+    def test_preparation_does_not_compete_after_a_pause(self):
+        preamble._idle.ready_at -= 5
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, 'start', wraps=preamble.start) as after:
+            self.build(True)
+            after.assert_called_once()
+
+    def test_cancel_reaps_both_workers_before_publication(self):
+        current = preamble._idle
+        created = []
+        original = preamble.prepare
+
+        def capture(*args):
+            created.append(original(*args))
+            return created[-1]
+
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, 'prepare', capture), patch.object(preamble, '_RAPID_SECONDS', 120), \
+                patch.object(jobs.Job, 'finish', side_effect=jobs.Cancelled('later edit')), \
+                jobs.register(self.main, 'editor') as job, self.assertRaises(jobs.Cancelled):
+            compiler.build(self.main, job=job)
+        self.assertEqual(len(created), 1)
+        self.assertIsNone(preamble._idle)
+        for worker in [current, *created]:
+            self.assertIsNotNone(worker.child.poll())
+            self.assertFalse(worker.cwd.exists())
+
+    def test_short_pipe_writes_preserve_the_long_prefix_and_body(self):
+        paper = PAPER.replace(b'Formula', b'% A long chapter\n' * 9000 +
+                              br'\label{beforeedit}' + b'\n\nFormula')
+        self.main.write_bytes(paper)
+        with jobs.register(self.main, 'editor') as job:
+            result = compiler.build(self.main, job=job, edit_line=paper[:paper.index(b'Formula')].count(b'\n'))
+            result.path.unlink()
+        worker = preamble._idle
+        self.assertGreater(len(worker.prefix), 65536)
+        self.main.write_bytes(paper.replace(b'Formula', br'\label{afteredit} Formula'))
+        self.build(True)
+        self.assertIsNone(worker.writer)
+        seed = compiler._cache.lookup(self.main).seed
+        for label in (b'beforeedit', b'afteredit'):
+            self.assertEqual(seed[Path('main.aux')].count(b'newlabel{' + label + b'}'), 1)
+        self.build(force=True)
+        self.assertEqual(seed, compiler._cache.lookup(self.main).seed)
 
     def test_changed_prefix_changed_input_and_expiry(self):
         old = preamble._idle

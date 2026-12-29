@@ -21,6 +21,9 @@ let project, file, old, editLine, saveTimer, compileTimer, saving, zoom = 1
 let dirty = false, busy = false, pending = false, revision = 0, compiled = -1
 const client = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
 const SAVE_DELAY = 120, SAVE_LIMIT = 1200
+// These actions deliver a finished edit. Keystrokes and inline completions
+// still wait for a typing pause before starting TeX.
+const committedEdits = new Set(['undo', 'redo', 'ai', 'voice-edit', 'paste', 'citation', 'figure', 'replaceAll'])
 let autoDelay = 200, lastInput = -Infinity, unsavedSince = null, loadId = 0
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
 
@@ -338,10 +341,8 @@ cm.on('change', (_, change) => {
     // starting two obsolete TeX processes between adjacent keystrokes.
     const burst = preview.instant && !$('instant').hidden && now - lastInput < 400
     lastInput = now
-    // Undo and redo often restore an already typeset input graph. Coalesce
-    // adjacent changes in this operation without waiting for a typing pause.
-    const history = change.origin === 'undo' || change.origin === 'redo'
-    const wait = history ? 16 : burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay
+    // Coalesce adjacent changes in one operation (e.g. figure + graphicx).
+    const wait = committedEdits.has(change.origin) ? 16 : burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay
     compileTimer = setTimeout(() => build({automatic:true}), wait)
   } else status('已修改 · 待编译')
 })

@@ -153,6 +153,60 @@ class JobTests(unittest.TestCase):
             self.assertFalse(any(t.is_alive() for t in timers))
             job.check()
 
+    @unittest.skipUnless(os.name == 'posix', 'Parked compiler uses a POSIX pipe')
+    def test_parked_job_sends_entire_body_without_timed_wait(self):
+        timers = self.watch_timers()
+        body = bytes(range(256)) * 8192
+        copy = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())']
+        with jobs.register(self.main) as job, tempfile.TemporaryFile() as output, \
+                subprocess.Popen(copy, stdin=subprocess.PIPE, stdout=output) as child:
+            fd = child.stdin.fileno()
+            os.set_blocking(fd, False)
+            self.assertEqual(os.write(fd, b'prefix'), 6)
+            with patch.object(child, 'communicate', wraps=child.communicate) as send:
+                self.assertEqual(job.finish(child, body, timeout=8), 0)
+                send.assert_called_once_with(input=body)
+            output.seek(0)
+            self.assertEqual(output.read(), b'prefix' + body)
+            self.assertTrue(child.stdin.closed)
+        self.assertEqual(len(timers), 1)
+        self.assertFalse(timers[0].is_alive())
+
+    @unittest.skipUnless(os.name == 'posix', 'Parked compiler uses a POSIX pipe')
+    def test_parked_job_deadline_interrupts_full_pipe(self):
+        timers = self.watch_timers()
+        with jobs.register(self.main) as job, subprocess.Popen(SLEEP, stdin=subprocess.PIPE) as child:
+            os.set_blocking(child.stdin.fileno(), False)
+            with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+                job.finish(child, b'x' * (2 << 20), timeout=.05)
+            self.assertEqual(ctx.exception.timeout, .05)
+            self.assertIsNotNone(child.returncode)
+            self.assertTrue(child.stdin.closed)
+            self.assertFalse(any(t.is_alive() for t in timers))
+            job.check()
+
+    @unittest.skipUnless(os.name == 'posix', 'Parked compiler uses a POSIX pipe')
+    def test_parked_job_cancel_while_sending_body(self):
+        timers = self.watch_timers()
+        started = threading.Event()
+        with jobs.register(self.main) as job, subprocess.Popen(SLEEP, stdin=subprocess.PIPE) as child:
+            os.set_blocking(child.stdin.fileno(), False)
+            communicate = child.communicate
+
+            def observe(**kwargs):
+                started.set()
+                return communicate(**kwargs)
+
+            with patch.object(child, 'communicate', observe), ThreadPoolExecutor(1) as pool:
+                result = pool.submit(job.finish, child, b'x' * (2 << 20), timeout=8)
+                self.assertTrue(started.wait(4))
+                jobs.invalidate(self.main)
+                with self.assertRaises(jobs.Cancelled):
+                    result.result(timeout=4)
+            self.assertIsNotNone(child.returncode)
+            self.assertTrue(child.stdin.closed)
+            self.assertFalse(any(t.is_alive() for t in timers))
+
     def test_save_racing_pdf_export(self):
         output = self.root/'temporary.pdf'
         captured = []
