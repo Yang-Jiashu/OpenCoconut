@@ -25,6 +25,7 @@ assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for nam
 assets.update({name + '.js': paths.FRONTEND / 'js' / (name + '.js') for name in _JS})
 assets.update({name + '.css': paths.FRONTEND / 'css' / (name + '.css') for name in _CSS})
 assets['coconut.svg'] = paths.FRONTEND / 'assets' / 'coconut.svg'
+assets['cpmo-core.js'] = paths.BASE / 'third_party' / 'cpmo' / 'duplex.js'
 _HAS_MATH = bootstrap.katex_ready()
 if _HAS_MATH:
     assets.update({name: paths.VENDOR / name for name in bootstrap.KATEX_ASSETS})
@@ -88,6 +89,13 @@ def action(data, displayed=None):
         return library.list_projects()
     if op == 'catalog':
         return resources.catalog()
+    if op == 'acceleration':
+        from . import hardware, png_accelerate, stage_plan
+        profile = hardware.profile()
+        prewarm = (profile['standby'] and os.environ.get('OPENCOCONUT_PREAMBLE') != '0'
+                   and Path('/dev/fd').is_dir())
+        return dict(profile=profile, prewarm=prewarm, vImage=png_accelerate.available(),
+                    graph=stage_plan.status())
     if op in ('layout', 'favorites'):
         return preferences(op, data)
     if op == 'recent':

@@ -14,7 +14,7 @@ from typing import NamedTuple, Optional
 
 from .paths import engine_path
 from .build_cache import BuildCache
-from . import build_graph, tex_compat
+from . import build_graph, hardware, stage_plan, tex_compat
 from . import pdf_speed, preamble
 from . import synctex
 
@@ -145,7 +145,13 @@ def _snapshot(out, main, deps):
     return files
 
 
-def _shadow(root, shadow, files, overlay=None):
+def _layout_stamp(stamp):
+    return stamp if os.environ.get('OPENCOCONUT_GRAPH') != '0' else None
+
+
+def _shadow(root, shadow, files, overlay=None, stamp=None):
+    if stage_plan.materialize(root, shadow, files, overlay, stamp):
+        return shadow
     # Tectonic reads auxiliary files beside the input, never in --outdir.
     # Link sources and large figures without copying or writing to them.
     shadow.mkdir()
@@ -249,13 +255,16 @@ def _can_probe(main, seed, overlay, before, now):
 
 
 def _can_compare(out, main, seed):
-    # Only BibTeX runs require an unconditional second TeX pass. Leave the
-    # normal convergence algorithm alone for all other document types.
+    # A stable .aux without BibTeX is also enough for a parked pass,
+    # provided every output is accounted for and no bibliography is pending.
+    if Path(main.with_suffix('.aux').name) not in seed:
+        return False
+    if Path(main.with_suffix('.bbl').name) not in seed and any(
+            br'\bibdata' in data for name, data in seed.items() if name.suffix == '.aux'):
+        return False
     outputs = {out / main.with_suffix(s).name for s in ('.pdf', '.synctex.gz')}
-    return (Path(main.with_suffix('.aux').name) in seed
-            and Path(main.with_suffix('.bbl').name) in seed
-            and all(p.relative_to(out) in seed or p in outputs
-                    for p in out.rglob('*') if p.is_file()))
+    return all(p.relative_to(out) in seed or p in outputs
+               for p in out.rglob('*') if p.is_file())
 
 
 def _hidden(main, seed):
@@ -268,7 +277,7 @@ def _hidden(main, seed):
             yield sidecar
 
 
-def _stage(main, warm, mode, tmp, overlay, sync=True):
+def _stage(main, warm, mode, tmp, overlay, sync=True, stamp=None):
     tmp.mkdir()
     out = tmp / 'output'
     out.mkdir()
@@ -279,14 +288,14 @@ def _stage(main, warm, mode, tmp, overlay, sync=True):
         args.append('--synctex')
     args.extend(_hidden(main, {} if mode == 'clean' else warm))
     if mode != 'clean' or overlay:
-        cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay)
+        cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay, stamp)
     if mode in ('probe', 'verify'):
         args.extend(['-r', '0'])
     args.extend(['--makefile-rules', str(deps), '-o', str(out), '--', main.name])
     return args, cwd, out, deps
 
 
-def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, parked=None):
+def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, parked=None, stamp=None):
     # A single pass is conclusive only at a fixed point: ALL auxiliary files,
     # including the newly generated bibliography, must be byte-for-byte equal.
     # Otherwise run the normal multi-pass engine, with clean retry on failure.
@@ -303,7 +312,7 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, park
             pdf = out / main.with_suffix('.pdf').name
         else:
             try:
-                args, cwd, out, deps = _stage(main, warm, mode, work / mode, overlay, sync)
+                args, cwd, out, deps = _stage(main, warm, mode, work / mode, overlay, sync, stamp)
             except (OSError, NotImplementedError):
                 if mode == 'clean':
                     raise ValueError('无法创建兼容排版临时目录，请检查可用空间或使用原始模式。')
@@ -326,7 +335,7 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, park
                     if sync and ('--synctex' in message.lower() or '.synctex.gz' in message.lower()):
                         retry = work / 'without-sync'
                         retry.mkdir()
-                        return _compile(main, {}, False, deadline, retry, overlay, job, sync=False)
+                        return _compile(main, {}, False, deadline, retry, overlay, job, sync=False, stamp=stamp)
                     raise ValueError(message or '没有生成完整 PDF')
         try:
             seed = _snapshot(out, main, deps)
@@ -337,7 +346,7 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, park
             # For a changed label with an unchanged bibliography, try just
             # one more pass. A second change still requires normal convergence.
             bib = Path(main.with_suffix('.bbl').name)
-            verify = bool(mode == 'probe' and parked and comparable and seed.get(bib) == warm.get(bib))
+            verify = bool(mode == 'probe' and comparable and bib in warm and seed.get(bib) == warm[bib])
             # Newly computed labels are a better seed for the next pass.
             warm = seed
             continue
@@ -411,6 +420,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     return Build(path, entry.etag, info.notes, True, False,
                                  info.sync.token if info.sync else None, reason)
         overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
+        layout = None if force or strict else _layout_stamp(stamp)
         native = overlay.copy()
         if not force and not strict:
             pdf_speed.prepare(main, stamp, overlay, job)
@@ -422,7 +432,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             def stage(directory, seed):
                 # Prepare only a disposable copy, even on symlink-capable hosts.
                 inputs = {**overlay, Path(main.name): b''}
-                return _stage(main, seed, 'probe', directory / 'probe', inputs)
+                return _stage(main, seed, 'probe', directory / 'probe', inputs, stamp=layout)
 
             parked = candidate = None
             if interactive and probe:
@@ -442,10 +452,13 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack, prepare_next)
             else:
                 preamble.clear()
+            # Without BibTeX the normal engine can converge in one pass. Only
+            # probe such a manuscript when the earlier pass actually survived.
+            probe = probe and (parked is not None or Path(main.with_suffix('.bbl').name) in warm)
             deadline = time.monotonic() + 600
             try:
                 pdf, seed, comparable, index, rules = _compile(
-                    main, warm, probe, deadline, Path(work), overlay, job, parked=parked)
+                    main, warm, probe, deadline, Path(work), overlay, job, parked=parked, stamp=layout)
             except ValueError:
                 if job:
                     job.check()
@@ -455,7 +468,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 overlay = native
                 retry = Path(work) / 'native'
                 retry.mkdir()
-                pdf, seed, comparable, index, rules = _compile(main, {}, False, deadline, retry, native, job)
+                pdf, seed, comparable, index, rules = _compile(
+                    main, {}, False, deadline, retry, native, job, stamp=layout)
             if job:
                 job.check()
             graph = None
@@ -498,7 +512,7 @@ def proof(main, page, *, job, opening=False):
     """Try one cached-only prefix in parallel. Skip busy/unsupported projects."""
     if type(page) is not int or not 1 <= page <= 12:
         raise ValueError('无效的快览页码')
-    if not _PROOF_LOCK.acquire(blocking=False):
+    if not hardware.profile()['proof'] or not _PROOF_LOCK.acquire(blocking=False):
         return None
     try:
         job.check()
@@ -528,7 +542,7 @@ def proof(main, page, *, job, opening=False):
         pos = start.start()
         overlay[rel] = source[:pos] + _HALT % page + b'\n' + source[pos:]
         with tempfile.TemporaryDirectory() as work:
-            shadow = _shadow(main.parent, Path(work) / 'in', seed, overlay)
+            shadow = _shadow(main.parent, Path(work) / 'in', seed, overlay, _layout_stamp(stamp))
             out = Path(work) / 'out'
             out.mkdir()
             run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0', *_hidden(main, seed),

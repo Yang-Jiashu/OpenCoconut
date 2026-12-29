@@ -7,8 +7,8 @@
   let config, settings, settingsError, owner, target, pending, call, state, muted, request = 0, saving = false
   // The local-only ModelBest credential never enters the OpenAI settings API.
   const provider = $('voiceProvider')
-  let useMini = false, useDesktop = false, miniKey = '', omni = false
-  const miniConfig = () => ({provider:'modelbest',model:'MiniCPM-o-5.5',hasKey:!!miniKey})
+  let useMini = false, useDesktop = false, miniKey = '', miniServer = '', gateway = false, omni = false
+  const miniConfig = () => ({model:'MiniCPM-o-5.5',hasKey:!!(miniServer || miniKey)})
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
   const inProject = () => !panel.hidden && !!owner && owner === project
@@ -59,12 +59,12 @@
       const current = useMini ? miniConfig() : await openAISettings()
       if (id !== request || !inProject()) return
       config = current
-      const name = useMini ? 'ModelBest' : 'OpenAI'
+      const name = miniServer ? new URL(miniServer).host : useMini ? 'ModelBest' : 'OpenAI'
       $('voicePrivacy').textContent = '开始后，麦克风声音和下方选区可发送给 ' + name +
-        '，按 API 用量计费。改稿需你确认。'
-      $('voiceImageNote').textContent = useMini ? '确认后每秒向 ModelBest 发送此页，直至停止共享或结束。' :
+        (miniServer ? '。改稿需你确认。' : '，按 API 用量计费。改稿需你确认。')
+      $('voiceImageNote').textContent = useMini ? '确认后每秒向 ' + name + ' 发送此页，直至停止共享或结束。' :
         '只发送这张图片给 OpenAI。请核对整页内容。'
-      $('voiceConnected').textContent = name + ' · ' + current.model
+      $('voiceConnected').textContent = (useMini ? 'CPM-o 双工 · ' : '') + name + ' · ' + current.model
       $('voiceDestination').textContent = name + ' · ' + current.model +
         (current.hasKey ? '' : ' · 请先在设置中填写密钥')
       controls()
@@ -97,12 +97,18 @@
       })
       return
     }
-    const mini = provider.value === 'modelbest'
-    const current = mini ? miniConfig() : settings
+    const custom = provider.value === 'cpmo'
+    const mini = custom || provider.value === 'modelbest'
+    $('voiceServerBox').hidden = $('voiceServer').disabled = !custom
+    $('voiceServer').value = custom ? miniServer : ''
+    $('voiceGateway').checked = custom && !!miniServer && gateway
+    dialog.querySelector('label[for=voiceKey]').hidden = key.hidden = key.disabled = custom
+    const current = mini ? {...miniConfig(), hasKey:!!miniKey} : settings
     key.placeholder = current.hasKey ? '已设置，留空保留现有密钥' : '请输入密钥'
     $('voiceForget').checked = false
-    $('voiceRemove').hidden = !current.hasKey
-    $('voiceMiniHint').hidden = $('voiceMiniOptions').hidden = !mini
+    $('voiceRemove').hidden = custom || !current.hasKey
+    $('voiceMiniHint').hidden = !mini || custom
+    $('voiceMiniOptions').hidden = !mini
     $('voiceOpenAIHint').hidden = mini
     $('voiceOmni').checked = omni
     $('voiceModel').value = current.model
@@ -126,7 +132,7 @@
     settings = null
     const id = ++request
     settingsError = '正在读取 OpenAI 语音设置…'
-    provider.value = useDesktop ? 'desktop' : useMini ? 'modelbest' : 'openai'
+    provider.value = useDesktop ? 'desktop' : miniServer ? 'cpmo' : useMini ? 'modelbest' : 'openai'
     dialog.showModal()
     showProvider()
     // The local ModelBest and desktop modes are independent of OpenAI settings.
@@ -152,18 +158,26 @@
     if (provider.value === 'desktop') {
       useDesktop = true
       useMini = false
-      miniKey = ''
+      miniServer = miniKey = ''
       dialog.close()
       return
     }
-    if (provider.value === 'modelbest') {
-      const next = $('voiceForget').checked ? '' : key.value.trim() || miniKey
+    if (provider.value === 'modelbest' || provider.value === 'cpmo') {
+      const custom = provider.value === 'cpmo'
+      const server = custom ? $('voiceServer').value.trim() : ''
+      if (custom && !window.MiniCPMVoice.validServer(server)) {
+        $('voiceSettingsError').textContent = '请填写本机 ws:// 或远程 wss:// 模型地址，勿包含密钥或账号。'
+        return
+      }
+      const next = custom || $('voiceForget').checked ? '' : key.value.trim() || miniKey
       if (next && !window.MiniCPMVoice.validKey(next)) {
         $('voiceSettingsError').textContent = '请检查 ModelBest 密钥格式。'
         return
       }
       useDesktop = false
       useMini = true
+      miniServer = server
+      gateway = custom && $('voiceGateway').checked
       miniKey = next
       omni = $('voiceOmni').checked
       key.value = ''
@@ -179,7 +193,7 @@
       await api('voiceSettings', args)
       useDesktop = false
       useMini = false
-      miniKey = ''
+      miniServer = miniKey = ''
       dialog.close()
     } catch (e) { $('voiceSettingsError').textContent = e.message }
     finally { provider.disabled = $('voiceSave').disabled = $('voiceCancel').disabled = saving = false }
@@ -188,7 +202,7 @@
   dialog.onclose = () => {
     if (dialog.open) return
     key.value = ''
-    $('voiceDesktopConfig').value = ''
+    $('voiceServer').value = $('voiceDesktopConfig').value = ''
     settings = null
     if (inProject()) refresh()
   }
@@ -389,10 +403,11 @@
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
     const session = new Client({
       projectId:project.id,
-      ...(useMini ? {apiKey:miniKey,omni} : {}),
+      ...(useMini ? {server:miniServer,apiKey:miniServer ? '' : miniKey,omni,gateway} : {}),
       tools, instructions,
       connect:(sdp, signal) => api('voiceConnect', {revision:model.revision,sdp}, null, signal),
       onState:next => { if (call === session) { state = next; controls() } },
+      onProgress:text => { if (call === session) message(text) },
       onTranscript:text => {
         if (call !== session) return
         $('voiceReply').textContent = text.slice(0,6000)

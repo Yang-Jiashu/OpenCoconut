@@ -56,6 +56,7 @@
   <button role="menuitem" data-tool="zotero"><svg viewBox="0 0 24 24"><path d="M3 4h8v16H3zM6 8h2M13 5l5-1 4 15-5 1z"/></svg>Zotero 文献同步</button>
   <button role="menuitem" data-tool="git"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8M18 9q0 5-6 5t-6 3"/></svg>GitHub 双向同步</button>
   <button role="menuitem" data-tool="aiSettings"><svg viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>模型设置</button>
+  <button role="menuitem" data-tool="acceleration" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0H4ZM12 14l5-6M5 11h2M12 5v2M17 11h2"/><circle cx="12" cy="14" r="1.5"/></svg>本机加速</button>
   <hr>
   <button role="menuitem" id="exportZip" title="下载整个项目的源文件"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 ZIP</button>
 </div>
@@ -118,6 +119,19 @@
   <input type="file" id="folderPicker" webkitdirectory multiple hidden>
   <div id="importState" role="status"></div>
 </dialog>
+<dialog id="accelerationPanel" aria-label="本机加速">
+  <nav><strong>本机加速</strong><i></i><button data-close>关闭</button></nav>
+  <div class="row"><span id="accelDevice" role="status"></span></div>
+  <div id="accelDetails" hidden>
+    <div class="row"><b>正文预排</b><i></i><span id="accelStandby"></span></div>
+    <div class="row"><b>并行快览</b><i></i><span id="accelProof"></span></div>
+    <div class="row"><b>透明 PNG 通道分离</b><i></i><span id="accelPNG"></span></div>
+    <div class="row"><b>编译目录计划</b><i></i><span id="accelGraph"></span></div>
+    <div class="row"><b>计划缓存命中</b><i></i><span id="accelHits"></span></div>
+    <p><small>各项加速按稿件和资源情况启用。命中仅统计本次服务启动后所有项目的目录计划查询，完整 PDF 仍需单独校验。</small></p>
+  </div>
+  <div class="row"><i></i><button id="accelRefresh">刷新统计</button></div>
+</dialog>
 <dialog id="resourceDialog">
   <nav><strong id="resourceTitle"></strong><i></i><button data-close aria-label="关闭">×</button></nav>
   <p id="resourceDescription"></p>
@@ -175,7 +189,8 @@
     <label for="voiceProvider">语音服务</label>
     <select id="voiceProvider">
       <option value="openai">OpenAI Realtime</option>
-      <option value="modelbest">ModelBest · MiniCPM-o 5.5</option>
+      <option value="modelbest">CPM-o 内置双工 · ModelBest</option>
+      <option value="cpmo">CPM-o 内置双工 · 自托管</option>
       <option value="desktop">CPM-o Desktop · 桌面工具</option>
     </select>
     <div id="voiceDesktopOptions" hidden>
@@ -187,6 +202,13 @@
     </div>
     <div id="voiceDirectOptions">
     <div id="voiceMiniOptions" hidden>
+      <b>已内置 CPM-o 双工协议，无需安装 Desktop</b>
+      <div id="voiceServerBox" hidden>
+        <label for="voiceServer">兼容 semantic-v5 的模型服务地址</label>
+        <input id="voiceServer" dir="ltr" spellcheck="false" maxlength="512" placeholder="ws://127.0.0.1:8000/v1/realtime">
+        <label><input id="voiceGateway" type="checkbox"> 使用排队网关，等待分配模型后再初始化</label>
+        <small>需自行启动模型服务。仅连接你信任的本机 WS 或远程 WSS 地址，不会转发云端密钥。</small>
+      </div>
       <label><input id="voiceOmni" type="checkbox"> 允许手动分享 PDF 单页</label>
       <small>启用后以每秒一帧发送已确认的单页，未共享时发送空白画面。无需摄像头。</small>
     </div>
@@ -340,7 +362,7 @@
 <script src="sync.js"></script>
 <script src="writing.js"></script><script src="history.js"></script>
 <script src="integrations.js"></script><script src="workspace.js"></script>
-<script src="mini-audio.js"></script><script src="minicpm.js"></script>
+<script src="cpmo-core.js"></script><script src="mini-audio.js"></script><script src="minicpm.js"></script>
 <script src="desktop-bridge.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice.js"></script>
 </body></html>

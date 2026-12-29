@@ -42,7 +42,8 @@ class ProofTests(unittest.TestCase):
         self.request = dict(op='proof', id='test', page=2, client='editor-proof')
         self.cache = compiler.BuildCache()
         self.addCleanup(self.cache.clear)
-        for change in (patch.dict(server.projects, test=self.main), patch.object(compiler, '_cache', self.cache)):
+        for change in (patch.dict(server.projects, test=self.main), patch.object(compiler, '_cache', self.cache),
+                       patch.object(compiler.hardware, 'profile', return_value=dict(proof=True, standby=False))):
             change.start()
             self.addCleanup(change.stop)
 

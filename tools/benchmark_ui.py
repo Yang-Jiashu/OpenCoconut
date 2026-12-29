@@ -40,10 +40,10 @@ def local_editor(root):
 
 # Require an entirely new full PDF and a painted frame. Neither the old PDF,
 # the temporary preview nor the server response alone can stop the clock.
-TRIAL = r"""async ({n, archive, auto}) => {
+TRIAL = r"""async ({n, marker, auto, target}) => {
   const button = document.querySelector('#compile')
   const root = document.querySelector('#pages')
-  const sheet = () => root.querySelector('[data-page-number="1"]')
+  const sheet = () => root.children[target-1]
   const before = root.dataset.documentId
   const source = document.querySelector('.CodeMirror').CodeMirror
   let start
@@ -59,7 +59,7 @@ TRIAL = r"""async ({n, archive, auto}) => {
       button.click()
     }
   }
-  if (archive) {
+  if (marker) {
     const text = source.getValue()
     const old = 'Revision ' + (n-1)
     const at = text.indexOf(old)
@@ -88,7 +88,20 @@ def example(root, args):
     if not args.archive:
         sample = root / 'papers' / 'Sample'
         sample.mkdir(parents=True)
-        shutil.copyfile(ROOT/'tools/benchmark.tex', sample/'benchmark.tex')
+        template = ROOT/'tools/benchmark.tex'
+        dest = sample/'benchmark.tex'
+        if args.body_page:
+            # Expand the same 20 experiments into ordinary LaTeX source.
+            # Only the selected page contains the edited marker. Other
+            # pages retain independent, stable content without BibTeX.
+            head, loop = template.read_text(encoding='utf8').split(r'\loop')
+            body, tail = loop.split(r'\repeat')
+            pages = [body.replace(r'Revision \revision', 'Revision 0' if n == args.body_page else 'Experiment')
+                     .replace(r'\ifnum\trial<20 \newpage', r'\newpage' if n < 20 else '')
+                     for n in range(1, 21)]
+            dest.write_text(head + ''.join(pages) + tail, encoding='utf8')
+        else:
+            shutil.copyfile(template, dest)
         return
     from backend import package, server
     # Called inside local_editor so imports and autosaves target a temporary copy.
@@ -108,11 +121,16 @@ def main():
     parser.add_argument('--archive', type=Path, help='trusted ZIP or tar.gz project')
     parser.add_argument('--before', help='unique phrase in the first-page body of the main file')
     parser.add_argument('--pause-ms', type=int, help='untimed pause between edits (archive default: 1200)')
+    parser.add_argument('--body-page', type=int, choices=range(1, 21), metavar='1..20',
+                        help='expand the synthetic paper and edit only this visible page in the body')
     parser.add_argument('--auto', action='store_true',
                         help='time a simulated voice edit through auto-compile and paint instead of clicking Compile')
     args = parser.parse_args()
     if bool(args.archive) != bool(args.before) or (args.pause_ms is not None and args.pause_ms < 0):
         parser.error('Use --archive with --before and a nonnegative pause.')
+    if args.archive and args.body_page:
+        parser.error('--body-page is for the generated paper only.')
+    target = args.body_page or 1
     pause = args.pause_ms if args.pause_ms is not None else (1200 if args.archive else 0)
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as driver:
         root = Path(folder).resolve()
@@ -126,17 +144,23 @@ def main():
             page.locator('#auto').set_checked(args.auto)
             if args.auto:
                 print('Auto mode. Timed from source replacement (voice-edit), no model call.')
-            first = page.locator('#pages [data-page-number="1"] .textLayer')
-            first.get_by_text('Revision 0', exact=False).first.wait_for(timeout=60000)
+            sheet = page.locator(f'#pages [data-page-number="{target}"]')
+            if args.body_page:
+                sheet.wait_for(state='attached', timeout=60000)
+                sheet.evaluate('node => node.scrollIntoView({block:"start"})')
+                print(f'Expanded source. Editing page {target}.')
+            layer = sheet.locator('.textLayer')
+            layer.get_by_text('Revision 0', exact=False).first.wait_for(timeout=60000)
             pages = page.locator('#pages .pdf-sheet').count() if args.archive else 20
             print(f'{pages} pages. Pause before each edit (excluded): {pause} ms')
             times = []
             for n in range(1, 8):
                 if pause:
                     page.wait_for_timeout(pause)
-                elapsed = page.evaluate(TRIAL, dict(n=n, archive=bool(args.archive), auto=args.auto))
+                elapsed = page.evaluate(TRIAL, dict(n=n, marker=bool(args.archive or args.body_page),
+                                                    auto=args.auto, target=target))
                 # Validate the revision after timing so text indexing adds no delay.
-                first.get_by_text(f'Revision {n}', exact=False).first.wait_for(timeout=5000)
+                layer.get_by_text(f'Revision {n}', exact=False).first.wait_for(timeout=5000)
                 if page.locator('#pages .pdf-sheet').count() != pages:
                     raise RuntimeError(f'Pagination changed, expected {pages} pages')
                 print(f'Revision {n}: {elapsed} ms', flush=True)

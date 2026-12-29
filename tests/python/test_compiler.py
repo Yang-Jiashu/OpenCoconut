@@ -130,10 +130,13 @@ See Section~\ref{sec} and \cite{key}.
             self.compile()
             self.assertIn(b'Revised', compiler._cache.lookup(self.main).seed[Path('paper.bbl')])
             self.assertNotIn('-r', run.call_args.args[0])
+            run.reset_mock()
             section.write_text(r'\section{First}\section{Intro}\label{sec}Edited')
             self.compile()
             self.assertIn(b'newlabel{sec}{{2}', compiler._cache.lookup(self.main).seed[Path('paper.aux')])
-            self.assertNotIn('-r', run.call_args.args[0])
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertIn('-r', call.args[0])  # Probe + verified fixed point.
         incremental = compiler._cache.lookup(self.main).seed.copy()
         fresh = compiler.compile_pdf(self.main, force=True)
         self.addCleanup(fresh.unlink, missing_ok=True)

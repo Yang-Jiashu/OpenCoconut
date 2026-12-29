@@ -47,6 +47,50 @@
 })()
 
 ;(() => {
+  const panel = $('accelerationPanel'), refresh = $('accelRefresh')
+  let ticket = 0
+  async function loadStats() {
+    const current = ++ticket
+    refresh.disabled = true
+    try {
+      const {profile:p, prewarm, vImage, graph} = await api('acceleration')
+      if (ticket !== current || !panel.open) return
+      const platform = {darwin:'macOS', linux:'Linux', win32:'Windows'}[p.platform] || p.platform
+      const apple = p.platform === 'darwin' && p.arch === 'arm64'
+      const device = [platform, apple ? 'Apple Silicon' : p.arch, p.cores + ' 个逻辑核']
+      if (p.performanceCores) device.push(p.performanceCores + ' 个性能核')
+      if (p.memoryMiB) {
+        const size = p.memoryMiB % 1024 ? p.memoryMiB + ' MiB' : p.memoryMiB / 1024 + ' GiB'
+        device.push(size + (apple ? ' 统一内存' : ' 内存'))
+      }
+      $('accelDevice').textContent = device.join(' · ')
+      $('accelStandby').textContent = prewarm
+        ? (p.parallel ? '支持并行' : '空闲时可用') + ' · 最多 ' + p.prefixBytes / 1024 + ' KiB'
+        : '未启用'
+      $('accelProof').textContent = p.proof ? '按需可用' : '未启用'
+      $('accelPNG').textContent = vImage ? 'Apple Accelerate 可用' : '通用处理'
+      $('accelGraph').textContent = graph.enabled ? '已缓存 ' + graph.size + ' / ' + graph.capacity + ' 项' : '未启用'
+      $('accelHits').textContent = graph.hits + ' 次命中 · ' + (graph.hits + graph.misses) + ' 次查询'
+      $('accelDetails').hidden = false
+    } catch (e) {
+      if (ticket !== current || !panel.open) return
+      $('accelDetails').hidden = true
+      $('accelDevice').textContent = e.message
+    } finally {
+      if (ticket === current) refresh.disabled = false
+    }
+  }
+  refresh.onclick = loadStats
+  window.workspaceTools.acceleration = () => {
+    if (panel.open) return
+    $('accelDetails').hidden = true
+    $('accelDevice').textContent = '正在读取本机加速信息…'
+    panel.showModal()
+    return loadStats()
+  }
+})()
+
+;(() => {
   const panel = document.createElement('dialog')
   panel.id = 'shareRoom'
   panel.setAttribute('aria-label','邀请协作')

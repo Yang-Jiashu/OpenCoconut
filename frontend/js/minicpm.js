@@ -1,16 +1,30 @@
 'use strict'
 
-// Local-browser mode from https://platform.modelbest.cn/console/docs/api/o5_5.
-// Only ModelBest receives the credential. Never put it in a URL or error.
+// Browser transport for CPM-o Desktop's semantic-v5 codec and unit queue.
+// ModelBest's browser endpoint has a narrower wire format than desktop v5.
 ;(() => {
+  const {AckQueue, SemanticV5Codec, formatInputId, OUTPUT_SAMPLE_RATE} = window.CPMoCore
   const validKey = value => typeof value === 'string' && /^[A-Za-z0-9._~-]{1,2048}$/.test(value)
-  const endpoint = 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode='
+  const endpoint = 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5'
   const maxQueue = 1500000
+  function validServer(value) {
+    if (typeof value !== 'string' || value.length > 512 || !/^wss?:\/\/[^/]/.test(value) ||
+        /[\s\\#@]/.test(value)) return false
+    try {
+      const url = new URL(value)
+      if (url.username || url.password || (url.protocol === 'ws:' &&
+          !['localhost','127.0.0.1','[::1]'].includes(url.hostname))) return false
+      return [...url.searchParams.keys()].every(k => ['mode','model','ref_audio_lang'].includes(k))
+    } catch { return false }
+  }
   class MiniCPMVoice {
     constructor(options) {
       this.options = options
       this.allowed = new Set(options.tools.map(tool => tool.name))
-      this.calls = new Set()
+      this.calls = new Map()
+      this.codec = new SemanticV5Codec()
+      this.queue = new AckQueue({fcDuplexEnabled:true})
+      this.epoch = this.turn = 0
       this.sent = this.events = this.pageVersion = 0
       this.transcript = ''
       this.supportsPage = !!options.omni
@@ -19,15 +33,20 @@
       if (this.closed) return Promise.resolve(false)
       if (!this.pending) {
         this.pending = new Promise(resolve => { this.resolve = resolve })
-        this.timer = setTimeout(() => this.finish('等待模型就绪超时，请检查网络和模型权限。'), 60000)
+        this.waitForModel()
         this.options.onState('connecting')
-        this.open().catch(() => this.finish('连接失败，请检查麦克风和 ModelBest 设置。'))
+        this.open().catch(() => this.finish('连接失败，请检查麦克风和双工服务设置。'))
       }
       return this.pending
     }
+    waitForModel() {
+      clearTimeout(this.timer)
+      this.timer = setTimeout(() => this.finish('等待模型就绪超时，请检查地址、排队设置和模型权限。'), 60000)
+    }
     async open() {
       const o = this.options
-      if (!validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
+      if (o.server && !validServer(o.server)) return this.finish('双工服务地址无效。')
+      if (!o.server && !validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
       this.audio = new window.MiniAudio({
         onChunk:data => this.chunk(data),
         onSpeaking:active => { this.speaking = active; this.state() },
@@ -38,19 +57,33 @@
       if (!opened) return this.finish('无法开启音频。')
       if (this.supportsPage) this.blank = this.frame()
       const mode = this.supportsPage ? 'omni' : 'audio'
-      const ws = this.ws = new WebSocket(endpoint + mode + '&ref_audio_lang=zh',
-        ['map.realtime','map-api-key.' + o.apiKey])
+      const url = new URL(o.server || endpoint)
+      url.searchParams.set('mode', mode)
+      if (!url.searchParams.has('ref_audio_lang')) url.searchParams.set('ref_audio_lang','zh')
+      // Cloud subprotocol credentials must never be copied to another server.
+      const ws = this.ws = o.server ? new WebSocket(url.href) :
+        new WebSocket(url.href, ['map.realtime','map-api-key.' + o.apiKey])
       delete o.apiKey
-      ws.onopen = () => {
+      // A direct worker expects init immediately. MiniCPM-o-Demo gateways
+      // attach a worker only after queue_done and can discard an early init.
+      this.init = () => {
+        this.init = null
         const tools = o.tools.map(({name,description,parameters}) =>
           ({type:'function',function:{name,description,parameters}}))
-        const system = {segments:[{kind:'text',text:o.instructions}], tools}
-        const payload = {fc_duplex:true,system,generate_audio:true}
-        if (this.supportsPage) payload.max_slice_nums = 4
-        this.send({type:'session.init',payload})
+        this.send({
+          type:'session.init', mode:'full_duplex', input_mode:mode, fc_duplex:true,
+          system:{segments:[{kind:'text',text:o.instructions}], tools}, generate_audio:true,
+          config:{non_spoken_scheduling:'latency',decoding_policy:'constrained_decoding'},
+          ...(this.supportsPage && !o.server ? {max_slice_nums:4} : {})
+        })
       }
-      ws.onerror = () => this.finish('ModelBest 连接失败，请检查网络、密钥、余额和 5.5 模型权限。')
-      ws.onclose = () => this.finish('ModelBest 已断开连接。')
+      ws.onopen = () => {
+        if (o.server && o.gateway) this.options.onProgress?.('等待网关分配模型…')
+        else this.init()
+      }
+      ws.onerror = () => this.finish(o.server ? '无法连接双工服务，请检查地址和模型状态。' :
+        'ModelBest 连接失败，请检查网络、密钥、余额和 5.5 模型权限。')
+      ws.onclose = () => this.finish('双工服务已断开连接。')
       ws.onmessage = e => {
         if (this.closed) return
         try {
@@ -67,7 +100,15 @@
       if (this.closed) return false
       try {
         if (this.ws.readyState !== 1 || this.ws.bufferedAmount > maxQueue) throw Error()
-        this.ws.send(JSON.stringify(event))
+        const wire = this.codec.encode(event)
+        if (!this.options.server) {
+          // https://platform.modelbest.cn/console/docs/api/o5_5
+          if (wire.type === 'session.init') {
+            for (const key of ['protocol_version','input_mode','mode','config']) delete wire.payload[key]
+          }
+          if (wire.type === 'input.append') delete wire.input.sample_rate
+        }
+        this.ws.send(JSON.stringify(wire))
         return true
       } catch {
         this.finish('语音网络中断或发送队列积压，已停止采集。')
@@ -78,78 +119,132 @@
       if (!this.ready) return
       if (typeof data !== 'string' || data.length !== 85336)
         return this.finish('语音输入须为每秒 16,000 个单声道采样点。')
-      const input = {input_id:'unit_' + String(++this.sent).padStart(6,'0'), audio_base64:data}
-      if (this.supportsPage) input.video_frames = [this.page || this.blank]
-      this.send({type:'input.append',input})
+      const input_id = formatInputId(++this.sent)
+      const {send, dropped} = this.queue.enqueue({type:'input.append', input_id, epoch:this.epoch,
+        input:{input_id,audio:data}})
+      if (dropped) this.options.onProgress?.('语音响应积压，已跳过最早的音频。')
+      if (send) this.transmit(send)
     }
-    receive(e) {
-      if (this.closed) return
-      if (e.type === 'error' || e.type === 'session.closed') {
-        return this.finish('ModelBest 会话结束。请检查账户权限、额度及输入格式。')
+    transmit(unit) {
+      // Attach only currently shared content, even after a stalled connection.
+      const input = unit.input
+      if (this.muted || unit.epoch !== this.epoch) input.audio = btoa('\0'.repeat(64000))
+      if (this.supportsPage) {
+        input.video_frames = [this.page || this.blank]
+        if (this.options.server) input.max_slice_nums = 4
       }
+      if (this.forceListen) {
+        input.force_listen = true
+        this.forceListen = false
+      }
+      this.ackTimer = setTimeout(() => this.finish('双工服务未确认音频，已停止采集。'), 30000)
+      this.send(unit)
+    }
+    receive(raw) {
+      if (this.closed) return
+      const {events,lifecycle} = this.codec.decode(raw)
+      if (lifecycle?.type === 'session.closed')
+        return this.finish('双工会话结束，请检查模型权限和输入格式。')
       if (!this.ready) {
-        if (e.type !== 'session.created') return
+        if (lifecycle?.type === 'session.queue') {
+          this.waitForModel()
+          if (lifecycle.phase === 'done') this.init?.()
+          const position = lifecycle.position
+          this.options.onProgress?.(lifecycle.phase === 'done' ? '模型准备中…' :
+            '正在排队' + (position == null ? '…' : '，当前位置 ' + position))
+        }
+        if (lifecycle?.type !== 'session.created') return
+        this.init?.()
+        if (this.closed) return
         clearTimeout(this.timer)
         this.ready = true
+        this.options.onProgress?.('')
         this.audio.mute(!!this.muted)
         this.state()
         if (this.audio.begin() === false) return this.finish('无法开始采集声音。')
         this.resolve(true)
         return
       }
+      for (const event of events) if (this.ready) this.handle(event, raw.sample_rate)
+    }
+    handle(e, sampleRate) {
       switch (e.type) {
+        case 'response.unit.started':
+          this.queue.noteStarted(e)
+          break
+        case 'response.unit.committed': {
+          const pending = this.queue.pendingInputId
+          const {send} = this.queue.acknowledge(e)
+          if (pending === this.queue.pendingInputId) break
+          clearTimeout(this.ackTimer)
+          if (send) this.transmit(send)
+          this.thinking = false
+          this.state()
+          break
+        }
+        case 'response.tool_call.aborted':
+          this.mark(e.tool_call_id, 'aborted')
+          this.thinking = false
+          this.state()
+          break
         case 'response.tool_call.done':
           this.invoke(e)
           break
         case 'response.think.begin':
-        case 'response.tool_call.begin':
+        case 'response.tool_call.delta':
           this.thinking = true
           this.state()
           break
-        case 'response.unit.committed':
+        case 'response.think.end':
           this.thinking = false
           this.state()
           break
-        case 'response.spoken.delta': {
+        case 'response.spoken.delta':
           if (this.skipping) break
-          const text = (e.steps || []).filter(s => s?.kind === 'text' && typeof s.text === 'string')
-            .map(s => s.text).join('')
-          if (text) {
-            this.transcript = (this.transcript + text).slice(-6000)
+          this.inReply = true
+          if (typeof e.text === 'string' && e.text) {
+            this.transcript = (this.transcript + e.text).slice(-6000)
             this.options.onTranscript(this.transcript)
           }
-          if (e.audio) this.audio.play(e.audio, e.sample_rate || 24000)
+          if (e.audio) this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
           break
-        }
         case 'response.spoken.end':
-          if (e.reason === 'turn_eos' || e.reason === 'listen') {
+          // "listen" yields to the user. A normal turn end lets queued audio
+          // finish playing. slot_eos and tts_pad are not turn boundaries.
+          if (e.reason === 'listen' || e.reason === 'turn_eos') {
+            if (e.reason === 'listen' && this.inReply) this.audio.interrupt()
             if (!this.skipping && e.reason === 'turn_eos' && typeof e.full_text === 'string' && e.full_text)
               this.options.onTranscript(e.full_text.slice(0,6000))
-            clearTimeout(this.skipTimer)
             this.transcript = ''
-            this.skipping = false
+            this.inReply = this.skipping = false
           }
           break
       }
     }
-    async invoke(e) {
-      const id = e.tool_call_id
-      if (typeof id !== 'string' || !id.trim() || id.length > 512 || this.calls.has(id)) return
-      this.calls.add(id)
-      if (e.error) return // ModelBest supplies its own parse-error result.
-      let content
-      try {
-        const {name,arguments:raw} = e.call
-        if (!this.allowed.has(name)) throw Error()
-        const args = typeof raw === 'string' ? JSON.parse(raw) : raw
-        if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error()
-        content = JSON.stringify(await this.options.onTool(name,args) ?? {})
-      } catch { content = '{"error":"工具名或参数无效。"}' }
-      if (this.ready) this.send({type:'input.tool_result', tool_call_id:id, content})
+    mark(id, status) {
+      if (typeof id !== 'string' || !id.trim() || id.length > 512) return false
+      this.calls.set(id, status)
+      if (this.calls.size > 256) this.calls.delete(this.calls.keys().next().value)
+      return true
     }
-    sendText(content) {
-      if (!this.ready || typeof content !== 'string' || !content.trim()) return false
-      return this.send({type:'input.standalone_event', event_id:'editor_' + ++this.events,content})
+    async invoke(e) {
+      const {tool_call_id:id, name, args_raw:raw} = e
+      const turn = this.turn
+      if (this.calls.has(id) || !this.mark(id, 'running')) return
+      let result
+      try {
+        if (!this.allowed.has(name)) throw Error()
+        const args = JSON.parse(raw)
+        if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error()
+        result = JSON.stringify(await this.options.onTool(name,args) ?? {})
+      } catch { result = '{"error":"工具名或参数无效。"}' }
+      if (!this.ready || this.calls.get(id) !== 'running' || this.turn !== turn) return
+      this.mark(id, 'done')
+      this.send({type:'input.tool_result', tool_call_id:id, result})
+    }
+    sendText(text) {
+      if (!this.ready || typeof text !== 'string' || !text.trim()) return false
+      return this.send({type:'input.standalone', event_id:'editor_' + ++this.events,text})
     }
     pageBudget() { return this.supportsPage ? 220000 : 0 }
     frame(image) {
@@ -181,15 +276,19 @@
       } catch { return false }
     }
     clearPage() { this.pageVersion++; this.page = null }
-    mute(value) { this.muted = !!value; this.audio?.mute(this.muted) }
+    mute(value) {
+      if (value) this.epoch++
+      this.muted = !!value
+      this.audio?.mute(this.muted)
+    }
     interrupt() {
       if (!this.ready) return
-      this.skipping = !!this.transcript
+      this.turn++
+      this.forceListen = true
+      this.skipping = this.skipping || !!this.inReply
+      this.inReply = this.thinking = false
       this.audio.interrupt()
-      if (this.skipping) {
-        clearTimeout(this.skipTimer)
-        this.skipTimer = setTimeout(() => { this.skipping = false; this.transcript = '' }, 2500)
-      }
+      this.state()
     }
     stop() { this.finish('') }
     finish(message) {
@@ -197,19 +296,23 @@
       this.closed = true
       this.ready = false
       clearTimeout(this.timer)
-      clearTimeout(this.skipTimer)
+      clearTimeout(this.ackTimer)
+      this.init = null
+      this.queue.stop()
+      this.calls.clear()
       this.audio?.close()
       this.clearPage()
       const ws = this.ws
       if (ws) {
         ws.onopen = ws.onerror = ws.onclose = ws.onmessage = null
-        try { if (ws.readyState === 1) ws.send('{"type":"session.close"}') } catch {}
+        try { if (ws.readyState === 1) ws.send(JSON.stringify(this.codec.encodeClose())) } catch {}
         ws.close()
       }
       this.resolve?.(false)
       this.options.onEnd(message)
     }
   }
+  MiniCPMVoice.validServer = validServer
   MiniCPMVoice.validKey = validKey
   window.MiniCPMVoice = MiniCPMVoice
 })()

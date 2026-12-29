@@ -1,4 +1,4 @@
-"""ModelBest adapter integration. Synthetic mic, real AudioWorklet, in-memory socket."""
+"""Cloud and self-hosted CPM-o. Synthetic mic, real AudioWorklet, in-memory socket."""
 from pathlib import Path
 import sys
 import tempfile
@@ -11,7 +11,14 @@ from tools.benchmark_ui import local_editor
 
 
 MOCK = r"""
-const mock = window.mockMini = {events:[], tracks:[], ready:false, invalid:[]}
+const mock = window.mockMini = {events:[], tracks:[], ready:false, invalid:[], autoAck:true, captured:0}
+// Observe real microphone units independently of the transport's ACK queue.
+window.AudioWorkletNode = class extends AudioWorkletNode {
+  constructor(...args) {
+    super(...args)
+    this.port.addEventListener('message', ({data}) => { if (data.type === 'frame') mock.captured++ })
+  }
+}
 Object.defineProperty(navigator, 'mediaDevices', {value:{getUserMedia:async options => {
   if (options.video) throw Error('Unexpected camera access')
   const ctx = mock.context = new AudioContext({sampleRate:48000})
@@ -47,8 +54,11 @@ window.WebSocket = class extends EventTarget {
       if (!mock.ready) mock.invalid.push('premature input')
       const input = event.input
       const bytes = Uint8Array.from(atob(input.audio_base64), c => c.charCodeAt(0))
-      const omni = new URL(this.url).searchParams.get('mode') === 'omni'
-      if (bytes.length !== 64000 || !input.input_id || 'sample_rate' in input ||
+      const url = new URL(this.url)
+      const omni = url.searchParams.get('mode') === 'omni'
+      const cloud = url.hostname === 'api.modelbest.cn'
+      if (bytes.length !== 64000 || !input.input_id ||
+          (cloud ? 'sample_rate' in input : input.sample_rate !== 16000) ||
           (omni ? input.video_frames?.length !== 1 : 'video_frames' in input))
         mock.invalid.push('wrong frame format')
       const samples = new Float32Array(bytes.buffer)
@@ -56,6 +66,9 @@ window.WebSocket = class extends EventTarget {
         mock.invalid.push('bad samples')
       event.silent = samples.every(v => v===0)
       delete input.audio_base64
+      if (mock.autoAck) queueMicrotask(() => this.emit(new MessageEvent('message', {data:JSON.stringify({
+        type:'response.unit.committed', input_id:input.input_id
+      })})))
     }
     mock.events.push(event)
   }
@@ -70,6 +83,58 @@ mock.tool = (id,name,args) => mock.receive({type:'response.tool_call.done',
 mock.results = id => mock.events.filter(e => e.type==='input.tool_result' && e.tool_call_id===id)
 mock.frames = () => mock.events.filter(e => e.type==='input.append')
 """
+
+
+def self_hosted(page):
+    # Switch directly from an authenticated cloud session to a local deployment.
+    page.click('#voiceSettingsOpen')
+    page.select_option('#voiceProvider', 'cpmo')
+    assert not page.is_visible('#voiceKey') and page.input_value('#voiceKey') == ''
+    page.fill('#voiceServer', 'ws://127.0.0.1:8000/v1/realtime')
+    page.uncheck('#voiceOmni')
+    page.click('#voiceSave')
+    page.evaluate("""() => {
+        Object.assign(mockMini, {events:[], ready:false, autoAck:false, captured:0})
+    }""")
+    page.click('#voiceStart')
+    page.wait_for_function("() => mockMini.events[0]?.type === 'session.init'")
+    assert page.evaluate("""() => {
+        const url = new URL(mockMini.socket.url)
+        return url.origin === 'ws://127.0.0.1:8000' && url.pathname === '/v1/realtime'
+            && url.searchParams.get('mode') === 'audio' && !url.href.includes('demo-FAKE')
+            && mockMini.protocols === undefined && !mockMini.tracks[0].enabled
+    }""")
+    init = page.evaluate('mockMini.events[0].payload')
+    assert init['protocol_version'] == '5' and init['input_mode'] == 'audio'
+    assert init['mode'] == 'full_duplex' and init['fc_duplex'] is True
+    assert {t['function']['name'] for t in init['system']['tools']} >= {'read_selection', 'propose_edit'}
+    page.evaluate("() => {mockMini.ready=true; mockMini.receive({type:'session.created'})}")
+    page.wait_for_function("() => mockMini.captured >= 2")
+    # The second real worklet unit is held until the server confirms the first.
+    assert page.evaluate("mockMini.frames().length === 1 && !mockMini.frames()[0].silent")
+    page.evaluate("""() => {
+        const input_id = mockMini.frames()[0].input.input_id
+        mockMini.receive({type:'response.unit.committed', input_id:'unrelated'})
+        if (mockMini.frames().length !== 1) throw Error('unrelated ACK released audio')
+        mockMini.receive({type:'response.unit.started', input_id, unit_index:42})
+        mockMini.receive({type:'response.unit.committed', unit_index:42})
+    }""")
+    page.wait_for_function("() => mockMini.frames().length === 2")
+    assert page.evaluate("mockMini.frames()[0].input.input_id !== mockMini.frames()[1].input.input_id")
+    page.evaluate("""() => mockMini.receive({type:'response.spoken.delta',
+        steps:[{kind:'text', text:'可以这样修改'}]})""")
+    page.click('#voiceInterrupt')
+    page.evaluate("""() => {
+        mockMini.autoAck = true
+        mockMini.receive({type:'response.unit.committed', input_id:mockMini.frames()[1].input.input_id})
+    }""")
+    page.wait_for_function("() => mockMini.frames().slice(2).some(e => e.input.force_listen === true)")
+    page.click('#voiceStop')
+    page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended' && mockMini.socket.readyState === 3")
+    assert page.evaluate("mockMini.events.at(-1).type === 'session.close' && !mockMini.invalid.length")
+    assert 'demo-FAKE' not in page.evaluate("JSON.stringify(mockMini.events)")
+    page.evaluate('mockMini.context.close()')
+    print('Self-hosted CPM-o v5, credential isolation, ACK flow control and force_listen passed')
 
 
 def exercise(driver, url):
@@ -228,6 +293,7 @@ def exercise(driver, url):
         page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended'")
         page.evaluate('mockMini.context.close()')
         print('MiniCPM omni one JPEG per unit, explicit page sharing and unsharing passed')
+    self_hosted(page)
     assert not errors, errors
     browser.close()
     print('MiniCPM synthetic mic, 16 kHz units, selection, approval, isolation and hangup passed')

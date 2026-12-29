@@ -2,6 +2,7 @@
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -50,7 +51,7 @@ class PrefixTests(unittest.TestCase):
     def test_no_process_on_unsupported_platform_or_disabled(self):
         for env, count in [('0', 8), ('1', 1)]:
             with patch.dict(os.environ, OPENCOCONUT_PREAMBLE=env), \
-                    patch.object(os, 'cpu_count', return_value=count):
+                    patch.object(preamble.hardware, 'profile', return_value=dict(standby=count >= 4)):
                 preamble.start(None, None, {}, self.fail)
 
 
@@ -67,7 +68,8 @@ class PreambleIntegrationTests(unittest.TestCase):
         self.chapter.write_text('Some text.')
         (self.root / 'refs.bib').write_text('@article{test,author={Test},title={Reference},journal={A},year={2025}}')
         stack.enter_context(patch.dict(os.environ, OPENCOCONUT_PREAMBLE='1'))
-        stack.enter_context(patch.object(os, 'cpu_count', return_value=4))
+        stack.enter_context(patch.object(preamble.hardware, 'profile', return_value=dict(
+            standby=True, parallel=True, proof=True, prefixBytes=256 * 1024)))
         stack.enter_context(patch.object(compiler.time, 'time', return_value=120))
         stack.enter_context(patch.object(compiler, '_cache', compiler.BuildCache()))
         stack.callback(compiler._cache.clear)
@@ -84,6 +86,32 @@ class PreambleIntegrationTests(unittest.TestCase):
             self.assertTrue(compiler._complete(result.path))
             self.assertIn('main.tex', compiler.sync_map(self.main, result.sync))
             return result.path.read_bytes()
+
+    def test_park_paper_without_bibtex_and_recheck_after_adding_citation(self):
+        body = PAPER.split(br'\bibliographystyle')[0].replace(br' and~\cite{test}', b'')
+        plain = body + br'\end{document}'
+        self.main.write_bytes(plain)
+        self.build(force=True)
+        self.main.write_bytes(plain.replace(b'x^2', b'x^3'))
+        self.build()
+        self.assertIsNotNone(preamble._idle)
+        self.main.write_bytes(plain.replace(b'x^2', b'x^4'))
+        self.build(True)
+        self.main.write_bytes(plain.replace(b'Formula', br'\section{More}\label{new} Formula'))
+        self.build(True)
+        seed = compiler._cache.lookup(self.main).seed
+        self.assertNotIn(Path('main.bbl'), seed)
+        self.assertIn(b'newlabel{new}', seed[Path('main.aux')])
+        self.build(force=True)
+        self.assertEqual(seed, compiler._cache.lookup(self.main).seed)
+        self.main.write_bytes(plain.replace(b'x^2', b'x^5'))
+        self.build()
+        self.main.write_bytes(PAPER)
+        self.build()
+        updated = compiler._cache.lookup(self.main).seed
+        self.assertIn(b'Reference', updated[Path('main.bbl')])
+        self.build(force=True)
+        self.assertEqual(updated, compiler._cache.lookup(self.main).seed)
 
     def test_new_expression_and_labels_require_exact_convergence(self):
         self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
@@ -128,6 +156,90 @@ class PreambleIntegrationTests(unittest.TestCase):
         with patch.object(preamble, 'start', wraps=preamble.start) as after:
             self.build(True)
             after.assert_called_once()
+
+    def test_rapid_prepare_overlaps_body_submission_and_keeps_timeout(self):
+        preparing = threading.Event()
+        sending = threading.Event()
+        original_prepare, original_finish = preamble.prepare, jobs.Job.finish
+
+        def prepare(*args):
+            preparing.set()
+            self.assertTrue(sending.wait(5))
+            return original_prepare(*args)
+
+        def finish(job, child, body, *, timeout):
+            self.assertEqual(timeout, 5)
+            self.assertTrue(preparing.wait(5))
+            sending.set()
+            return original_finish(job, child, body, timeout=timeout)
+
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, '_RAPID_SECONDS', 120), patch.object(preamble, 'prepare', prepare), \
+                patch.object(jobs.Job, 'finish', finish):
+            self.build(True)
+        self.assertIsNotNone(preamble._idle)
+
+    def test_parallel_disabled_keeps_preparation_after_the_build(self):
+        profile = dict(preamble.hardware.profile(), parallel=False)
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, '_RAPID_SECONDS', 120), \
+                patch.object(preamble.hardware, 'profile', return_value=profile), \
+                patch.object(preamble, 'ThreadPoolExecutor', side_effect=AssertionError), \
+                patch.object(preamble, 'start', wraps=preamble.start) as after:
+            self.build(True)
+            after.assert_called_once()
+
+    def test_worker_thread_unavailable_still_finishes_the_current_pass(self):
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, '_RAPID_SECONDS', 120), \
+                patch.object(preamble.ThreadPoolExecutor, 'submit', side_effect=RuntimeError) as submit, \
+                patch.object(preamble, 'start', wraps=preamble.start) as after:
+            self.build(True)
+            submit.assert_called_once()
+            after.assert_called_once()
+
+    def test_background_cancellation_is_propagated_before_cache_update(self):
+        current, previous = preamble._idle, compiler._cache.lookup(self.main)
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, '_RAPID_SECONDS', 120), \
+                patch.object(preamble, 'prepare', side_effect=jobs.Cancelled('superseded')), \
+                jobs.register(self.main, 'editor') as job, self.assertRaises(jobs.Cancelled):
+            compiler.build(self.main, job=job)
+        self.assertIsNone(preamble._idle)
+        self.assertIsNone(preamble._consuming)
+        self.assertIs(compiler._cache.lookup(self.main), previous)
+        self.assertIsNotNone(current.child.poll())
+        self.assertFalse(current.cwd.exists())
+
+    def test_save_while_waiting_for_candidate_reaps_it_and_keeps_previous_cache(self):
+        original_prepare, original_finish = preamble.prepare, jobs.Job.finish
+        current, previous = preamble._idle, compiler._cache.lookup(self.main)
+        finished = threading.Event()
+        created = []
+
+        def finish(*args, **kwargs):
+            result = original_finish(*args, **kwargs)
+            finished.set()
+            return result
+
+        def prepare(*args):
+            self.assertTrue(finished.wait(8))
+            created.append(original_prepare(*args))
+            jobs.invalidate(self.main)
+            return created[-1]
+
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(preamble, '_RAPID_SECONDS', 120), patch.object(preamble, 'prepare', prepare), \
+                patch.object(jobs.Job, 'finish', finish), jobs.register(self.main, 'editor') as job, \
+                self.assertRaises(jobs.Cancelled):
+            compiler.build(self.main, job=job)
+        self.assertEqual(len(created), 1)
+        self.assertIsNone(preamble._idle)
+        self.assertIsNone(preamble._consuming)
+        self.assertIs(compiler._cache.lookup(self.main), previous)
+        for worker in [current, *created]:
+            self.assertIsNotNone(worker.child.poll())
+            self.assertFalse(worker.cwd.exists())
 
     def test_cancel_reaps_both_workers_before_publication(self):
         current = preamble._idle

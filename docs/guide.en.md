@@ -55,13 +55,27 @@ Open **文件大纲** below the file tree to jump between sections in the curren
 
 ### Repeated body edits
 
-On macOS and Linux with at least four logical cores and pipe support, OpenCoconut can typeset up to 256 KiB before the previous edit in the main file. Eligible BibTeX projects have stable auxiliary files and at least 16 KiB of TeX sources. During rapid edits, the next pass can start processing this prefix while the current build finishes. After a longer pause, preparation waits until the current build ends.
+Open **项目工具 → 本机加速** for the hardware profile and process-wide input plan counters. The editor caches instructions to create directories, write files and link sources. New or deleted paths change the plan. Every execution uses fresh data. A plan hit can still require multiple TeX passes.
+
+macOS, Linux and Windows schedule previews according to CPU and memory limits. macOS can use Apple Accelerate to split color and alpha channels of transparent PNGs. Other systems use a portable path. Set `OPENCOCONUT_GRAPH=0` before launch to disable input plans or `OPENCOCONUT_ACCELERATE=0` to disable native PNG processing.
+
+On macOS and Linux with pipe support and enough resources, OpenCoconut can typeset the main file up to the previous edit. The device-specific limit ranges from 64 to 512 KiB. Eligible projects have stable auxiliary files and at least 16 KiB of TeX sources, with or without BibTeX. During rapid editing on higher-capacity machines, the next pass can prepare its input tree and prefix during the current pass. After a longer pause, preparation waits until the current build ends.
 
 Reuse requires matching source bytes, other inputs, temporary overrides and all auxiliary files. Earlier edits or changes to references or figures may require a regular build. One extra engine may use CPU and memory and expires after 20 idle seconds. Set `OPENCOCONUT_PREAMBLE=0` before launch to disable it. Windows uses regular incremental builds. Faster lossless compression can slightly increase PDF size on projects with large images. Shift-click the build button to bypass these optimizations.
 
 With auto-build enabled, accepting a voice or AI suggestion, pasting, inserting a figure or a citation from the search dialog, and replacing all matches schedule a build after about 16 ms. Continuous typing still waits for a pause.
 
-**Time to display the first page of the new full PDF**. We compared the build logic in `1e54b07` with this update on an Apple M5, Chromium 149 and Tectonic 0.17.0 with cached packages. Each cell reports the median of 21 edits across three runs of seven. [Measurements in CSV](benchmarks/edit-latency.csv)
+**Measurements by edit location** on Apple M5, Chromium 149 and Tectonic 0.17.0. We alternated builds against `c801eef` in runs of seven edits with cached packages. Times are medians from the build click until the edited page of the new full PDF paints. The script verified the displayed revision after every edit. Import, the first build and the pause before each edit are excluded. [Raw timings](benchmarks/replay-latency.csv)
+
+| Location | Pause | Edits per version | c801eef | This version |
+| --- | ---: | ---: | ---: | ---: |
+| Expanded 20-page benchmark, page 18 | 1.2 s | 14 | 415 ms | 237 ms |
+| 26-page Gemma 3 demo, first page | None | 28 | 1,006.5 ms | 1,000 ms |
+| Same Gemma 3 demo, first page | 1.2 s | 28 | 785.5 ms | 903.5 ms |
+
+Later edits to this document without BibTeX can reuse a longer source prefix. The first-page edit still requires processing the following pages. The paused Gemma 3 case had a higher median, so these runs show no consistent speedup on that report. Reproduce the first row with `python3 tools/benchmark_ui.py --body-page 18 --pause-ms 1200`.
+
+**Time to display the first page of the new full PDF**. The previous comparison measured `1e54b07` against `c801eef` on an Apple M5, Chromium 149 and Tectonic 0.17.0 with cached packages. Each cell reports the median of 21 edits across three runs of seven. [Measurements in CSV](benchmarks/edit-latency.csv)
 
 | Operation | Before | After |
 | --- | ---: | ---: |
@@ -264,6 +278,15 @@ The app stores service, address and model name locally. A manually entered key l
 
 ## Voice editing
 
+### Built-in CPM-o duplex
+
+Choose **CPM-o 内置双工** in **语音 → 设置** to use the [embedded CPM-o Desktop protocol codec and audio queue](../third_party/cpmo/README.md). You need a compatible model service. The editor works independently of the Desktop app and Codex.
+
+- **ModelBest** uses a key with MiniCPM-o 5.5 access. Reloading the page or saving another provider clears the key from memory.
+- **自托管** connects to a self-hosted semantic-v5 WebSocket service. Start the service first and enter its endpoint. For example, a local worker might use `ws://127.0.0.1:8000/v1/realtime`. Enable **使用排队网关** only for gateways that emit `session.queue_done` before initialization. Remote endpoints require WSS. Use a trusted endpoint that accepts browser connections without custom authorization headers. Keep credentials out of URLs. The editor never forwards the ModelBest key to this endpoint.
+
+Select text and start a call. Speak over the reply to let the model yield, or press **打断** to stop playback immediately and request listening on the next audio unit. Review and confirm any proposed edit yourself.
+
 ### CPM-o Desktop
 
 Set up a voice endpoint and task model in [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop/blob/main/docs/user-guide.zh-CN.md). MiniCPM-o 5.5 requires an authorized realtime endpoint using `semantic-v5`. Choose one integration.
@@ -275,14 +298,14 @@ Select source text, choose CPM-o Desktop in voice settings, save and click **允
 
 ### Direct calls from the editor
 
-1. Open **模型设置 → 实时语音设置**, choose your provider and enter its API key. Voice settings are independent of the text assistant.
+1. Open **模型设置 → 实时语音设置**, choose your provider and enter an API key or a self-hosted endpoint. Voice settings are independent of the text assistant.
 2. Select a passage or place the cursor at an insertion point. Click the microphone, check the selected material and model, then choose **开始对话** and allow microphone access. Try “Shorten this paragraph by one third and preserve the citations.” Interrupt by speaking or pressing **打断**. Review the changes, optionally edit the suggestion, then choose **确认应用** to apply or **放弃** to discard. The editor supports undo.
 3. Ask to jump to a source line, select a paragraph, compile, turn pages or zoom. Click **共享当前选区或光标** to switch editing targets during a call. To discuss a chart, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it.
 
 Calls send microphone audio and approved content to the selected service. API charges may apply. The model can only use specific in-editor tools. It cannot capture the desktop, send pages on its own, approve edits or operate other apps. Each shared selection is limited to 6,000 characters. Ending the call, closing the panel, switching files or going home releases the microphone. Browser users need a loopback address or HTTPS.
 
 - **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** defaults to `gpt-realtime-mini`. The key stays in the server process until it exits. You can also set `OPENCOCONUT_AI_VOICE_KEY` before launch.
-- **[ModelBest · MiniCPM-o 5.5](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Use a ModelBest key with access and credit. The local browser connects directly using WebSocket subprotocol authentication. The key lives in page memory until reload or switching back to OpenAI. Audio-only is the default. For PDF discussion, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
+- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Use a ModelBest key with access and credit. The local browser connects directly using WebSocket subprotocol authentication. Audio-only is the default. For PDF discussion, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
 - **Verification and recording**. Protocol tests use a mock service. Live authentication remains unverified. For HTTP 401, check the provider and API key. With Playwright 1.60+, Chromium and a cached example TeX environment, run `python3 tools/record_minicpm.py --check` to test recording offline. Use `python3 tools/record_minicpm.py --output demo.webm` to make a real call in an isolated example. Recording starts after key entry and exports a silent WebM only after the model proposes an edit and the user applies it. Keep private content out of the recording.
 
 ## Troubleshooting

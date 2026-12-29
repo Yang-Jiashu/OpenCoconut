@@ -14,6 +14,8 @@ import zlib
 from collections import OrderedDict
 from pathlib import Path
 
+from . import png_accelerate
+
 _MIB = 1024 ** 2
 _LIMIT = 16 * _MIB
 _MIN_PIXELS = 1_000_000
@@ -29,43 +31,65 @@ _SRGB = (b'[/CalRGB<</WhitePoint[.95046 1 1.08906]/Gamma[2.2 2.2 2.2]'
          b'/Matrix[.41239 .21264 .01933 .35758 .71517 .11919 .18048 .07219 .95053]>>]')
 
 
+def _portable_split(rows, width, count):
+    src, dst = 4 * width + 1, 3 * width + 1
+    rgb, mask = bytearray(dst * count), bytearray((width + 1) * count)
+    for i in range(count):
+        row = rows[i * src:(i + 1) * src]
+        start, end = i * dst, (i + 1) * dst
+        rgb[start] = row[0]
+        rgb[start+1:end:3] = row[1::4]
+        rgb[start+2:end:3] = row[2::4]
+        rgb[start+3:end:3] = row[3::4]
+        mask[i * (width + 1):(i + 1) * (width + 1)] = row[::4]
+    return rgb, mask
+
+
 def _split(width, height, compressed, job=None, *, alpha=True):
     stride = width * (4 if alpha else 3) + 1
     if alpha:
-        rgb = bytearray(1 + 3 * width)
         streams = [io.BytesIO(), io.BytesIO()]
         encoders = [zlib.compressobj(4), zlib.compressobj(4)]
     decoder = zlib.decompressobj()
     offset, count = 0, 0
-    # Limit unconsumed_tail copies and handle arbitrary IDAT boundaries.
-    pending, row = b'', b''
-    while pending or offset < len(compressed) or row:
+    # Amortize Python/native calls. Bound decoded pixels to 512 KiB per
+    # batch, even for panoramic figures and very high compression ratios.
+    batch = min(64, max(1, (512 * 1024) // stride))
+    pending = b''
+    while count < height:
+        if job:
+            job.check()
+        size = min(batch, height - count)
+        limit = size * stride
+        rows = b''
+        while len(rows) < limit:
+            if not pending and offset < len(compressed):
+                pending = compressed[offset:offset + 65536]
+                offset += len(pending)
+            part = decoder.decompress(pending, limit - len(rows))
+            if not part and (not pending or decoder.eof):
+                raise ValueError('Truncated PNG')
+            pending = decoder.unconsumed_tail
+            rows += part
+        if max(rows[::stride]) > 4:
+            raise ValueError('Invalid PNG row')
+        count += size
+        if alpha:
+            channels = png_accelerate.split(rows, width, size) or _portable_split(rows, width, size)
+            for stream, encoder, channel in zip(streams, encoders, channels):
+                stream.write(encoder.compress(channel))
+            if sum(s.tell() for s in streams) > _LIMIT:
+                raise ValueError('Image cache budget exceeded')
+    # A zlib trailer can straddle two input blocks. Consume it without
+    # accepting an extra pixel, a second stream, or a truncated checksum.
+    while not decoder.eof and (pending or offset < len(compressed)):
         if not pending:
             pending = compressed[offset:offset + 65536]
             offset += len(pending)
-        before = len(row)
-        row += decoder.decompress(pending, stride - len(row))
+        if decoder.decompress(pending, 1):
+            raise ValueError('Excess PNG data')
         pending = decoder.unconsumed_tail
-        if len(row) < stride:
-            if len(row) == before:
-                raise ValueError('Truncated PNG')
-            continue
-        if count >= height or row[0] > 4:
-            raise ValueError('Invalid PNG row')
-        if job and count % 64 == 0:
-            job.check()
-        count += 1
-        if not alpha:
-            row = b''
-            continue
-        rgb[0] = row[0]
-        rgb[1::3], rgb[2::3], rgb[3::3] = row[1::4], row[2::4], row[3::4]
-        streams[0].write(encoders[0].compress(rgb))
-        streams[1].write(encoders[1].compress(row[::4]))
-        if sum(s.tell() for s in streams) > _LIMIT:
-            raise ValueError('Image cache budget exceeded')
-        row = b''
-    if count != height or not decoder.eof or decoder.unused_data:
+    if not decoder.eof or decoder.unused_data or offset != len(compressed):
         raise ValueError('Invalid PNG length')
     if not alpha:
         return compressed, None

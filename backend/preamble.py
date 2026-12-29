@@ -1,6 +1,6 @@
 """One disposable, single-use TeX pass parked before the likely next edit.
 
-Only the interactive, fixed-point BibTeX path can consume it. A mismatch,
+Only the interactive, fixed-point path can consume it. A mismatch,
 expiry or pipe failure falls back to the normal compiler. Nothing is dumped
 to a format file, and only an exact byte-for-byte prefix can be reused.
 """
@@ -11,13 +11,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
+
+from . import hardware
 
 _IDLE_SECONDS = 20
 _RAPID_SECONDS = 0.9
 _MAX_SOURCE = 2 * 1024 * 1024
-_MAX_PREFIX = 256 * 1024
+_MAX_PREFIX = 512 * 1024
 _BEGIN = re.compile(rb'(?m)^[ \t]*\\begin\{document\}')
 _UNSAFE = re.compile(rb'filemoddate|filesize|filedump|mdfivesum|elapsedtime|randomseed|'
                      rb'uniformdeviate|normaldeviate|\\(?:openin|readline|catcode|'
@@ -182,7 +185,7 @@ class _Pass:
             self.temp.cleanup()
 
 
-def _prefix(source, edit_line):
+def _prefix(source, edit_line, limit=_MAX_PREFIX):
     """The editor supplies a zero-based hint, never a trusted content offset."""
     begin = _BEGIN.search(source)
     if not begin or begin.start() > 65536 or br'\documentclass' not in source[:begin.start()]:
@@ -193,7 +196,7 @@ def _prefix(source, edit_line):
     if type(edit_line) is int and 1 < edit_line <= 65536:
         end = source.find(br'\end{document}', stop)
         if end > stop:
-            lines = source[:min(_MAX_PREFIX, end)].split(b'\n', edit_line - 1)
+            lines = source[:min(limit, end)].split(b'\n', edit_line - 1)
             stop = max(stop, sum(len(line) + 1 for line in lines[:-1]))
     return source[:stop]
 
@@ -201,7 +204,7 @@ def _prefix(source, edit_line):
 def prepare(main, info, overlay, stage, edit_line=None):
     """Create an isolated candidate. It cannot serve requests until published."""
     if (os.name != 'posix' or os.environ.get('OPENCOCONUT_PREAMBLE') == '0'
-            or (os.cpu_count() or 1) < 4 or not info.graph or not info.comparable
+            or not hardware.profile()['standby'] or not info.graph or not info.comparable
             or info.strict or info.minute != int(time.time() // 60)
             or not Path('/dev/fd').is_dir()):
         return
@@ -215,7 +218,7 @@ def prepare(main, info, overlay, stage, edit_line=None):
                 or source.count(br'\begin{document}') != 1 or br'\endinput' in source
                 or _sensitive(main, source) or not _other_inputs_safe(main, info.stamp, overlay)):
             return
-        prefix = _prefix(source, edit_line)
+        prefix = _prefix(source, edit_line, hardware.profile()['prefixBytes'])
         if not prefix:
             return
         worker = _Pass(main, info, overlay, prefix, source)
@@ -289,9 +292,23 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None):
             _consuming = previous
         # After a writing pause the next pass can use idle time instead of
         # competing with the PDF that the user is currently waiting for.
-        if on_match and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
-            on_match()
-        if job.finish(worker.child, body, timeout=5) == 0:
+        if on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
+            job.check()
+            # Do not delay the current input pipe while building the next
+            # shadow tree. Join on every exit, including timeout/cancellation:
+            # the callback registers its candidate in the caller's ExitStack.
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix='tex-prepare') as pool:
+                try:
+                    pending = pool.submit(on_match)
+                except RuntimeError:
+                    pending = None  # Thread unavailable. Finish the current pass.
+                code = job.finish(worker.child, body, timeout=5)
+                if pending is not None:
+                    pending.result()
+            job.check()  # A save can arrive while awaiting the candidate.
+        else:
+            code = job.finish(worker.child, body, timeout=5)
+        if code == 0:
             result = worker.cwd, worker.out, worker.deps
             stack.callback(_release, worker)
             worker = None
