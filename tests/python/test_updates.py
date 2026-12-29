@@ -78,6 +78,16 @@ class UpdateTests(unittest.TestCase):
         (new_root/'backend/server.py').unlink()
         self.assertEqual(launcher.active(self.root),self.root)
 
+    def test_public_api_quota_falls_back_to_stable_asset(self):
+        limit = updates.urllib.error.HTTPError(updates.API,403,'quota',{},None)
+        sha = hashlib.sha256(self.raw).hexdigest()
+        payload = (sha+'  OpenCoconut-0.2.0.zip\n'+sha+'  opencoconut-0.2.0.vsix\n').encode()
+        with patch.object(updates, 'fetch', side_effect=[limit, payload]) as get:
+            self.assertEqual(updates.latest(), ('0.2.0',self.url,sha))
+            self.assertTrue(get.call_args.args[0].endswith('/releases/latest/download/SHA256SUMS'))
+        with patch.object(updates, 'fetch', side_effect=[limit, payload*2]), self.assertRaises(ValueError):
+            updates.latest()
+
     def test_digest_and_setup_failure_keep_old_version(self):
         self.app.action('mode','auto')
         with patch.object(updates,'fetch',self.fetch), patch.object(self.app,'prepare',side_effect=OSError) as prepare:

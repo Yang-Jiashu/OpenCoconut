@@ -8,7 +8,7 @@ const { newer } = require('./common')
 const repo = 'Yang-Jiashu/OpenCoconut'
 async function download(url, limit) {
   const response = await fetch(url, { signal:AbortSignal.timeout(30000) })
-  if (!response.ok || !response.url.startsWith('https://')) throw Error('GitHub Releases HTTP ' + response.status)
+  if (!response.ok || !response.url.startsWith('https://')) throw Object.assign(Error('GitHub Releases HTTP ' + response.status), {status:response.status})
   let size = 0
   const chunks = []
   for await (const chunk of response.body) {
@@ -16,6 +16,20 @@ async function download(url, limit) {
     chunks.push(chunk)
   }
   return Buffer.concat(chunks)
+}
+async function latest() {
+  try {
+    const data = await download('https://api.github.com/repos/'+repo+'/releases/latest',1048576)
+    return JSON.parse(data.toString())
+  } catch (e) {
+    if (![403,429].includes(e.status)) throw e
+    const base = 'https://github.com/'+repo+'/releases/'
+    const sums = await download(base+'latest/download/SHA256SUMS',4096)
+    const rows = [...sums.toString().matchAll(/^([a-f0-9]{64})  opencoconut-([0-9.]+)\.vsix\r?$/gm)]
+    if (rows.length !== 1) throw Error('Invalid release checksums.')
+    const [,hash,v] = rows[0], name = 'opencoconut-'+v+'.vsix'
+    return {tag_name:'v'+v, assets:[{name,digest:'sha256:'+hash,browser_download_url:base+'download/v'+v+'/'+name}]}
+  }
 }
 let checking = false
 module.exports = async function check(ctx, manual) {
@@ -27,7 +41,7 @@ module.exports = async function check(ctx, manual) {
   let approved = false
   try {
     await ctx.globalState.update('checked',Date.now())
-    const release = JSON.parse((await download('https://api.github.com/repos/'+repo+'/releases/latest',1048576)).toString())
+    const release = await latest()
     if (release.prerelease || release.draft || !newer(release.tag_name,v)) {
       if (manual) vscode.window.showInformationMessage('OpenCoconut '+v+' is up to date.')
       return

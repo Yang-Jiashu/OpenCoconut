@@ -49,7 +49,18 @@ def latest():
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
-        raise
+        if error.code not in (403, 429):
+            raise
+        # Public networks can share GitHub's anonymous API quota. The
+        # latest-release checksum asset is also available via github.com.
+        base = f'https://github.com/{REPO}/releases/'
+        sums = fetch(base+'latest/download/SHA256SUMS', 4096).decode('ascii')
+        rows = re.findall(r'^([0-9a-f]{64})  OpenCoconut-([0-9.]+)\.zip\r?$', sums, re.M)
+        if len(rows) != 1:
+            raise ValueError('发布校验信息无效')
+        digest, version = rows[0]
+        launcher.number(version)
+        return version, base+f'download/v{version}/OpenCoconut-{version}.zip', digest
     tag = release['tag_name']
     if release['draft'] or release['prerelease'] or not tag.startswith('v'):
         raise ValueError('发布版本无效')
