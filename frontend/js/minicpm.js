@@ -48,6 +48,7 @@
       if (o.server && !validServer(o.server)) return this.finish('双工服务地址无效。')
       if (!o.server && !validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
       this.audio = new window.MiniAudio({
+        duck:o.duck,
         onChunk:data => this.chunk(data),
         onSpeaking:active => { this.speaking = active; this.state() },
         onError:message => this.finish(message)
@@ -142,6 +143,10 @@
     }
     receive(raw) {
       if (this.closed) return
+      // The codec consumes begin events. Remember partial requests so a late
+      // done after an interruption cannot start a second, possibly paid model.
+      if (this.ready && (raw.type === 'response.tool_call.begin' || raw.type === 'response.tool_call.delta') &&
+          !this.calls.has(raw.tool_call_id)) this.mark(raw.tool_call_id, this.skipping ? 'aborted' : 'collecting')
       const {events,lifecycle} = this.codec.decode(raw)
       if (lifecycle?.type === 'session.closed')
         return this.finish('双工会话结束，请检查模型权限和输入格式。')
@@ -192,6 +197,7 @@
           break
         case 'response.think.begin':
         case 'response.tool_call.delta':
+          if (this.skipping || this.calls.get(e.tool_call_id) === 'aborted') break
           this.thinking = true
           this.state()
           break
@@ -230,7 +236,9 @@
     async invoke(e) {
       const {tool_call_id:id, name, args_raw:raw} = e
       const turn = this.turn
-      if (this.calls.has(id) || !this.mark(id, 'running')) return
+      if (this.calls.has(id) && this.calls.get(id) !== 'collecting') return
+      if (this.skipping) return this.mark(id, 'aborted')
+      if (!this.mark(id, 'running')) return
       let result
       try {
         if (!this.allowed.has(name)) throw Error()
@@ -284,6 +292,7 @@
     interrupt() {
       if (!this.ready) return
       this.turn++
+      for (const [id,status] of this.calls) if (status === 'collecting') this.mark(id,'aborted')
       this.forceListen = true
       this.skipping = this.skipping || !!this.inReply
       this.inReply = this.thinking = false

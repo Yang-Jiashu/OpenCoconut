@@ -21,6 +21,8 @@ TOOLS = [
     tool('propose_edit', '预览共享选区的完整替换稿或在指定光标处插入。先读取选区。仅提交 LaTeX，不加代码围栏。用户必须在编辑器点确认才写入。',
          replacement={'type': 'string', 'minLength': 1, 'maxLength': 12000}),
     tool('compile', '应用户要求编译 OpenCoconut 当前论文，返回状态和页数。未确认的建议不会参与编译。'),
+    tool('compile_and_show', '用户要求编译并翻页时只调用此工具。编译已确认的论文，成功后定位 PDF 页。',
+         page={'type': 'integer', 'minimum': 1}),
     tool('show_page', '在 OpenCoconut 预览区定位 PDF 页，不读取 PDF。',
          page={'type': 'integer', 'minimum': 1}),
     tool('zoom_pdf', '放大、缩小或重置 OpenCoconut PDF 预览。',

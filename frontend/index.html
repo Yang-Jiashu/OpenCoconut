@@ -169,8 +169,14 @@
     <div id="voiceNotice">
       <b id="voiceDestination">正在读取语音设置…</b>
       <p id="voicePrivacy">开始后，麦克风声音和下方选区可发送给 OpenAI，按 API 用量计费。改稿需你确认。</p>
+      <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
+      <small id="voiceWriterInfo" hidden></small>
     </div>
     <div id="voiceConnected" hidden></div>
+    <div id="voiceWriting" hidden>
+      <div class="row"><strong role="status">正在改稿，可继续说话</strong><i></i><button id="voiceCancelWrite">取消改稿</button></div>
+      <div id="voiceTask"></div>
+    </div>
     <div id="voiceFrame" hidden><span></span><button id="voiceUnshare">停止共享</button></div>
     <div id="voiceContext">
       <b id="voiceRange"></b>
@@ -224,6 +230,8 @@
         <label><input id="voiceGateway" type="checkbox"> 使用排队网关，等待分配模型后再初始化</label>
         <small>需自行启动模型服务。仅连接你信任的本机 WS 或远程 WSS 地址，不会转发云端密钥。</small>
       </div>
+      <label><input id="voiceDuck" type="checkbox" checked> 插话时自动压低助手音量</label>
+      <small>本机检测声音，停顿后恢复音量。环境嘈杂时可关闭。</small>
       <label><input id="voiceOmni" type="checkbox"> 允许手动分享 PDF 单页</label>
       <small>启用后以每秒一帧发送已确认的单页，未共享时发送空白画面。无需摄像头。</small>
     </div>

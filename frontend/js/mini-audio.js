@@ -1,17 +1,29 @@
 'use strict'
 ;(() => {
+  const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
   function encode(frame) {
-    const view = new DataView(new ArrayBuffer(64000))
-    for (let i = 0; i < 16000; i++) view.setFloat32(i * 4, frame[i], true)
-    const bytes = new Uint8Array(view.buffer)
+    const bytes = new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)
+    if (!littleEndian) {
+      const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+      for (let i = 0; i < frame.length; i++) view.setFloat32(i * 4, frame[i], true)
+    }
+    if (bytes.toBase64) return bytes.toBase64()
     let binary = ''
     for (let i = 0; i < bytes.length; i += 4096)
       binary += String.fromCharCode(...bytes.subarray(i, i + 4096))
     return btoa(binary)
   }
 
+  function decode(data) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data)
+    const raw = atob(data), bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    return bytes
+  }
+
   window.MiniAudio = class MiniAudio {
-    constructor({onChunk, onSpeaking, onError}) {
+    constructor({onChunk, onSpeaking, onError, duck = true}) {
+      this.duck = duck
       this.onChunk = onChunk
       this.onSpeaking = onSpeaking
       this.onError = onError
@@ -45,7 +57,7 @@
         await Promise.all([resume, mic, ctx.audioWorklet.addModule('mini-capture.js')])
         if (this.closed) return false
         const node = this.node = new AudioWorkletNode(ctx, 'mini-capture', {
-          channelCount:1, channelCountMode:'explicit', outputChannelCount:[1]
+          numberOfInputs:2, channelCount:1, channelCountMode:'explicit', outputChannelCount:[1]
         })
         node.onprocessorerror = () => this.fail('音频处理失败，请重新连接。')
         node.port.onmessage = ({data}) => {
@@ -79,7 +91,7 @@
 
     capture(type) {
       for (const track of this.stream.getAudioTracks()) track.enabled = !this.muted
-      this.node.port.postMessage({type, muted:this.muted, epoch:++this.epoch})
+      this.node.port.postMessage({type, muted:this.muted, epoch:++this.epoch, duck:this.duck})
     }
 
     play(base64, sampleRate = 24000) {
@@ -89,14 +101,14 @@
           !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000)
         return this.fail('模型返回的音频格式无效。')
       try {
-        const raw = atob(base64)
+        const raw = decode(base64)
         if (!raw.length || raw.length % 4) throw Error()
         const count = raw.length / 4
         const ctx = this.ctx
         const start = Math.max(ctx.currentTime, this.next)
         if (start + count / sampleRate - ctx.currentTime > 8 || this.sources.size >= 128)
           return this.fail('待播放语音过长，已结束本次通话。')
-        const view = new DataView(Uint8Array.from(raw, c => c.charCodeAt(0)).buffer)
+        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
         const buffer = ctx.createBuffer(1, count, sampleRate)
         const samples = buffer.getChannelData(0)
         for (let i = 0; i < count; i++) {
@@ -106,7 +118,7 @@
         }
         const source = ctx.createBufferSource()
         source.buffer = buffer
-        source.connect(ctx.destination)
+        source.connect(this.node, 0, 1)
         source.onended = () => {
           source.disconnect()
           if (this.sources.delete(source) && !this.sources.size) this.onSpeaking(false)

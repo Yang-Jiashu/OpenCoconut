@@ -78,7 +78,8 @@ def exercise(driver, url, root, foreground=False):
             return value
 
         assert 'tools' in rpc('initialize', protocolVersion='2025-11-25')['capabilities']
-        assert len(rpc('tools/list')['tools']) == 6
+        assert {t['name'] for t in rpc('tools/list')['tools']} == {
+            'read_selection', 'propose_edit', 'compile', 'compile_and_show', 'show_page', 'zoom_pdf', 'get_status'}
         call('read_selection', True)
         page.click('#voiceStart')
         page.wait_for_function("() => document.querySelector('#voiceStatus').textContent === '已允许调用'")
@@ -86,6 +87,7 @@ def exercise(driver, url, root, foreground=False):
         assert call('read_selection') == dict(text='f(x) = x^2', mode='replace')
         call('go_to_line', True, line=4)
         call('show_page', True, page=True)
+        call('compile_and_show', True, page=0)
         call('propose_edit', replacement='f(x) = x^3')
         page.locator('#voiceApply:enabled').wait_for()
         assert 'x^2' in page.inner_text('#voiceDiff') and 'x^3' in page.inner_text('#voiceDiff')
@@ -93,9 +95,9 @@ def exercise(driver, url, root, foreground=False):
         page.click('#voiceApply')
         assert page.evaluate('() => cm.getValue()') == original.replace('x^2','x^3')
         assert call('read_selection')['text'] == 'f(x) = x^3'
-        assert call('compile')['status'].startswith(('编译成功','编译中'))
+        assert call('compile_and_show', page=2)['status'].startswith(('编译成功','编译中'))
         page.wait_for_function("""old => document.querySelector('#pages').dataset.documentId !== old""", arg=first, timeout=60000)
-        page.locator(canvas).wait_for()
+        page.wait_for_function('() => preview.proofPage() === 2')
         assert call('get_status') == dict(status='编译成功', pages=2)
         assert call('show_page', page=2)['page'] == 2
         page.locator('#pages [data-page-number="2"] canvas[data-state="ready"]').wait_for()

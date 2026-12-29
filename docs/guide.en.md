@@ -278,6 +278,14 @@ The app stores service, address and model name locally. A manually entered key l
 
 ## Voice editing
 
+### Keep talking while the text assistant edits
+
+Select a passage and open the voice panel. With built-in CPM-o or OpenAI Realtime, you can enable **本次通话用文字助手后台改稿** before starting a call. Check the displayed text model and endpoint. This option starts off for each call. Configure the text assistant under **模型设置**.
+
+The voice model can delegate a rewrite using a short instruction. The editor sends the shared passage and that instruction to the selected text assistant. Keep talking, navigate or request status while it works. Replacement requests supersede earlier drafts. Changing the shared target, editing the source, clicking **取消改稿** or ending the call discards pending results. Submitted requests may still incur charges.
+
+Review the draft and click **确认应用** to apply it. Share the selection again if you want the voice model to read the new text. Ask to compile and go to page three in one command. The editor can perform both actions in one tool call and keeps the previous preview on build failure.
+
 ### Built-in CPM-o duplex
 
 Choose **CPM-o 内置双工** in **语音 → 设置** to use the [embedded CPM-o Desktop protocol codec and audio queue](../third_party/cpmo/README.md). You need a compatible model service. The editor works independently of the Desktop app and Codex.
@@ -285,7 +293,9 @@ Choose **CPM-o 内置双工** in **语音 → 设置** to use the [embedded CPM-
 - **ModelBest** uses a key with MiniCPM-o 5.5 access. Reloading the page or saving another provider clears the key from memory.
 - **自托管** connects to a self-hosted semantic-v5 WebSocket service. Start the service first and enter its endpoint. For example, a local worker might use `ws://127.0.0.1:8000/v1/realtime`. Enable **使用排队网关** only for gateways that emit `session.queue_done` before initialization. Remote endpoints require WSS. Use a trusted endpoint that accepts browser connections without custom authorization headers. Keep credentials out of URLs. The editor never forwards the ModelBest key to this endpoint.
 
-Select text and start a call. Speak over the reply to let the model yield, or press **打断** to stop playback immediately and request listening on the next audio unit. Review and confirm any proposed edit yourself.
+When you speak over the reply, the local audio thread lowers playback volume while the model decides whether to yield. Disable **插话时自动压低助手音量** if noise triggers it. Press **打断** to stop playback immediately and request listening on the next audio unit. Use **取消改稿** separately to cancel pending drafts.
+
+**Local checks** require Playwright, Chromium and a working LaTeX setup. Run `python3 tests/browser/minicpm.py` to test attenuation with synthetic audio. Run `python3 tools/benchmark_duplex.py` to compare separate and combined tools. It edits page 16 of an 18-page sample, times tool dispatch through painting the new page, then checks the PDF text. Each mode has two warmups and eleven measured runs. No live microphone, model inference or network delay enters the measurements.
 
 ### CPM-o Desktop
 

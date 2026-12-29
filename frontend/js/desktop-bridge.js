@@ -23,7 +23,7 @@ window.DesktopBridge = class {
       if (signal.aborted) return this.revoke()
       this.options.onState('available')
       const names = {read_selection:'读取选区', propose_edit:'提出修改', compile:'编译论文',
-        show_page:'定位 PDF', zoom_pdf:'缩放 PDF', get_status:'检查编译状态'}
+        compile_and_show:'编译并定位 PDF', show_page:'定位 PDF', zoom_pdf:'缩放 PDF', get_status:'检查编译状态'}
       while (!signal.aborted) {
         const {request} = await this.request('poll', {}, signal)
         if (!request || signal.aborted) continue
@@ -34,7 +34,7 @@ window.DesktopBridge = class {
             const action = this.options.onTool(name, args)
             // A cold TeX build can outlast the tool request. Let it continue
             // and keep serving status queries instead of losing the session.
-            if (name === 'compile') {
+            if (name === 'compile' || name === 'compile_and_show') {
               let timer
               try {
                 result = await Promise.race([action, new Promise(resolve => {

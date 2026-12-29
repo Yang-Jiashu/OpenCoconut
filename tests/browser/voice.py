@@ -114,6 +114,79 @@ def tool(page, name, args):
     return page.evaluate('id => JSON.parse(mockVoice.result(id))', call_id)
 
 
+def background_writer(page, editor, start):
+    # Hold the reply while real voice commands run. Even a server that ignores
+    # cancellation must not be able to publish a stale result.
+    page.evaluate("""() => {
+        const request = api
+        window.tasks = []
+        window.api = (op, args, upload, signal) => {
+            if (op === 'aiSettings') return Promise.resolve({provider:'ollama',
+                revision:'reviewed', model:'test-author', baseUrl:'http://localhost:11434'})
+            if (op !== 'ai') return request(op,args,upload,signal)
+            return new Promise(resolve => tasks.push({args,resolve,signal}))
+        }
+    }""")
+    editor('setSelection({line:2,ch:0}, {line:2,ch:6})')
+    page.click('#voiceOpen')
+    assert not page.is_checked('#voiceWriter')
+    page.check('#voiceWriter')
+    page.locator('#voiceWriterInfo', has_text='test-author').wait_for()
+    page.locator('#voiceStart:enabled').wait_for()
+    start()
+
+    def rewrite(instruction):
+        return tool(page, 'rewrite_selection', dict(instruction=instruction))
+
+    assert '已启动' in rewrite('压缩')['status']
+    assert '已在' in rewrite('压缩')['status']
+    assert page.evaluate('tasks.length') == 1
+    sent = page.evaluate('tasks[0].args')
+    assert sent['revision'] == 'reviewed' and 'Manual' in sent['prompt'] and 'Private' not in sent['prompt']
+    assert tool(page, 'get_status', {})['writing'] == '改稿中'
+    assert tool(page, 'go_to_line', {'line': 1}) == {'line': 1, 'status': '已跳转，改稿位置未变。'}
+    rewrite('压缩，保留引用')
+    assert page.evaluate('tasks[0].signal.aborted')
+    page.evaluate("tasks[0].resolve('Stale')")
+    assert not page.is_visible('#voiceProposal')
+    page.click('#voiceCancelWrite')
+    assert page.evaluate('tasks[1].signal.aborted')
+    page.evaluate("tasks[1].resolve('Cancelled')")
+    assert not page.is_visible('#voiceProposal')
+    rewrite('精简')
+    page.evaluate("tasks[2].resolve('Writer draft')")
+    page.locator('#voiceApply:enabled').wait_for()
+    assert page.input_value('#voiceReplacement') == 'Writer draft'
+    assert editor('getLine(2)') == 'Manual'
+    page.fill('#voiceReplacement', 'Hand edited')
+    assert 'error' in rewrite('不要覆盖手动修改')
+    assert page.evaluate('tasks.length') == 3
+    page.fill('#voiceReplacement', 'Writer draft')
+    page.click('#voiceApply')
+    assert editor('getLine(2)') == 'Writer draft'
+    assert 'error' in tool(page, 'read_selection', {})
+    assert 'Writer draft' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+    page.click('#voiceShare')
+    rewrite('保留数字')
+    editor("replaceRange('Changed', {line:2,ch:0}, {line:2,ch:12})")
+    assert page.evaluate('tasks[3].signal.aborted')
+    page.evaluate("tasks[3].resolve('Other version')")
+    assert not page.is_visible('#voiceProposal')
+    editor('setSelection({line:2,ch:0}, {line:2,ch:7})')
+    page.click('#voiceShare')
+    rewrite('翻译')
+    assert '已取消' in tool(page, 'cancel_rewrite', {})['status']
+    rewrite('润色')
+    page.click('#voiceStop')
+    assert page.evaluate('tasks[5].signal.aborted')
+    assert not page.is_checked('#voiceWriter')
+    start()
+    assert 'error' in rewrite('未授权')
+    assert page.evaluate('tasks.length') == 6
+    page.click('#voiceClose')
+    print('Non-blocking writer, consent, replacement, cancellation, stale results and approval passed')
+
+
 def exercise(driver, url, engine):
     browser = getattr(driver, engine).launch()
     page, errors, offers, saves = open_editor(browser, url)
@@ -212,6 +285,7 @@ def exercise(driver, url, engine):
     page.click('#voiceClose')
     released()
     assert len(offers) == 2 and all('Private' not in str(offer) for offer in offers)
+    background_writer(page, editor, start)
     assert not errors, errors
     browser.close()
     print(engine, 'voice consent, mute, proposal review, stale edit, small window and disconnect passed')
@@ -226,10 +300,14 @@ def exercise_pages(driver, url, engine):
     page.click('#voiceOpen')
     page.click('#voiceStart')
     page.locator('#voiceMute').wait_for()
-    result = tool(page, 'compile', {})
-    assert result['status'] == '编译成功' and result['pages'] == 2, result
+    result = tool(page, 'compile_and_show', {'page': 2})
+    assert result == dict(status='编译成功', pages=2, page=2), result
     assert page.locator('#pages').get_attribute('data-document-id') != before
-    assert tool(page, 'show_page', {'page': 2})['page'] == 2
+    assert page.evaluate("preview.proofPage()") == 2
+    assert tool(page, 'show_page', {'page': 1})['page'] == 1
+    assert tool(page, 'compile_and_show', {'page': 2})['page'] == 2
+    assert page.evaluate("preview.proofPage()") == 2
+    assert 'error' in tool(page, 'compile_and_show', {'page': 3})
     page.locator('#pages [data-page-number="2"] canvas[data-state=ready]').wait_for()
     image = page.locator('img#voicePageImage')
     sent = """() => mockVoice.sent.flatMap(e => e.item?.content || [])
@@ -263,6 +341,23 @@ def exercise_pages(driver, url, engine):
     assert page.evaluate(sent) == images
     page.click('#voiceStop')
     assert len(offers) == 1 and not errors, errors
+    # Let the real build finish after interrupt. Its scheduled page jump must
+    # not take the reader away from the current page.
+    page.click('#voiceShare')
+    page.click('#voiceStart')
+    page.locator('#voiceMute').wait_for()
+    page.evaluate("""() => {
+        mockVoice.tool('compile_and_show', {page:1})
+        document.querySelector('#voiceInterrupt').click()
+    }""")
+    page.wait_for_function('() => !busy && compiled === revision', timeout=30000)
+    assert page.evaluate('preview.proofPage()') == 2
+    page.evaluate(r"cm.replaceRange('\\UnknownVoiceControl ',{line:2,ch:0})")
+    result = tool(page, 'compile_and_show', {'page': 1})
+    assert result['status'] == '编译出错' and 'page' not in result, result
+    assert page.evaluate('preview.proofPage()') == 2
+    page.click('#voiceStop')
+    assert not errors, errors
     browser.close()
     print(engine, 'voice compile, second-page preview, explicit sharing and stale image rejection passed')
 

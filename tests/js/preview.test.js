@@ -99,6 +99,21 @@ function viewer(width = 640) {
   return {window, preview, root, jobs, errors, pdf, frame, jump}
 }
 
+test('a voice page request paints the destination first and checks for cancellation after parsing', async () => {
+  const {preview, root, pdf, jobs, frame} = viewer()
+  await preview.show(pdf('target'), () => 37)
+  await frame()
+  assert.equal(jobs[0].n, 37)
+  const before = root.scrollTop
+  let requested = 80
+  const job = preview.show(pdf('cancelled'), () => requested)
+  requested = false
+  await job
+  assert.equal(root.scrollTop, before)
+  await preview.show(pdf('out-of-range'), () => 999)
+  assert.equal(root.scrollTop, before)
+})
+
 test('warm PDF.js once when the pane opens and reuse it for the first document', async () => {
   const {preview, root, pdf, jobs} = viewer(0)
   preview.resize.notify()

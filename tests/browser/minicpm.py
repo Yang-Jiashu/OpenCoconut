@@ -85,14 +85,66 @@ mock.frames = () => mock.events.filter(e => e.type==='input.append')
 """
 
 
+def check_ducking(page):
+    # Measure output samples on the browser audio thread. No clock, simulated
+    # network delay, microphone permission or remote model is involved.
+    for rate in [44100, 48000]:
+        for enabled in [True, False]:
+            result = page.evaluate("""async ([rate,duck]) => {
+                const ctx = new OfflineAudioContext(1, rate * .8, rate)
+                await ctx.audioWorklet.addModule('mini-capture.js')
+                const node = new AudioWorkletNode(ctx,'mini-capture',{
+                    numberOfInputs:2, channelCount:1, channelCountMode:'explicit', outputChannelCount:[1]
+                })
+                const source = (port, signal) => {
+                    const input = ctx.createBufferSource()
+                    input.buffer = ctx.createBuffer(1,ctx.length,rate)
+                    const data = input.buffer.getChannelData(0)
+                    for (let i=0; i<data.length; ++i) data[i] = signal(i / rate)
+                    input.connect(node,0,port)
+                    input.start()
+                }
+                // A short mic-only burst, a click during playback, then speech.
+                source(0,t => (t < .02 || (t > .1 && t < .11) || (t >= .2 && t < .4)) ?
+                    .1*Math.sin(t*440*Math.PI) : 0)
+                source(1,t => t >= .05 ? .5 : 0)
+                node.port.postMessage({type:'begin',epoch:1,muted:false,duck})
+                node.connect(ctx.destination)
+                const data = (await ctx.startRendering()).getChannelData(0)
+                return {
+                    noLeak:data.slice(0,rate*.05).every(x=>x===0),
+                    click:data.slice(rate*.08,rate*.2).every(x=>x===.5),
+                    delay:1000*(data.findIndex((v,i)=>i>=rate*.2 && v<=.0501)/rate-.2),
+                    quiet:data[Math.floor(rate*.35)], recovered:data[Math.floor(rate*.76)]
+                }
+            }""", [rate, enabled])
+            assert result['noLeak'] and result['click'] and result['recovered'] == .5, result
+            if enabled:
+                assert 40 <= result['delay'] < 55 and .049 <= result['quiet'] <= .051, result
+                print(f"AudioWorklet {rate} Hz, 90% attenuation after {result['delay']:.1f} ms")
+            else:
+                assert result['quiet'] == .5, result
+
+
 def self_hosted(page):
     # Switch directly from an authenticated cloud session to a local deployment.
     page.click('#voiceSettingsOpen')
     page.select_option('#voiceProvider', 'cpmo')
     assert not page.is_visible('#voiceKey') and page.input_value('#voiceKey') == ''
+    assert page.is_checked('#voiceDuck')
+    page.uncheck('#voiceDuck')
     page.fill('#voiceServer', 'ws://127.0.0.1:8000/v1/realtime')
     page.uncheck('#voiceOmni')
     page.click('#voiceSave')
+    page.evaluate("""() => {
+        window.readAISettings = async () => ({target:'Local writer',name:'Local',revision:'pinned'})
+        const request = api
+        window.api = (op,args,...more) => op === 'ai'
+            ? new Promise(resolve => { mockMini.write = {args,resolve} })
+            : request(op,args,...more)
+    }""")
+    page.check('#voiceWriter')
+    page.locator('#voiceWriterInfo',has_text='Local writer').wait_for()
     page.evaluate("""() => {
         Object.assign(mockMini, {events:[], ready:false, autoAck:false, captured:0})
     }""")
@@ -107,8 +159,19 @@ def self_hosted(page):
     init = page.evaluate('mockMini.events[0].payload')
     assert init['protocol_version'] == '5' and init['input_mode'] == 'audio'
     assert init['mode'] == 'full_duplex' and init['fc_duplex'] is True
-    assert {t['function']['name'] for t in init['system']['tools']} >= {'read_selection', 'propose_edit'}
+    assert {t['function']['name'] for t in init['system']['tools']} >= {
+        'read_selection', 'propose_edit', 'rewrite_selection', 'compile_and_show'}
     page.evaluate("() => {mockMini.ready=true; mockMini.receive({type:'session.created'})}")
+    page.evaluate("mockMini.tool('write','rewrite_selection',{instruction:'改为学术英语'})")
+    page.wait_for_function("() => mockMini.write && mockMini.results('write').length===1")
+    assert page.evaluate("mockMini.write.args.revision === 'pinned'")
+    page.evaluate("mockMini.tool('status','get_status',{})")
+    page.wait_for_function("() => mockMini.results('status')[0]?.content.includes('改稿中')")
+    page.evaluate("mockMini.write.resolve('Revised by text model')")
+    page.locator('#voiceProposal').wait_for()
+    assert page.input_value('#voiceReplacement') == 'Revised by text model'
+    assert 'Revised by text model' not in page.evaluate('JSON.stringify(mockMini.events)')
+    page.click('#voiceDiscard')
     page.wait_for_function("() => mockMini.captured >= 2")
     # The second real worklet unit is held until the server confirms the first.
     assert page.evaluate("mockMini.frames().length === 1 && !mockMini.frames()[0].silent")
@@ -131,6 +194,9 @@ def self_hosted(page):
     page.wait_for_function("() => mockMini.frames().slice(2).some(e => e.input.force_listen === true)")
     page.click('#voiceStop')
     page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended' && mockMini.socket.readyState === 3")
+    page.click('#voiceSettingsOpen')
+    assert not page.is_checked('#voiceDuck')
+    page.click('#voiceCancel')
     assert page.evaluate("mockMini.events.at(-1).type === 'session.close' && !mockMini.invalid.length")
     assert 'demo-FAKE' not in page.evaluate("JSON.stringify(mockMini.events)")
     page.evaluate('mockMini.context.close()')
@@ -171,6 +237,7 @@ def exercise(driver, url):
     page.route('**/*', route)
     page.add_init_script(MOCK)
     page.goto(url)
+    check_ducking(page)
     page.click('.projectOpen')
     page.locator('#auto').uncheck()
     editor = page.locator('.CodeMirror')

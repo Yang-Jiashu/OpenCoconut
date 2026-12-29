@@ -31,7 +31,8 @@ function operation(input) {
   if (count !== 1) return
   if (name === 'propose_edit' && typeof args.replacement === 'string' && args.replacement.trim() &&
       args.replacement.length <= 12000 && !args.replacement.includes('\0')) return {name, args}
-  if (name === 'show_page' && Number.isSafeInteger(args.page) && args.page > 0) return {name, args}
+  if ((name === 'show_page' || name === 'compile_and_show') &&
+      Number.isSafeInteger(args.page) && args.page > 0) return {name, args}
   if (name === 'zoom_pdf' && ['in', 'out', 'reset'].includes(args.zoom)) return {name, args:{action:args.zoom}}
 }
 

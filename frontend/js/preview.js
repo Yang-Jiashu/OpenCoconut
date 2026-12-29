@@ -154,7 +154,7 @@ window.Preview = class Preview {
     this.schedule()
   }
 
-  async show(blob) {
+  async show(blob, targetPage) {
     const generation = ++this.generation
     if (this.proof && !this.proof.shown) this.clearProof()
     let doc, first, loading
@@ -171,7 +171,10 @@ window.Preview = class Preview {
     if (generation !== this.generation) return 0
 
     const saved = !this.doc && this.recent.get(blob.etag)
-    const anchor = saved?.anchor || this.anchor()
+    // Resolve only after parsing. The user may have interrupted or navigated.
+    const page = targetPage?.()
+    const anchor = Number.isSafeInteger(page) && page >= 1 && page <= doc.numPages
+      ? {index:page-1, offset:0, gap:0, left:0} : saved?.anchor || this.anchor()
     if (this.proof?.shown) this.proof.replacing = true
     else this.clearProof()
     this.invalidate(true, blob)

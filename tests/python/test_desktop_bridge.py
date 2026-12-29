@@ -83,6 +83,9 @@ class BridgeTests(unittest.TestCase):
         self.assertIn('error', self.post(**{'X-OpenCoconut-Bridge': server.TOKEN}))
         for data in [{'op': 'projects'}, {'name': 'delete', 'args': {}},
                      {'name': 'show_page', 'args': {'page': True}},
+                     {'name': 'compile_and_show', 'args': {'page': -1}},
+                     {'name': 'compile_and_show', 'args': {'page': 1, 'file': 'other.tex'}},
+                     {'name': 'rewrite_selection', 'args': {'instruction': 'polish'}},
                      {'name': 'propose_edit', 'args': {'replacement': 'a' * 12001}},
                      {'name': 'read_selection', 'args': {'path': 'a.tex'}}]:
             self.assertIn('error', self.post(data=data))

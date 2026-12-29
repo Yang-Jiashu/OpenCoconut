@@ -91,6 +91,30 @@ function editor() {
   }
 }
 
+test('a joined build follows the current revision through saving and PDF loading without double compiling', async () => {
+  const e = editor()
+  e.enter()
+  await e.tick()
+  e.edit('new voice edit')
+  let settled = 0
+  const request = () => e.run('build()').then(() => settled++)
+  const a = request()
+  e.builds[0].finish('old')
+  await e.tick()
+  const b = request()
+  assert.equal(e.builds.length, 2)
+  assert.equal(settled, 0)
+  e.preview.block = true
+  e.builds[1].finish('new')
+  await e.tick()
+  assert.equal(settled, 0)
+  e.render()
+  await Promise.all([a,b])
+  assert.equal(settled, 2)
+  assert.deepEqual(e.shown,['new'])
+  assert.equal(e.builds.length, 2)
+})
+
 test('continuous input saves within 1.2s but waits for 200ms of quiet before compiling', async () => {
   const e = editor()
   for (let i = 0; i < 25; i++) { e.edit(String(i)); await e.tick(100) }

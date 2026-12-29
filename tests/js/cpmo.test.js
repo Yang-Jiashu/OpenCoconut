@@ -126,6 +126,28 @@ test('late, duplicate and aborted tool replies cannot overwrite the next turn', 
   assert.deepEqual(sent.slice(1), [{type:'input.tool_result', tool_call_id:'ok', content:'{"text":"一段文字"}'}])
 })
 
+test('a late tool completion from an interrupted reply cannot start a writer', async t => {
+  const calls = []
+  const {client, connect, receive} = setup(t, {
+    tools:[{name:'rewrite_selection'}], onTool:(name, args) => calls.push(args.instruction)
+  })
+  await connect()
+  const done = id => receive('response.tool_call.done', {
+    tool_call_id:id, call:{name:'rewrite_selection', arguments:{instruction:id}}
+  })
+  receive('response.tool_call.begin', {tool_call_id:'partial'})
+  receive('response.spoken.delta', {audio:'sample'})
+  client.interrupt()
+  done('late')
+  receive('response.spoken.end', {reason:'listen'})
+  done('partial')
+  done('late')
+  receive('response.tool_call.delta', {tool_call_id:'next', args_delta:'{'})
+  done('next')
+  await next()
+  assert.deepEqual(calls,['next'])
+})
+
 test('bounded backpressure and ACK timeout release capture, playback and socket', async t => {
   const {client, connect, ended, timers} = setup(t)
   await connect()

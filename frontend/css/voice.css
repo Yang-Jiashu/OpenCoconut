@@ -31,6 +31,11 @@ body.is-editor.voice-open {
 #voiceBody>* { margin-bottom:13px }
 #voiceBody p { margin:5px 0; color:#476275 }
 #voiceDestination { color:var(--accent) }
+#voiceWriterChoice { display:flex; align-items:center; gap:5px; cursor:pointer; margin-top:10px }
+#voiceWriterInfo { display:block; margin-top:6px; color:var(--muted) }
+#voiceWriting { padding:10px 12px; background:#e3f7ef; color:#096249; border-radius:10px }
+#voiceWriting .row { flex-wrap:wrap; gap:4px }
+#voiceTask { margin-top:6px; max-height:5em; overflow:auto }
 #voiceRange { font-size:.95em }
 #voiceContext,#voiceProposal,#voiceReply { padding:12px; background:white; border:1px solid var(--line); border-radius:12px }
 #voiceExcerpt,#voiceDiff { white-space:pre-wrap; overflow:auto; font:13px/1.6 Menlo,monospace; max-height:16vh; margin:9px 0 }
@@ -60,5 +65,8 @@ body.is-editor.voice-open {
 #voiceSettings nav { margin-bottom:16px }
 #voiceSettings input[readonly] { background:#f6faf9; color:#486170 }
 #voiceMiniOptions { margin-bottom:14px; padding:10px 12px; background:#eff8f5; border-radius:9px }
+#voiceMiniOptions label { display:block; margin-top:10px }
+#voiceMiniOptions label:has(input[type=checkbox]) { display:flex; align-items:center; gap:5px }
+#voiceMiniOptions small { color:#476275; margin-top:4px }
 #voiceConnected,#voiceFrame { color:var(--accent); font-weight:550; font-size:.96em }
 #voiceFrame { display:flex; align-items:center; gap:5px; flex-wrap:wrap }

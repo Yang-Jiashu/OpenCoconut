@@ -167,7 +167,7 @@ async function requestProof(job, current) {
 
 // Run at most one build and keep one trailing request. Typing invalidates that
 // request, so work for an obsolete revision cannot pile up behind a long job.
-async function build({force = false, automatic = false, resume = false, refresh = false} = {}) {
+function build({force = false, automatic = false, resume = false, refresh = false, targetPage} = {}) {
   if (!project || (automatic && !$('auto').checked)) return
   clearTimeout(compileTimer)
   if (force) {
@@ -181,14 +181,23 @@ async function build({force = false, automatic = false, resume = false, refresh 
       if (!busy.sent || !force || busy.force) {
         busy.force ||= force
         busy.automatic &&= automatic
-        return
+        if (targetPage) busy.targetPage = targetPage
+        return busy.done
       }
     }
-    pending = {force:force || !!pending?.force, automatic:automatic && (!pending || pending.automatic)}
-    return
+    pending = {force:force || !!pending?.force, automatic:automatic && (!pending || pending.automatic),
+      targetPage:targetPage || pending?.targetPage}
+    return busy.done
   }
 
-  const job = busy = {owner:project, version:revision, force, automatic, controller:new AbortController()}
+  // All callers joining an existing job get its real completion, including
+  // a queued rebuild. A joined voice action must never navigate the old PDF.
+  const job = busy = {owner:project, version:revision, force, automatic, targetPage, controller:new AbortController()}
+  job.done = runBuild(job, resume, refresh)
+  return job.done
+}
+
+async function runBuild(job, resume, refresh) {
   const current = () => busy === job && project === job.owner && revision === job.version
   try {
     try { await save() } catch (e) {
@@ -220,7 +229,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
     let pages = preview.numPages
     if (blob !== null) {
       job.rendering = true
-      pages = await preview.show(blob)
+      pages = await preview.show(blob, () => !blob.info?.refresh && job.targetPage?.())
       if (!pages || !current()) return
       profileNotes(blob.info?.notes)
       const download = $('download')
@@ -234,7 +243,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
     }
     preview.sync = blob?.info?.sync || opts.sync || null
     if (blob?.info?.refresh) {
-      pending = pending?.force ? pending : {refresh:true}
+      pending = pending?.force ? pending : {refresh:true, targetPage:job.targetPage}
       return
     }
     compiled = job.version
@@ -257,7 +266,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
     if (busy === job) {
       const next = pending
       busy = pending = false
-      if (next && project === job.owner) build(next)
+      if (next && project === job.owner) await build(next)
     }
   }
 }

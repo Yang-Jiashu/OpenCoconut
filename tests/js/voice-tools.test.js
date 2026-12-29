@@ -1,7 +1,7 @@
 'use strict'
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
-const {tools, capture, matches, dispatch, pageImage} = require('../../frontend/js/voice-tools')
+const {tools, capture, matches, dispatch, pageImage, protocol} = require('../../frontend/js/voice-tools')
 
 function editor(text) {
   return {text, getOption:() => false, listSelections:() => [{}],
@@ -63,6 +63,21 @@ test('valid calls pass only explicit primitive arguments to each action', () => 
   dispatch(actions,'select_paragraph',{})
   dispatch(actions,'read_selection',{})
   assert.deepEqual(events,[['propose','$x^2$\nText'],['page',3],['line',2],['zoom','in'],['build'],['status'],['paragraph'],['read']])
+})
+
+test('one tool compiles and navigates, and delegation requires a scoped tool set', () => {
+  const actions = {build:page => ({page}), rewrite:instruction => ({instruction}), cancelRewrite:() => 'stopped'}
+  assert.deepEqual(dispatch(actions, 'compile_and_show', {page:6}), {page:6})
+  for (const page of [0, -1, 1.1, '2', 2**53]) assert.ok(dispatch(actions,'compile_and_show',{page}).error)
+  const args = {instruction:'精简'}
+  assert.ok(dispatch(actions, 'rewrite_selection', args).error)
+  assert.ok(dispatch(actions, 'cancel_rewrite', {}, protocol(false).tools).error)
+  const enabled = protocol(true).tools
+  for (const bad of [{...args, text:'secret'}, {}, {instruction:' '}, {instruction:'x'.repeat(601)}])
+    assert.ok(dispatch(actions,'rewrite_selection',bad,enabled).error)
+  assert.deepEqual(dispatch(actions, 'rewrite_selection', args, enabled), args)
+  assert.equal(dispatch(actions, 'cancel_rewrite', {}, enabled), 'stopped')
+  assert.ok(!protocol(false).tools.some(t => t.name === 'rewrite_selection'))
 })
 
 test('page sharing respects the channel budget and clears temporary pixels', () => {

@@ -144,7 +144,7 @@ def valid(name, args):
     if name == 'propose_edit' and set(args) == {'replacement'}:
         text = args['replacement']
         return isinstance(text, str) and len(text) <= 12000 and text.strip() != '' and '\0' not in text
-    if name == 'show_page' and set(args) == {'page'}:
+    if name in ('show_page', 'compile_and_show') and set(args) == {'page'}:
         return type(args['page']) is int and 0 < args['page'] < 2**53
     if name == 'zoom_pdf' and set(args) == {'action'}:
         return args['action'] in ('in', 'out', 'reset')
