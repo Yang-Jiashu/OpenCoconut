@@ -1,4 +1,5 @@
 """Measure edited-document latency in an isolated OpenCoconut Chromium test."""
+import argparse
 import shutil
 import statistics
 import sys
@@ -39,17 +40,36 @@ def local_editor(root):
 
 # Require an entirely new full PDF and a painted frame. Neither the old PDF,
 # the temporary preview nor the server response alone can stop the clock.
-TRIAL = r"""async n => {
+TRIAL = r"""async ({n, archive, auto}) => {
   const button = document.querySelector('#compile')
   const root = document.querySelector('#pages')
   const sheet = () => root.querySelector('[data-page-number="1"]')
   const before = root.dataset.documentId
   const source = document.querySelector('.CodeMirror').CodeMirror
-  const old = source.getLine(1)
-  if (!old.endsWith('{' + (n - 1) + '}')) throw Error('Unexpected revision')
-  source.replaceRange(String(n), {line:1, ch:old.length-2}, {line:1, ch:old.length-1})
-  const start = performance.now()
-  button.click()
+  let start
+  function replace(value, from, to) {
+    if (auto) {
+      // Simulate applying an approved voice suggestion, including the
+      // change handlers, auto-compile delay and save. No voice service.
+      start = performance.now()
+      source.replaceRange(value, from, to, 'voice-edit')
+    } else {
+      source.replaceRange(value, from, to)
+      start = performance.now()
+      button.click()
+    }
+  }
+  if (archive) {
+    const text = source.getValue()
+    const old = 'Revision ' + (n-1)
+    const at = text.indexOf(old)
+    if (at < 0 || text.lastIndexOf(old) !== at) throw Error('Missing or ambiguous marker')
+    replace('Revision ' + n, source.posFromIndex(at), source.posFromIndex(at+old.length))
+  } else {
+    const old = source.getLine(1)
+    if (!old.endsWith('{' + (n - 1) + '}')) throw Error('Unexpected revision')
+    replace(String(n), {line:1, ch:old.length-2}, {line:1, ch:old.length-1})
+  }
   for (;;) {
     await new Promise(requestAnimationFrame)
     if (performance.now() - start > 60000) throw Error('Timed out waiting for the new PDF')
@@ -64,29 +84,61 @@ TRIAL = r"""async n => {
 }"""
 
 
-def main():
-    from playwright.sync_api import sync_playwright
-    with tempfile.TemporaryDirectory() as folder, sync_playwright() as driver:
-        root = Path(folder).resolve()
+def example(root, args):
+    if not args.archive:
         sample = root / 'papers' / 'Sample'
         sample.mkdir(parents=True)
         shutil.copyfile(ROOT/'tools/benchmark.tex', sample/'benchmark.tex')
+        return
+    from backend import package, server
+    # Called inside local_editor so imports and autosaves target a temporary copy.
+    with args.archive.open('rb') as stream:
+        main = package.import_zip(args.archive.name, stream, args.archive.stat().st_size)
+    data = main.read_bytes()
+    marker = args.before.encode('utf8')
+    if data.count(marker) != 1 or b'Revision ' in data:
+        raise ValueError('Choose a unique first-page phrase in a source without Revision markers.')
+    main.write_bytes(data.replace(marker, b'Revision 0. ' + marker, 1))
+    server.project(main)
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', type=Path, help='trusted ZIP or tar.gz project')
+    parser.add_argument('--before', help='unique phrase in the first-page body of the main file')
+    parser.add_argument('--pause-ms', type=int, help='untimed pause between edits (archive default: 1200)')
+    parser.add_argument('--auto', action='store_true',
+                        help='time a simulated voice edit through auto-compile and paint instead of clicking Compile')
+    args = parser.parse_args()
+    if bool(args.archive) != bool(args.before) or (args.pause_ms is not None and args.pause_ms < 0):
+        parser.error('Use --archive with --before and a nonnegative pause.')
+    pause = args.pause_ms if args.pause_ms is not None else (1200 if args.archive else 0)
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as driver:
+        root = Path(folder).resolve()
         with local_editor(root) as url:
+            example(root, args)
             browser = driver.chromium.launch()
             print('Chromium', browser.version, flush=True)
             page = browser.new_page(viewport={'width': 1440, 'height': 900})
             page.goto(url)
             page.locator('.projectOpen').click()
-            page.locator('#auto').uncheck()
+            page.locator('#auto').set_checked(args.auto)
+            if args.auto:
+                print('Auto mode. Timed from source replacement (voice-edit), no model call.')
             first = page.locator('#pages [data-page-number="1"] .textLayer')
             first.get_by_text('Revision 0', exact=False).first.wait_for(timeout=60000)
+            pages = page.locator('#pages .pdf-sheet').count() if args.archive else 20
+            print(f'{pages} pages. Pause before each edit (excluded): {pause} ms')
             times = []
             for n in range(1, 8):
-                elapsed = page.evaluate(TRIAL, n)
+                if pause:
+                    page.wait_for_timeout(pause)
+                elapsed = page.evaluate(TRIAL, dict(n=n, archive=bool(args.archive), auto=args.auto))
                 # Validate the revision after timing so text indexing adds no delay.
                 first.get_by_text(f'Revision {n}', exact=False).first.wait_for(timeout=5000)
-                if page.locator('#pages .pdf-sheet').count() != 20:
-                    raise RuntimeError('Expected 20 pages')
+                if page.locator('#pages .pdf-sheet').count() != pages:
+                    raise RuntimeError(f'Pagination changed, expected {pages} pages')
                 print(f'Revision {n}: {elapsed} ms', flush=True)
                 times.append(elapsed)
             print(f'Median: {statistics.median(times)} ms')

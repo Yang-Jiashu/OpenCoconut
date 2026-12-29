@@ -9,6 +9,7 @@ import hashlib
 import io
 import re
 import struct
+import threading
 import zlib
 from collections import OrderedDict
 from pathlib import Path
@@ -18,8 +19,10 @@ _LIMIT = 16 * _MIB
 _MIN_PIXELS = 1_000_000
 _MAX_IMAGES = 32
 _cache = OrderedDict()
-# Only full builds touch these two LRUs, under compiler._LOCK.
 _files = OrderedDict()
+# Full builds are the sole writer. A concurrent proof may snapshot completed
+# entries, but must never wait for file I/O, PNG validation or compression.
+_cache_lock = threading.Lock()
 _INTENTS = (b'Perceptual', b'RelativeColorimetric', b'Saturation', b'AbsoluteColorimetric')
 # Match the CalRGB approximation used by the PDF driver for PNG sRGB.
 _SRGB = (b'[/CalRGB<</WhitePoint[.95046 1 1.08906]/Gamma[2.2 2.2 2.2]'
@@ -156,6 +159,10 @@ def _wrap(data, job=None):
                 return
         elif typ == b'IDAT':
             chunks.append(part)
+        elif typ == b'iDOT' and size == 28:
+            # Apple's optional index into IDAT is only a parallel decoding
+            # hint. Decode every row in order and validate the stream as usual.
+            continue
         elif typ == b'IEND':
             if not w or not dpi or not 36 <= dpi <= 2400 or not 0 < len(chunks) <= 8192:
                 return
@@ -165,17 +172,28 @@ def _wrap(data, job=None):
             return
 
 
-def _cached(digest):
-    _cache.move_to_end(digest)
+def _entry(digest):
     return Path('oo-image-' + digest[:24] + '.pdf'), _cache[digest]
 
 
+def _ready(stamp):
+    if not _cache_lock.acquire(blocking=False):
+        return {}
+    try:
+        return {path: _entry(digest) for path, (version, digest) in _files.items()
+                if stamp.get(str(path)) == version and digest in _cache}
+    finally:
+        _cache_lock.release()
+
+
 def _image(path, job, stamp=None):
-    if stamp is not None and path in _files:
-        previous, digest = _files[path]
-        if stamp == previous and digest in _cache:
-            _files.move_to_end(path)
-            return _cached(digest)
+    with _cache_lock:
+        if stamp is not None and path in _files:
+            previous, digest = _files[path]
+            if stamp == previous and digest in _cache:
+                _files.move_to_end(path)
+                _cache.move_to_end(digest)
+                return _entry(digest)
     size = path.stat().st_size
     if size > _LIMIT:
         return
@@ -190,7 +208,9 @@ def _image(path, job, stamp=None):
         if len(data) != size or f.read(1):
             return
     digest = hashlib.sha256(data).hexdigest()
-    if digest not in _cache:
+    with _cache_lock:
+        pdf = _cache.get(digest)
+    if pdf is None:
         try:
             pdf = _wrap(data, job)
         except (ValueError, IndexError, struct.error, zlib.error):
@@ -199,25 +219,31 @@ def _image(path, job, stamp=None):
             return
         if not pdf or len(pdf) > _LIMIT:
             return
-        while _cache and (len(_cache) >= _MAX_IMAGES or sum(map(len, _cache.values())) + len(pdf) > _LIMIT):
-            _cache.popitem(last=False)
-        _cache[digest] = pdf
-    # Windows stamps already contain a digest. A concurrent replacement
-    # between the scan and the read must not poison that mapping.
-    if stamp is not None and (not isinstance(stamp[-1], bytes) or stamp[-1].hex() == digest):
-        _files[path] = (stamp, digest)
-        _files.move_to_end(path)
-        if len(_files) > 128:
-            _files.popitem(last=False)
-    return _cached(digest)
+    with _cache_lock:
+        if digest not in _cache:
+            while _cache and (len(_cache) >= _MAX_IMAGES or sum(map(len, _cache.values())) + len(pdf) > _LIMIT):
+                _cache.popitem(last=False)
+            _cache[digest] = pdf
+        _cache.move_to_end(digest)
+        # Windows stamps already contain a digest. A concurrent replacement
+        # between the scan and the read must not poison that mapping.
+        if stamp is not None and (not isinstance(stamp[-1], bytes) or stamp[-1].hex() == digest):
+            _files[path] = (stamp, digest)
+            _files.move_to_end(path)
+            if len(_files) > 128:
+                _files.popitem(last=False)
+        return _entry(digest)
 
 
 _GRAPHICS = re.compile(rb'(?m)^([ \t]*\\includegraphics\[\s*width\s*=\s*[.0-9]*(?:\\(?:textwidth|linewidth|columnwidth)|pt|cm|mm|in|bp)\s*\]\{)([a-zA-Z0-9_./-]+\.png)\}')
 
 
-def prepare(root, stamp, overlay, job=None):
+def prepare(root, stamp, overlay, job=None, *, cached_only=False):
     """Add temporary files only for explicit width-constrained PNG inclusions."""
     if not stamp or not any(n.endswith('.png') for n in stamp):
+        return
+    ready = _ready(stamp) if cached_only else None
+    if cached_only and not ready:
         return
     replacements = {}
     left = _LIMIT
@@ -230,7 +256,7 @@ def prepare(root, stamp, overlay, job=None):
         if path not in replacements:
             if len(replacements) >= _MAX_IMAGES or left <= 0 or not path.is_file():
                 return m[0]
-            result = _image(path, job, stamp[str(path)])
+            result = ready.get(path) if cached_only else _image(path, job, stamp[str(path)])
             if result and result[0] not in overlay:
                 if len(result[1]) > left:
                     return m[0]

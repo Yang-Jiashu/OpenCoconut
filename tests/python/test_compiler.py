@@ -179,8 +179,8 @@ A citation \cite{k} and $x^2$.
         self.main.write_text(self.main.read_text().replace('A', 'B'))
         original = compiler._compile
 
-        def save_while_compiling(*args):
-            built = original(*args)
+        def save_while_compiling(*args, **kwargs):
+            built = original(*args, **kwargs)
             self.main.write_text(self.main.read_text().replace('B', 'Changed'))
             return built
 

@@ -26,7 +26,7 @@
 
 1. 从[顶会模板与 CFP](docs/guide.md#顶会模板与-cfp)起稿，或拖入可信的 ZIP、arXiv 源码包、文件夹或 `.tex`。导入会创建副本，「直接打开」会修改原稿。
 2. 输入 `\cite{` 或 `\ref{` 自动补全，点击红色语法提示定位。按 **⌘ Enter** 或 **Ctrl Enter** 编译，双击 PDF 回到源码。
-3. 在「模型设置」选本地 Ollama、DeepSeek、OpenAI、兼容接口或 Codex。划选文字即可[润色](docs/guide.md#写作-skills)，也能请 AI 解释报错。确认发送才调用模型。
+3. 在「模型设置」选择文字助手，[润色选区](docs/guide.md#写作-skills)或解释报错。打开[语音改稿](docs/guide.md#语音改稿)可接入 CPM-o Desktop、OpenAI Realtime 或 MiniCPM-o 5.5（实验性），口述修改、编译和翻页。
 4. 打开[项目工具](docs/guide.md#项目工具)查看字数、对比和回滚版本、邀请协作者批注修订，或连接本机 Zotero 和 GitHub。点椰子回到项目列表。
 
 OpenCoconut 是独立的本地编辑器，与 Overleaf 无隶属关系。

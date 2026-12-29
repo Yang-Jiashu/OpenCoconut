@@ -8,13 +8,14 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, tex_compat
-from . import raster
+from . import pdf_speed, preamble
 from . import synctex
 
 _ENGINE = engine_path().resolve()
@@ -267,61 +268,76 @@ def _hidden(main, seed):
             yield sidecar
 
 
-def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True):
+def _stage(main, warm, mode, tmp, overlay, sync=True):
+    tmp.mkdir()
+    out = tmp / 'output'
+    out.mkdir()
+    deps = tmp / 'deps'
+    cwd = main.parent
+    args = [str(_ENGINE), '--untrusted', '-k']
+    if sync:
+        args.append('--synctex')
+    args.extend(_hidden(main, {} if mode == 'clean' else warm))
+    if mode != 'clean' or overlay:
+        cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay)
+    if mode in ('probe', 'verify'):
+        args.extend(['-r', '0'])
+    args.extend(['--makefile-rules', str(deps), '-o', str(out), '--', main.name])
+    return args, cwd, out, deps
+
+
+def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, parked=None):
     # A single pass is conclusive only at a fixed point: ALL auxiliary files,
     # including the newly generated bibliography, must be byte-for-byte equal.
     # Otherwise run the normal multi-pass engine, with clean retry on failure.
-    for mode in ('probe', 'warm', 'clean'):
+    verify = False
+    for mode in ('probe', 'verify', 'warm', 'clean'):
+        if mode == 'verify' and not verify:
+            continue
         if mode != 'clean' and not warm:
             continue
         if mode == 'probe' and not probe:
             continue
-        tmp = work / mode
-        tmp.mkdir()
-        out = tmp / 'output'
-        out.mkdir()
-        deps = tmp / 'deps'
-        cwd = main.parent
-        args = [str(_ENGINE), '--untrusted', '-k']
-        if sync:
-            args.append('--synctex')
-        args.extend(_hidden(main, {} if mode == 'clean' else warm))
-        if mode != 'clean' or overlay:
+        if mode == 'probe' and parked and _complete(parked[1] / main.with_suffix('.pdf').name):
+            cwd, out, deps = parked
+            pdf = out / main.with_suffix('.pdf').name
+        else:
             try:
-                cwd = _shadow(cwd, tmp.resolve() / 'inputs', {} if mode == 'clean' else warm, overlay)
+                args, cwd, out, deps = _stage(main, warm, mode, work / mode, overlay, sync)
             except (OSError, NotImplementedError):
                 if mode == 'clean':
                     raise ValueError('无法创建兼容排版临时目录，请检查可用空间或使用原始模式。')
                 warm = {}
                 continue
-        if mode == 'probe':
-            args.extend(['-r', '0'])
-        args.extend(['--makefile-rules', str(deps), '-o', str(out), '--', main.name])
-        with tempfile.TemporaryFile() as log:
-            execute = job.run if job else subprocess.run
-            run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
-                          timeout=deadline - time.monotonic())
-            pdf = out / main.with_suffix('.pdf').name
-            if run.returncode or not _complete(pdf):
-                if mode != 'clean':
-                    # A changed template may invalidate old .aux macros.
-                    warm = {}
-                    continue
-                log.seek(max(0, log.tell() - 10000))
-                message = log.read().decode(errors='replace')
-                # Older binaries may reject the option. Retry in a fresh output
-                # directory only for SyncTeX failures, not ordinary TeX errors.
-                if sync and ('--synctex' in message.lower() or '.synctex.gz' in message.lower()):
-                    retry = work / 'without-sync'
-                    retry.mkdir()
-                    return _compile(main, {}, False, deadline, retry, overlay, job, sync=False)
-                raise ValueError(message or '没有生成完整 PDF')
+            with tempfile.TemporaryFile() as log:
+                execute = job.run if job else subprocess.run
+                run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                              timeout=deadline - time.monotonic())
+                pdf = out / main.with_suffix('.pdf').name
+                if run.returncode or not _complete(pdf):
+                    if mode != 'clean':
+                        # A changed template may invalidate old .aux macros.
+                        warm = {}
+                        continue
+                    log.seek(max(0, log.tell() - 10000))
+                    message = log.read().decode(errors='replace')
+                    # Older binaries may reject the option. Retry in a fresh output
+                    # directory only for SyncTeX failures, not ordinary TeX errors.
+                    if sync and ('--synctex' in message.lower() or '.synctex.gz' in message.lower()):
+                        retry = work / 'without-sync'
+                        retry.mkdir()
+                        return _compile(main, {}, False, deadline, retry, overlay, job, sync=False)
+                    raise ValueError(message or '没有生成完整 PDF')
         try:
             seed = _snapshot(out, main, deps)
             comparable = _can_compare(out, main, seed)
         except OSError:
             seed, comparable = {}, False
-        if mode == 'probe' and (not comparable or seed != warm):
+        if mode in ('probe', 'verify') and (not comparable or seed != warm):
+            # For a changed label with an unchanged bibliography, try just
+            # one more pass. A second change still requires normal convergence.
+            bib = Path(main.with_suffix('.bbl').name)
+            verify = bool(mode == 'probe' and parked and comparable and seed.get(bib) == warm.get(bib))
             # Newly computed labels are a better seed for the next pass.
             warm = seed
             continue
@@ -354,7 +370,8 @@ def _replay(main, stamp, minute):
     return None
 
 
-def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False) -> Build:
+def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False,
+          edit_line=None) -> Build:
     """A forced build bypasses both caches. The caller unlinks nonempty paths."""
     main = main.resolve(strict=True)
     with _LOCK:
@@ -396,20 +413,28 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
         overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
         native = overlay.copy()
         if not force and not strict:
-            raster.prepare(main.parent, stamp, overlay, job)
+            pdf_speed.prepare(main, stamp, overlay, job)
         warm = previous.seed if previous and notes == previous.metadata.notes else {}
         probe = (bool(warm) and previous.metadata.comparable
                  and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
-        with tempfile.TemporaryDirectory() as work:
+        interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
+        with ExitStack() as stack, tempfile.TemporaryDirectory() as work:
+            parked = None
+            if interactive and probe:
+                parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack)
+            else:
+                preamble.clear()
             deadline = time.monotonic() + 600
             try:
-                pdf, seed, comparable, index, rules = _compile(main, warm, probe, deadline, Path(work), overlay, job)
+                pdf, seed, comparable, index, rules = _compile(
+                    main, warm, probe, deadline, Path(work), overlay, job, parked=parked)
             except ValueError:
                 if job:
                     job.check()
                 if native == overlay:
                     raise
                 # An unsupported driver or project can always retry with the original PNGs.
+                overlay = native
                 retry = Path(work) / 'native'
                 retry.mkdir()
                 pdf, seed, comparable, index, rules = _compile(main, {}, False, deadline, retry, native, job)
@@ -429,6 +454,12 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                               and previous.metadata.minute == minute)
                 entry = _cache.store(main, pdf if stamp is not None and seed else None,
                                      seed, info, retain=retain)
+            if interactive and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
+                def stage(directory):
+                    # Never replace the original, even on a symlink-capable host.
+                    inputs = {**overlay, Path(main.name): b''}
+                    return _stage(main, entry.seed, 'probe', directory / 'probe', inputs)
+                preamble.start(main, info, overlay, stage, edit_line)
             return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None)
 
 
@@ -465,8 +496,11 @@ def proof(main, page, *, job, opening=False):
         overlay, notes = tex_compat.prepare(main, stamp)
         if previous and notes != previous.metadata.notes:
             return None
+        pdf_speed.prepare(main, stamp, overlay, job, cached_only=True)
         rel = Path(main.name)
         source = overlay[rel] if rel in overlay else main.read_bytes()
+        if previous and preamble.covers(main, previous.metadata, stamp, overlay, source):
+            return None
         start = _BEGIN.search(source)
         if not start or source.count(br'\begin{document}') != 1 or br'\ooPreviewHalt' in source:
             return None

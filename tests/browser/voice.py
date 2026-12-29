@@ -1,0 +1,287 @@
+"""Loopback editor test with an in-page fake microphone, peer and Realtime service."""
+from pathlib import Path
+import sys
+import tempfile
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend.paths import engine_path
+from tools.benchmark_ui import local_editor
+
+
+RTC = r"""
+const mock = window.mockVoice = {tracks: [], sent: [], calls: 0}
+Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia: async () => {
+  const track = Object.assign(new EventTarget(), {
+    kind:'audio', enabled:true, readyState:'live',
+    stop() { this.readyState = 'ended' }
+  })
+  mock.tracks.push(track)
+  return {getTracks:() => [track], getAudioTracks:() => [track]}
+}}})
+class Channel extends EventTarget {
+  readyState = 'connecting'
+  emit(event) {
+    this.dispatchEvent(event)
+    this['on'+event.type]?.(event)
+  }
+  receive(json) {
+    this.emit(new MessageEvent('message', {data: JSON.stringify(json)}))
+  }
+  send(data) {
+    const event = JSON.parse(data)
+    mock.sent.push(event)
+    if (event.type === 'session.update') {
+      queueMicrotask(() => this.receive({type:'session.updated', session:event.session}))
+    }
+  }
+  close() { this.readyState = 'closed' }
+}
+window.RTCPeerConnection = class extends EventTarget {
+  connectionState = 'new'
+  iceGatheringState = 'complete'
+  createDataChannel() { return mock.channel = new Channel() }
+  addTrack() {}
+  async createOffer() { return {type:'offer', sdp:'v=0\r\ns=mock\r\n'} }
+  async setLocalDescription(offer) { this.localDescription = offer }
+  async setRemoteDescription(answer) {
+    this.remoteDescription = answer
+    this.connectionState = 'connected'
+    const channel = mock.channel
+    channel.readyState = 'open'
+    channel.emit(new Event('open'))
+    channel.receive({type:'session.created', session:{type:'realtime'}})
+  }
+  close() { this.connectionState = 'closed' }
+}
+mock.tool = (name, args, interrupt = false) => {
+  const id = 'test-' + ++mock.calls
+  const output = [{type:'function_call', name, id:'item-'+id, call_id:id, status:'completed',
+                   arguments:JSON.stringify(args)}]
+  mock.channel.receive({type:'response.created', response:{id}})
+  if (interrupt) {
+    mock.channel.receive({type:'input_audio_buffer.speech_started'})
+    mock.channel.receive({type:'input_audio_buffer.speech_stopped'})
+  }
+  mock.channel.receive({type:'response.done', response:{id, status:'completed', output}})
+  return id
+}
+mock.propose = (replacement, interrupted) => mock.tool('propose_edit', {replacement}, interrupted)
+mock.result = id => mock.sent.find(e => e.item?.call_id === id)?.item.output
+"""
+
+
+def open_editor(browser, url, *, real_pdf=False):
+    page = browser.new_page(viewport=dict(width=1500 if real_pdf else 1200, height=800))
+    page.set_default_timeout(6000)
+    errors, offers, saves = [], [], []
+    settings = dict(revision='mock', model='gpt-realtime-mini', hasKey=real_pdf)
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    def route(request_route):
+        request = request_route.request
+        if not request.url.startswith(url + '/'):
+            errors.append('Unexpected external request')
+            return request_route.abort()
+        if request.method == 'POST' and request.url == url + '/':
+            body = request.post_data_json
+            if body['op'] == 'voiceSettings':
+                if body['command'] == 'save':
+                    saves.append(body)
+                    settings.update(revision='saved', model=body['model'], hasKey=bool(body.get('apiKey')))
+                return request_route.fulfill(json={'value': settings})
+            if body['op'] == 'voiceConnect':
+                offers.append(body)
+                return request_route.fulfill(json={'value': {'sdp': 'v=0\r\ns=answer\r\n'}})
+            if body['op'] == 'build' and not real_pdf:
+                return request_route.fulfill(status=204)
+        request_route.continue_()
+
+    page.route('**/*', route)
+    page.add_init_script(RTC)
+    page.goto(url)
+    page.click('.projectOpen')
+    page.locator('#auto').uncheck()
+    page.wait_for_function("() => document.querySelector('.CodeMirror').CodeMirror.getLine(2) === 'Original'")
+
+    return page, errors, offers, saves
+
+
+def tool(page, name, args):
+    call_id = page.evaluate('([name,args]) => mockVoice.tool(name, args)', [name, args])
+    page.wait_for_function('id => !!mockVoice.result(id)', arg=call_id, timeout=30000)
+    return page.evaluate('id => JSON.parse(mockVoice.result(id))', call_id)
+
+
+def exercise(driver, url, engine):
+    browser = getattr(driver, engine).launch()
+    page, errors, offers, saves = open_editor(browser, url)
+
+    def editor(expression):
+        return page.locator('.CodeMirror').evaluate('el => el.CodeMirror.' + expression)
+
+    def start():
+        page.click('#voiceStart')
+        page.wait_for_function("""() => mockVoice.channel?.readyState === 'open' &&
+            mockVoice.tracks.at(-1)?.enabled &&
+            mockVoice.sent.some(e => e.session?.tools?.some(t => t.name === 'propose_edit'))""")
+        assert offers[-1]['revision'] == 'saved' and offers[-1]['sdp'].startswith('v=0')
+        assert 'apiKey' not in offers[-1]
+
+    def propose(text):
+        page.evaluate('text => mockVoice.propose(text)', text)
+        page.locator('#voiceProposal').wait_for()
+        page.locator('#voiceApply:enabled').wait_for()
+        assert page.input_value('#voiceReplacement') == text
+        assert 'Private' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+
+    def released():
+        page.wait_for_function("""() => mockVoice.channel.readyState === 'closed' &&
+            mockVoice.tracks.every(t => t.readyState === 'ended')""")
+
+    editor('setSelection({line:2,ch:0}, {line:2,ch:8})')
+    page.click('#voiceOpen')
+    page.locator('#voicePanel').wait_for()
+    assert page.inner_text('#voiceExcerpt') == 'Original'
+    page.click('#voiceSettingsOpen')
+    page.locator('#voiceSave:enabled').wait_for()
+    assert page.input_value('#voiceModel') == 'gpt-realtime-mini'
+    assert page.input_value('#voiceKey') == ''
+    page.fill('#voiceKey', 'discard-on-cancel')
+    page.click('#voiceCancel')
+    page.wait_for_function("() => !document.querySelector('#voiceKey').value")
+    assert not saves and page.is_disabled('#voiceStart')
+    page.click('#voiceSettingsOpen')
+    page.fill('#voiceModel', 'test-voice')
+    page.fill('#voiceKey', 'mock-only-key')
+    page.click('#voiceSave')
+    page.locator('#voiceDestination', has_text='test-voice').wait_for()
+    assert len(saves) == 1 and saves[0]['apiKey'] == 'mock-only-key'
+    assert page.input_value('#voiceKey') == ''
+    assert not offers and page.evaluate('mockVoice.tracks.length') == 0
+    start()
+    page.click('#voiceMute')
+    assert not page.evaluate('mockVoice.tracks[0].enabled')
+    page.click('#voiceMute')
+    assert page.evaluate('mockVoice.tracks[0].enabled')
+    assert tool(page, 'go_to_line', {'line': 5})['line'] == 5
+    assert editor('getCursor().line') == 4
+    assert tool(page, 'read_selection', {}) == dict(text='Original', mode='replace')
+    assert 'mock-only-key' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+    page.evaluate("mockVoice.propose('Interrupted', true)")
+    assert not page.is_visible('#voiceProposal')
+    propose('Draft')
+    assert editor('getLine(2)') == 'Original'
+    page.set_viewport_size(dict(width=640, height=550))
+    assert page.locator('#voicePanel').evaluate("""panel => {
+        const box = panel.getBoundingClientRect()
+        return panel.scrollWidth <= panel.clientWidth + 1 && box.left >= -1 && box.top >= -1 &&
+            box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1
+    }""")
+    page.fill('#voiceReplacement', 'Accepted')
+    page.click('#voiceApply')
+    assert editor('getLine(2)') == 'Accepted'
+
+    editor('setSelection({line:2,ch:0}, {line:2,ch:8})')
+    assert 'error' in tool(page, 'read_selection', {})
+    assert 'Accepted' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+    page.click('#voiceShare')
+    propose('Rejected')
+    page.click('#voiceDiscard')
+    assert editor('getLine(2)') == 'Accepted'
+    propose('Stale')
+    editor("replaceRange('Manual', {line:2,ch:0}, {line:2,ch:8})")
+    page.locator('#voiceProposal').wait_for(state='hidden')
+    assert editor('getLine(2)') == 'Manual'
+    editor('setSelection({line:2,ch:0}, {line:2,ch:6})')
+    page.click('#voiceShare')
+    assert 'Manual' in page.evaluate('JSON.stringify(mockVoice.sent)')
+    assert 'Private' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+    page.click('#voiceStop')
+    released()
+    editor('setCursor({line:2,ch:6})')
+    page.click('#voiceShare')
+    start()
+    assert tool(page, 'read_selection', {}) == dict(text='', mode='insert')
+    propose(' $x^2$')
+    page.click('#voiceApply')
+    assert editor('getLine(2)') == 'Manual $x^2$'
+    editor('undo()')
+    assert editor('getLine(2)') == 'Manual'
+    page.click('#voiceClose')
+    released()
+    assert len(offers) == 2 and all('Private' not in str(offer) for offer in offers)
+    assert not errors, errors
+    browser.close()
+    print(engine, 'voice consent, mute, proposal review, stale edit, small window and disconnect passed')
+
+
+def exercise_pages(driver, url, engine):
+    browser = getattr(driver, engine).launch()
+    page, errors, offers, _ = open_editor(browser, url, real_pdf=True)
+    page.locator('#pages [data-page-number="1"] canvas[data-state=ready]').wait_for(timeout=30000)
+    before = page.locator('#pages').get_attribute('data-document-id')
+    page.locator('.CodeMirror').evaluate("el => el.CodeMirror.replaceRange('New ', {line:2,ch:0})")
+    page.click('#voiceOpen')
+    page.click('#voiceStart')
+    page.locator('#voiceMute').wait_for()
+    result = tool(page, 'compile', {})
+    assert result['status'] == '编译成功' and result['pages'] == 2, result
+    assert page.locator('#pages').get_attribute('data-document-id') != before
+    assert tool(page, 'show_page', {'page': 2})['page'] == 2
+    page.locator('#pages [data-page-number="2"] canvas[data-state=ready]').wait_for()
+    image = page.locator('img#voicePageImage')
+    sent = """() => mockVoice.sent.flatMap(e => e.item?.content || [])
+        .filter(c => c.type === 'input_image')"""
+
+    def inspect():
+        page.click('#voiceInspect')
+        image.wait_for()
+        page.wait_for_function("() => document.querySelector('#voicePageImage').naturalWidth > 0")
+        # Only the second page has a large solid rectangle.
+        assert image.evaluate("""el => {
+            const c = document.createElement('canvas')
+            c.width = c.height = 64
+            const ctx = c.getContext('2d')
+            ctx.drawImage(el,0,0,64,64)
+            const rgba = ctx.getImageData(0,0,64,64).data
+            return rgba.filter((value, i) => i%4 === 0 && value < 32).length > 160
+        }""")
+
+    inspect()
+    assert not page.evaluate(sent)
+    preview = image.get_attribute('src')
+    assert preview.startswith('data:image/')
+    page.click('#voiceSendPage')
+    images = page.evaluate(sent)
+    assert len(images) == 1 and images[0]['image_url'] == preview
+    inspect()
+    page.locator('.CodeMirror').evaluate("el => el.CodeMirror.replaceRange('Changed ', {line:2,ch:0})")
+    image.wait_for(state='hidden')
+    page.locator('#voiceSendPage').evaluate('button => button.click()')
+    assert page.evaluate(sent) == images
+    page.click('#voiceStop')
+    assert len(offers) == 1 and not errors, errors
+    browser.close()
+    print(engine, 'voice compile, second-page preview, explicit sharing and stale image rejection passed')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as driver:
+        root = Path(folder).resolve()
+        sample = root / 'papers' / 'Sample'
+        sample.mkdir(parents=True)
+        (sample/'main.tex').write_text('\\documentclass{article}\n\\begin{document}\n'
+                                       'Original\n\\end{document}\n% Private\n')
+        engine = sys.argv[1] if len(sys.argv) > 1 else 'chromium'
+        with local_editor(root) as url:
+            exercise(driver, url, engine)
+        if engine_path().is_file():
+            pages = root / 'pages'
+            article = pages / 'papers' / 'Two pages'
+            article.mkdir(parents=True)
+            (article/'main.tex').write_text('\\documentclass{article}\n\\begin{document}\n'
+                                            'Original\n\\newpage\n\\rule{9cm}{8cm}\n\\end{document}\n')
+            with local_editor(pages) as url:
+                exercise_pages(driver, url, engine)

@@ -76,21 +76,33 @@ class Job:
         """Run one Tectonic pass, with the same timeout and result as run()."""
         self.check()
         with subprocess.Popen(args, **kwargs) as child:
-            try:
-                with _lock:
-                    self._process = child
-                    # The file may have changed while Popen was starting.
-                    self.check()
-                stdout, stderr = _communicate(child, timeout)
-            except BaseException:
-                child.kill()
-                child.wait()
-                raise
-            finally:
-                with _lock:
-                    self._process = None
-            self.check()
+            stdout, stderr = self._wait(child, timeout)
             return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+
+    def finish(self, child, body, *, timeout):
+        """Attach an already parked single-pass engine to normal cancellation."""
+        self._wait(child, timeout, body)
+        return child.returncode
+
+    def _wait(self, child, timeout, body=None):
+        try:
+            with _lock:
+                self._process = child
+                # A save may have landed during Popen or before adoption.
+                self.check()
+            if body is None:
+                result = _communicate(child, timeout)
+            else:
+                result = child.communicate(input=body, timeout=timeout)
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+        finally:
+            with _lock:
+                self._process = None
+        self.check()
+        return result
 
 
 def register(main, client=None):

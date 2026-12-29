@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="integrations.css">
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="ai-settings.css">
+  <link rel="stylesheet" href="voice.css">
 </head>
 <body class="is-home">
 <header>
@@ -39,6 +40,9 @@
   <div id="editorActions" hidden>
     <button id="projectTools" aria-expanded="false" aria-controls="toolList" aria-haspopup="menu" title="历史、协作、文献、同步与导出">项目工具 <span aria-hidden="true">⌄</span></button>
     <button id="ai" title="使用写作 Skills">✦ AI 助手</button>
+    <button id="voiceOpen" aria-controls="voicePanel" aria-expanded="false" title="语音改稿" aria-label="语音改稿">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></svg><span>语音</span>
+    </button>
     <label class="auto" title="关闭后仍会自动保存，可手动编译" data-shortcut="Enter"><input type="checkbox" id="auto" checked>自动编译</label>
     <button class="primary" id="compile" title="立即编译" data-shortcut="Enter">▶　编译 <kbd></kbd></button>
   </div>
@@ -120,6 +124,84 @@
   <div id="resourceBody"></div>
   <div class="row" id="resourceActions"></div>
 </dialog>
+<aside id="voicePanel" aria-labelledby="voiceHeading" hidden>
+  <div class="voiceBar">
+    <strong id="voiceHeading">语音改稿</strong><i></i>
+    <button id="voiceSettingsOpen">设置</button><button id="voiceClose" aria-label="关闭语音改稿" title="结束通话并关闭">×</button>
+  </div>
+  <div id="voiceCall">
+    <div id="voiceStatus" role="status">未连接</div>
+    <button class="primary" id="voiceStart" disabled>开始对话</button>
+    <button id="voiceMute" aria-pressed="false" hidden>静音</button>
+    <button id="voiceInterrupt" hidden>打断</button>
+    <button id="voiceStop" hidden>结束</button>
+  </div>
+  <div id="voiceBody">
+    <div id="voiceNotice">
+      <b id="voiceDestination">正在读取语音设置…</b>
+      <p id="voicePrivacy">开始后，麦克风声音和下方选区可发送给 OpenAI，按 API 用量计费。改稿需你确认。</p>
+    </div>
+    <div id="voiceConnected" hidden></div>
+    <div id="voiceFrame" hidden><span></span><button id="voiceUnshare">停止共享</button></div>
+    <div id="voiceContext">
+      <b id="voiceRange"></b>
+      <pre id="voiceExcerpt" dir="auto"></pre>
+      <div class="row"><button id="voiceShare">使用当前选区或光标</button><button id="voiceInspect" hidden>预览待分享的 PDF 页</button></div>
+      <div id="voicePage" hidden>
+        <img id="voicePageImage" alt="准备发送的整页 PDF 缩略图">
+        <small id="voiceImageNote">只发送这张图片给 OpenAI。请核对整页内容。</small>
+        <div class="row"><button id="voiceCancelPage">取消</button><button id="voiceSendPage" class="primary">发送本页</button></div>
+      </div>
+    </div>
+    <div id="voiceMessage" role="status"></div>
+    <div id="voiceProposal" hidden>
+      <b>核对修改</b>
+      <div id="voiceDiff" aria-label="建议改动"></div>
+      <label for="voiceReplacement">建议稿 · 可编辑</label>
+      <textarea id="voiceReplacement" maxlength="12000" spellcheck="false" dir="auto"></textarea>
+      <div class="row"><button id="voiceDiscard">放弃</button><i></i><button class="primary" id="voiceApply">确认应用</button></div>
+    </div>
+    <div id="voiceReply" dir="auto" hidden></div>
+    <div id="voiceExamples"><b>试着说</b>
+      <p>“把选中这段缩短三分之一，保留引用。”</p>
+      <p>“在光标处写一个交叉熵公式。”</p>
+      <p>“编译一下，翻到 PDF 第三页。”</p>
+    </div>
+  </div>
+</aside>
+<dialog id="voiceSettings" aria-labelledby="voiceSettingsHeading">
+  <nav><strong id="voiceSettingsHeading">实时语音设置</strong><i></i><button id="voiceCancel">取消</button></nav>
+  <form id="voiceForm" autocomplete="off">
+    <label for="voiceProvider">语音服务</label>
+    <select id="voiceProvider">
+      <option value="openai">OpenAI Realtime</option>
+      <option value="modelbest">ModelBest · MiniCPM-o 5.5</option>
+      <option value="desktop">CPM-o Desktop · 桌面工具</option>
+    </select>
+    <div id="voiceDesktopOptions" hidden>
+      <b>由 CPM-o Desktop 收音和对话</b>
+      <small>已装好热注册工具可直接保存。也可在官方客户端「能力 → MCP 服务 → 添加 MCP 服务」粘贴以下配置。两种方式选一种即可。</small>
+      <textarea id="voiceDesktopConfig" aria-label="本机 MCP 配置" readonly dir="ltr" spellcheck="false"></textarea>
+      <button id="voiceCopyConfig" type="button" disabled>复制 MCP 配置</button>
+      <small>配置里有本机路径，请勿录屏。保存后仍需在面板里允许调用。</small>
+    </div>
+    <div id="voiceDirectOptions">
+    <div id="voiceMiniOptions" hidden>
+      <label><input id="voiceOmni" type="checkbox"> 允许手动分享 PDF 单页</label>
+      <small>启用后以每秒一帧发送已确认的单页，未共享时发送空白画面。无需摄像头。</small>
+    </div>
+    <label for="voiceModel">实时语音模型 ID</label>
+    <input id="voiceModel" required maxlength="128" dir="ltr" spellcheck="false" placeholder="gpt-realtime-mini">
+    <label for="voiceKey">OpenAI API Key</label>
+    <input id="voiceKey" type="password" dir="ltr" autocomplete="off" spellcheck="false">
+    <label id="voiceRemove" hidden><input type="checkbox" id="voiceForget"> 保存时清除本次密钥</label>
+    <small id="voiceMiniHint" hidden>仅在本页内存中保存。使用官方浏览器接口直连 api.modelbest.cn，刷新后需重填。</small>
+    <small id="voiceOpenAIHint">密钥仅在当前本地服务进程中有效。也可在启动前设置环境变量 <code>OPENCOCONUT_AI_VOICE_KEY</code>。</small>
+    </div>
+    <div id="voiceSettingsError" role="alert"></div>
+    <div class="row"><small>保存不会开启麦克风。</small><i></i><button class="primary" id="voiceSave" disabled>保存语音设置</button></div>
+  </form>
+</dialog>
 <main hidden>
   <aside id="sidebar" hidden></aside>
   <section id="sourcePane">
@@ -167,7 +249,7 @@
   <div class="row"><i></i><button class="primary" id="toggleProfile">使用原始模式重编</button></div>
 </dialog>
 <div id="selection" role="dialog" aria-label="选区操作" hidden>
-  <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
+  <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><button id="voiceSelection">语音改稿</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
   <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button id="reviewSelection">批注</button><button data-action="default">✦ Skills</button></div>
 </div>
 <dialog id="panel" aria-label="AI 助手">
@@ -191,7 +273,7 @@
   <div class="row"><span id="aiState" role="status"></span><i></i><button id="apply" class="primary" disabled>替换选区</button></div>
 </dialog>
 <dialog id="aiSettings" aria-labelledby="aiHeading">
-  <nav><strong id="aiHeading">模型设置</strong><i></i><button id="aiCancel">取消</button></nav>
+  <nav><strong id="aiHeading">模型设置</strong><i></i><button id="aiVoiceSettings">实时语音设置</button><button id="aiCancel">取消</button></nav>
   <form id="aiForm" autocomplete="off">
     <fieldset id="aiFields" disabled>
       <label for="aiProvider">模型服务</label>
@@ -258,4 +340,7 @@
 <script src="sync.js"></script>
 <script src="writing.js"></script><script src="history.js"></script>
 <script src="integrations.js"></script><script src="workspace.js"></script>
+<script src="mini-audio.js"></script><script src="minicpm.js"></script>
+<script src="desktop-bridge.js"></script>
+<script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice.js"></script>
 </body></html>

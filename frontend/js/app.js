@@ -17,7 +17,7 @@ const cm = CodeMirror($('editor'), {
 })
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'worker.js'
 const sessionToken = document.querySelector('[name=session]').content
-let project, file, old, saveTimer, compileTimer, saving, zoom = 1
+let project, file, old, editLine, saveTimer, compileTimer, saving, zoom = 1
 let dirty = false, busy = false, pending = false, revision = 0, compiled = -1
 const client = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
 const SAVE_DELAY = 120, SAVE_LIMIT = 1200
@@ -208,6 +208,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
     job.timer = setTimeout(progress, 1000)
     const opts = {client, resume, strict:!!project.strict}
     if (job.force) opts.force = true
+    else if (file === project.main && Number.isInteger(editLine)) opts.editLine = editLine
     if (!job.force && !refresh) requestProof(job, current)
     const blob = await api('build', opts, null, job.controller.signal)
     if (!current() || pending?.force) return
@@ -260,6 +261,7 @@ async function build({force = false, automatic = false, resume = false, refresh 
 
 async function load(next, name) {
   const origin = project, ticket = ++loadId
+  window.closeVoice?.()
   cm.setOption('readOnly', true)
   $('files').disabled = $('openFile').disabled = true
   try {
@@ -290,6 +292,7 @@ async function load(next, name) {
     file = name
     old = content
     $('files').value = file
+    editLine = undefined
     cm.setValue(old)
     cm.clearHistory()
     const pos = next.positions?.get(name)
@@ -318,6 +321,7 @@ async function load(next, name) {
 cm.on('change', (_, change) => {
   if (change.origin === 'setValue') return
   noteChange(true)
+  editLine = change.from?.line
   dirty = true
   $('saved').textContent = '等待保存'
   clearTimeout(saveTimer)

@@ -51,6 +51,20 @@ cd OpenCoconut
 
 展开文件树下方的「文件大纲」可跳到当前文件的章节。全文编译成功后，点「定位 PDF」从光标跳到对应排版位置，双击 PDF 正文返回源码，拖选文字仍可使用 AI。SyncTeX 按行近似定位，公式、图表、宏和参考文献可能存在偏差。首次跳转才解析定位数据。只有项目内的可编辑文件可作为目标，包括随稿提供的 `.bbl`。
 
+### 连续修改正文
+
+在 macOS 和 Linux 上，至少 4 个逻辑核心、支持进程管道的环境会尝试提前排版。适用范围是辅助文件稳定、TeX 源码合计至少 16 KiB 的 BibTeX 稿件。上次编译结束后，编辑器先处理主文件中上次修改点之前的内容。下次编译时，只有这段内容、其他文件和临时排版设置都匹配才会继续。新文献和交叉引用还要经过核对。改动较早的位置、换图或改章节文件时，通常会回到常规编译。
+
+后台最多保留一个待用的引擎，空闲 20 秒后释放。它会占用额外的 CPU 和内存。启动前设置 `OPENCOCONUT_PREAMBLE=0` 可关闭。Windows 仍使用常规增量编译。大图项目还可使用较快的无损 PDF 压缩，文件可能稍大。按住 Shift 点「编译」可跳过上述优化。
+
+**实测**　在 Apple M5、Chromium 149、Tectonic 0.17.0 上，用 26 页 Gemma 3 演示稿连续修改首页正文 7 次。从点击编译到新版完整 PDF 的首页绘制完毕，中位数从 `f806fce` 的 1,970 ms 降到 770 ms。每次编辑前停顿 1.2 秒，允许后台预排，停顿不计入耗时。取消这段停顿，上一版显示后立即再改，另测 7 次的中位数从 1,975 ms 降到 1,489 ms。两组都已缓存宏包。导入和改导言区的耗时另计。
+
+已安装 Playwright 和 Chromium 时，可在临时副本上复测。把 `--before` 后的内容换为主文件中仅出现一次的首页正文。脚本每次核对页面上的版本号。用 `--pause-ms 0` 可取消编辑前停顿。
+
+```sh
+python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present the newest"
+```
+
 ### 早期版本的编译对照
 
 下表记录 [c221ade](https://github.com/Yang-Jiashu/OpenCoconut/commit/c221ade) 的整页快览和全文计时，未启用局部试排。
@@ -212,6 +226,29 @@ python3 -X utf8 tools/benchmark.py --pages 20 --runs 7 --replay
 
 服务、地址和模型名保存在本机应用数据目录。手填密钥仅保存在服务进程内存中，退出后失效。切换服务或基地址时请重新填写密钥。也可先保存目标，再设置 `OPENCOCONUT_AI_KEY` 并重启服务。环境密钥绑定原服务和地址，勾选清除密钥并保存后不再自动加载。
 
+## 语音改稿
+
+### 使用 CPM-o Desktop
+
+由 [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop/blob/main/docs/user-guide.zh-CN.md) 负责收音和打断。按官方向导配置语音端点和任务模型。MiniCPM-o 5.5 需要有效的实时端点及相应权限，协议选 `semantic-v5`。接入方式二选一。
+
+- **前台工具**　将 [tools/cpmo_dynamic](../tools/cpmo_dynamic) 里的两个文件放到官方桌面版默认目录 `~/.cpm-harness/tools/dynamic/opencoconut/`。配置了 `CPM_DYNAMIC_TOOLS_DIR` 时用该目录下的 `opencoconut/`。在「能力 → 热注册」检查并批准装载，开启「前台」，再建启用工具调用的新会话。
+- **MCP**　在编辑器「语音 → 设置」选 CPM-o Desktop，点「复制 MCP 配置」。在官方客户端「能力 → MCP 服务 → 添加 MCP 服务」粘贴并导入，按需批准工具请求。配置含本机路径，移动仓库后需重新复制。
+
+选中源码，打开「语音 → 设置」，选择 CPM-o Desktop 并保存。点「允许桌面调用」，用桌面端说“读一下选中的公式，先别改”。工具可读已共享的选区、预览修改、编译、查状态、翻页和缩放，无法获得整页图像。改稿必须点「确认应用」。本机同一系统用户下的进程在授权期间可使用此通道。点「断开」撤销授权，另在桌面端结束语音。无需共享屏幕。请核对桌面端其他工具的权限以及模型的数据处理设置。
+
+### 在编辑器中直接通话
+
+1. 在「模型设置 → 实时语音设置」选择服务，填写该平台的 API Key。语音模型和文字助手分别配置。
+2. 选中源码，或把光标放到插入点。点顶栏的麦克风，核对面板中的文字和模型，再点「开始对话」并允许使用麦克风。可直接插话、静音或点「打断」。例如说“把这段缩短三分之一，保留引用”或“在这里写一个交叉熵公式”。核对红绿差异，可手动改建议稿，再点「确认应用」或「放弃」。改错可在编辑器撤销。
+3. 还可以说“跳到第 50 行”“选中当前段落”“编译后翻到第三页”“放大 PDF”。改变光标或选区后，点「共享当前选区或光标」才会切换改稿目标。点「预览待分享的 PDF 页」可核对整页缩略图，确认发送后再讨论图表。
+
+通话时会将麦克风音频及授权的材料发送给所选服务，可能产生费用。工具只操作编辑器内部的指定功能。模型不能自行截图、共享页面、确认修改或操作其他应用。单次选区上限 6,000 个字符。结束通话、关闭面板、切换文件或返回主页都会关闭麦克风。浏览器模式需本机地址或 HTTPS。
+
+- **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** 默认模型为 `gpt-realtime-mini`，可更换。密钥保留到本地服务退出，也可用 `OPENCOCONUT_AI_VOICE_KEY` 启动时加载。
+- **[ModelBest · MiniCPM-o 5.5](https://platform.modelbest.cn/console/docs/api/o5_5)** 为实验性接入。需要有模型权限和可用额度的 ModelBest 密钥。使用官方本地浏览器 WebSocket 鉴权，密钥仅保存在当前页面内存，刷新或保存切回 OpenAI 后清除。默认纯语音。需要看图时，通话前勾选「允许手动分享 PDF 单页」。确认后每秒发送同一张已选页面图像，停止共享后改为发送空白画面。静音时仍会发送静音数据，点「结束」断开。打断按钮停止本地播放。未使用摄像头。
+- **验证与录屏**　MiniCPM-o 适配器已通过模拟服务测试。真实调用尚未通过鉴权验证。HTTP 401 表示鉴权失败，请核对平台与密钥。安装 Playwright 1.60+ 和 Chromium 后，在仓库根目录执行 `python3 tools/record_minicpm.py --check` 可离线检查示例、编译及录屏，需已缓存示例宏包。运行 `python3 tools/record_minicpm.py --output demo.webm` 可在隔离示例里自行通话。工具在输入密钥后开始录制浏览器页面，收到真实改稿调用并确认应用后才导出无声 WebM。录制期间请勿打开私人材料。
+
 ## 常见问题
 
 **首次启动失败？** 检查 Python 版本和应用目录的写入权限。运行 `python3 -X utf8 run.py --setup-only` 可单独验证依赖，Windows 将 `python3` 换为 `py -3`。需要访问 npm 和 GitHub Releases，首次编译还要能下载 Tectonic 宏包。校验失败时请检查网络或代理，勿跳过校验。
@@ -225,7 +262,7 @@ python3 -X utf8 tools/benchmark.py --pages 20 --runs 7 --replay
 | 系统 | 设置位置 |
 | --- | --- |
 | macOS | `~/Library/Application Support/OpenCoconut/` |
-| Windows | `%USERPROFILE%\AppData\Local\OpenCoconut\` |
+| Windows | `%USERPROFILE%\AppData\Local\OpenCoconut` |
 | Linux | `~/.local/state/OpenCoconut/` |
 
 ## 维护与许可

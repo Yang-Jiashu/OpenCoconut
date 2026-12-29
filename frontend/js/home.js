@@ -315,6 +315,7 @@
   async function home() {
     if (opening || importing) return
     if (project) {
+      window.closeVoice?.()
       for (const d of document.querySelectorAll('dialog[open]')) d.close()
       $('selection').hidden = true
       cm.setOption('readOnly',true)

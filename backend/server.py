@@ -11,15 +11,16 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootstrap, compiler, desktop, history, integrations, jobs, library, paths, resources, sharing, workspace
+from . import bootstrap, compiler, desktop, desktop_bridge, history, integrations, jobs, library, paths, resources, sharing, workspace
 from .figures import import_figure, list_figures, resolve_figure
 from .package import import_zip, export_zip, add_bundle
 
 BASE = paths.BASE
 TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
-       'history', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync')
-_CSS = ('style', 'ai-settings', 'history', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync')
+       'history', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
+       'voice', 'voice-rtc', 'voice-tools', 'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge')
+_CSS = ('style', 'ai-settings', 'history', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
 assets.update({name + '.js': paths.FRONTEND / 'js' / (name + '.js') for name in _JS})
 assets.update({name + '.css': paths.FRONTEND / 'css' / (name + '.css') for name in _CSS})
@@ -113,7 +114,16 @@ def action(data, displayed=None):
         if op == 'aiSettings':
             return ai_models.settings(STATE, data)
         return ai_models.ask(STATE, data, assistant)
+    if op in ('voiceSettings', 'voiceConnect'):
+        from . import voice
+        if op == 'voiceSettings':
+            return voice.settings(STATE, data)
+        return voice.connect(STATE, data)
+    if op == 'desktopBridge' and data.get('command') == 'config':
+        return desktop_bridge.config()
     main = projects[data['id']]
+    if op == 'desktopBridge':
+        return desktop_bridge.editor(STATE, int(host.split(':')[1]), data)
     if op == 'integration':
         return integrations.action(main, data, file_lock)
     if op == 'share':
@@ -149,6 +159,7 @@ def action(data, displayed=None):
                     return None
             else:
                 result = compiler.build(main, force=force, displayed=displayed, job=job,
+                                        edit_line=data.get('editLine') if data.get('file') == main.name else None,
                                         strict=data.get('strict') is True, resume=data.get('resume') is True)
         try:
             job.check()  # A save may have won the race with final PDF export.
@@ -222,7 +233,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(p.read_bytes(),response_type(p))
         self.send_error(404)
 
+    def desktop_tool(self):
+        headers = self.headers
+        if (self.client_address[0] != '127.0.0.1' or headers.get_all('Host') != [host]
+                or any(name in headers for name in ('Origin', 'Referer', 'Transfer-Encoding', 'X-Session'))
+                or any(name.lower().startswith('sec-fetch-') for name in headers)
+                or len(headers.get_all('X-OpenCoconut-Bridge', [])) != 1
+                or len(headers.get_all('Content-Length', [])) != 1):
+            return self.send_error(403)
+        try:
+            self.connection.settimeout(5)
+            size = int(headers['Content-Length'])
+            if not 0 < size <= 160 * 1024:
+                raise ValueError()
+            data = json.loads(self.rfile.read(size))
+        except (ValueError, RecursionError, OSError):
+            return self.send_error(400)
+        try:
+            result = dict(value=desktop_bridge.call(headers['X-OpenCoconut-Bridge'], data, self.connection))
+        except ValueError as exc:
+            result = dict(error=str(exc))
+        try:
+            self.reply(json.dumps(result).encode(), 'application/json')
+        except OSError:
+            return
+
     def do_POST(self):
+        if self.path == '/desktop-tool':
+            return self.desktop_tool()
         if self.headers.get('Host') != host or self.headers.get('X-Session') != TOKEN:
             return self.send_error(403)
         try:
@@ -274,7 +312,10 @@ def serve(open_browser=True):
         print('http://' + host, flush=True)
         if open_browser:
             webbrowser.open('http://' + host)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            desktop_bridge.shutdown()
 
 
 if __name__ == '__main__':

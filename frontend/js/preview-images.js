@@ -7,29 +7,35 @@
   let cacheSize = 0
 
   if (typeof window !== 'undefined') {
-    let worker, queue = Promise.resolve()
-    function run(blob) {
+    let worker, cancelObsolete, queue = Promise.resolve()
+    function run(blob, current) {
       return new Promise((resolve, reject) => {
         worker ||= new Worker('preview-images.js')
+        cancelObsolete = () => { if (!current()) reject() }
         worker.onerror = worker.onmessageerror = reject
         worker.onmessage = event => resolve(event.data)
         worker.postMessage(blob)
       })
     }
-    window.preparePreviewData = blob => {
+    window.preparePreviewData = (blob, current = () => true) => {
       if (!window.Worker || blob.size < 64 * 1024 || blob.size > maxFile) return blob.arrayBuffer()
+      // Avoid blocking a full PDF on a discarded proof's large image decode.
+      // Keep the worker's image cache if it is idle or still doing useful work.
+      cancelObsolete?.()
       // One decode at a time, even if the single-page proof and full build overlap.
       const next = queue.then(async () => {
+        if (!current()) return
         let timeout
         try {
-          return await Promise.race([run(blob), new Promise((_, reject) => {
+          return await Promise.race([run(blob, current), new Promise((_, reject) => {
             timeout = setTimeout(reject, 15000)
           })])
         } catch {
           worker?.terminate()
           worker = null
-          return blob.arrayBuffer()
+          if (current()) return blob.arrayBuffer()
         } finally {
+          cancelObsolete = null
           clearTimeout(timeout)
           if (worker) worker.onmessage = worker.onerror = worker.onmessageerror = null
         }

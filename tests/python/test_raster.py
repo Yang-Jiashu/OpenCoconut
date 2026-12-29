@@ -103,6 +103,52 @@ class RasterTests(unittest.TestCase):
         with self.assertRaises((ValueError, zlib.error)):
             raster._wrap(_png(raw[:-2], w=1000, h=1000, color=2))
 
+    def test_idot_index_does_not_change_pixels_or_bypass_validation(self):
+        raw = zlib.compress((b'\0' + b'\x10\x33\x55\xfe' * 1000) * 1000)
+        plain = _png(raw, w=1000, h=1000)
+        index = _chunk(b'iDOT', b'\0' * 28)
+        pos = plain.index(b'IDAT') - 4
+        indexed = plain[:pos] + index + plain[pos:]
+        self.assertEqual(raster._wrap(indexed), raster._wrap(plain))
+        damaged = bytearray(indexed)
+        damaged[pos + 8] ^= 1
+        self.assertIsNone(raster._wrap(damaged))
+        bad = _png(raw[:-4], w=1000, h=1000)
+        with self.assertRaises((ValueError, zlib.error)):
+            raster._wrap(bad[:pos] + index + bad[pos:])
+
+    def test_proof_reuses_only_ready_images_and_preserves_tex_overlay(self):
+        main, a, b = [self.root / name for name in ('main.tex', 'a.png', 'b.png')]
+        src = b'\\includegraphics[width=10cm]{a.png}\n'
+        main.write_bytes(src)
+        a.write_bytes(self.png)
+        stamp = {str(main): (1,), str(a): (2,)}
+        initial = {}
+        with patch.object(Path, 'open', side_effect=AssertionError('cold proof opened a file')):
+            raster.prepare(self.root, stamp, initial, cached_only=True)
+        self.assertEqual(initial, {})
+        raster.prepare(self.root, stamp, initial)
+        pdf_name = next(rel for rel in initial if rel.suffix == '.pdf')
+        b.write_bytes(self.png)
+        stamp[str(b)] = (3,)
+        source = b'% adapted\n' + src + src.replace(b'a.png', b'b.png')
+        proof = {Path('main.tex'): source}
+        with patch.object(raster, '_image', side_effect=AssertionError('proof loaded a PNG')):
+            raster.prepare(self.root, stamp, proof, cached_only=True)
+            self.assertEqual(proof[Path('main.tex')], source.replace(b'a.png', pdf_name.name.encode()))
+            self.assertIs(proof[pdf_name], initial[pdf_name])
+            # A concurrent cache update or a source edit must fall back, never
+            # wait for the full build or display a stale image.
+            skipped = {}
+            with raster._cache_lock:
+                raster.prepare(self.root, stamp, skipped, cached_only=True)
+            self.assertEqual(skipped, {})
+            raster.prepare(self.root, {**stamp, str(a): (4,)}, skipped, cached_only=True)
+            self.assertEqual(skipped, {})
+            raster._cache.clear()
+            raster.prepare(self.root, stamp, skipped, cached_only=True)
+            self.assertEqual(skipped, {})
+
     def test_fractional_dpi_and_stamp_invalidation(self):
         image = self.root / 'chart.png'
         raw = zlib.compress((b'\0' + b'\x11\x33\x55\xfe' * 1862) * 1325)

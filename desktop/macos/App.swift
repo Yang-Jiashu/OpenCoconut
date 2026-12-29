@@ -36,6 +36,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.center()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // The remote voice track arrives after the initiating click has expired.
+        config.mediaTypesRequiringUserActionForPlayback = .video
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -63,6 +65,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 }
             }, onExit: { [weak self] in
                 guard let self else { return }
+                self.origin = nil
+                self.web.setMicrophoneCaptureState(.none, completionHandler: nil)
                 if self.ready {
                     self.notice("本地服务已停止", "请先复制还未保存的文字，再重新打开 OpenCoconut。")
                 } else {
@@ -191,6 +195,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         external(action)
         return nil
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor requester: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
+        guard ready, webView === web, frame.isMainFrame, type == .microphone, let origin,
+              requester.protocol == origin.scheme, requester.host == origin.host,
+              requester.port == origin.port, webView.url?.scheme == origin.scheme,
+              webView.url?.host == origin.host, webView.url?.port == origin.port
+            else { return decisionHandler(.deny) }
+        // Leave the microphone decision to WebKit and the system privacy prompt.
+        decisionHandler(.prompt)
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,

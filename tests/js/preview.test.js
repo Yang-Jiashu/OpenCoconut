@@ -46,13 +46,22 @@ function viewer(width = 640) {
   root.scrollTo(0, 0)
   const window = {}
   vm.runInNewContext(script, {
-    window, devicePixelRatio:2, ResizeObserver:class { observe(){} },
+    window, devicePixelRatio:2, ResizeObserver:class {
+      constructor(notify) { this.notify = notify }
+      observe(){}
+    },
     document:{createElement:tag => new Element(tag), createDocumentFragment:() => new Element('fragment')},
     getComputedStyle:() => ({paddingLeft:'20px', paddingRight:'20px'}),
     requestAnimationFrame:fn => frames.push(fn),
     pdfjsLib:{
-      PDFWorker:class {},
-      getDocument:({data}) => ({promise:Promise.resolve(data), destroy:() => data.destroy()}),
+      PDFWorker:class {
+        constructor() { this.promise = Promise.resolve() }
+        destroy() { this.destroyed = true }
+      },
+      getDocument:({data, worker}) => {
+        data.worker = worker
+        return {promise:Promise.resolve(data), destroy:() => data.destroy()}
+      },
       renderTextLayer:() => ({promise:Promise.resolve()})
     }
   })
@@ -89,6 +98,21 @@ function viewer(width = 640) {
   }
   return {window, preview, root, jobs, errors, pdf, frame, jump}
 }
+
+test('warm PDF.js once when the pane opens and reuse it for the first document', async () => {
+  const {preview, root, pdf, jobs} = viewer(0)
+  preview.resize.notify()
+  assert.ok(!preview.worker)
+  root.clientWidth = 640
+  preview.resize.notify()
+  const worker = preview.worker
+  assert.ok(worker)
+  preview.resize.notify()
+  assert.equal(jobs.length, 0)
+  const doc = pdf('first')
+  await preview.show(doc)
+  assert.equal(doc.worker, worker)
+})
 
 test('a jump preempts slow pages and starts with visible content, then the direction of travel', async () => {
   const {preview, jobs, pdf, frame, jump, root, errors} = viewer()

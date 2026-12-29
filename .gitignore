@@ -22,9 +22,11 @@ __pycache__/
 *.bib
 .env*
 *.zip
+/minicpm.webm
 示例/figures/
 output/playwright/
 .playwright-cli/
 !templates/**/*.tex
 !templates/**/*.bib
 !tools/benchmark.tex
+!tools/demo/sample.tex

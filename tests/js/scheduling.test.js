@@ -83,7 +83,7 @@ function editor() {
   run("project = {id:'a',main:'main.tex'}; file = 'main.tex'; old = ''")
   return {run, ui, builds, proofs, shown, preview, tick,
     saves:() => requests.filter(r => r.op === 'save'),
-    edit(value, origin = '+input'){ text = value; events.change(cm, {origin}) },
+    edit(value, origin = '+input', line){ text = value; events.change(cm, {origin, from:{line}}) },
     auto(enabled){ ui.auto.checked = enabled; ui.auto.onchange() },
     enter(shiftKey = false){ events.keydown({key:'Enter',ctrlKey:true,shiftKey,preventDefault(){}}) },
     ctrlS(){ events.keydown({key:'s',ctrlKey:true,preventDefault(){}}) },
@@ -446,4 +446,19 @@ test('manual compilation and large imports can preview with automatic builds off
   await e.tick()
   assert.equal(e.preview.proof, null)
   assert.equal(e.ui.download.href, 'blob:complete')
+})
+
+test('only an edit to the current main document can hint where to pause the next pass', async () => {
+  const e = editor()
+  e.edit('edited', '+input', 107)
+  e.enter()
+  await e.tick()
+  assert.equal(e.builds[0].editLine, 107)
+  e.builds[0].finish('ok')
+  await e.tick()
+  e.run("file = 'chapter.tex'")
+  e.edit('chapter', '+input', 54)
+  e.enter()
+  await e.tick()
+  assert.equal(e.builds[1].editLine, undefined)
 })

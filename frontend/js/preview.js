@@ -5,8 +5,8 @@ const PDF_BUFFER_PIXELS = 12_000_000
 const PDF_PARALLEL_PAINTS = 2
 const PDF_PROOF_PIXELS = 2_000_000
 
-function previewBytes(blob) {
-  return window.preparePreviewData ? window.preparePreviewData(blob) : blob.arrayBuffer()
+function previewBytes(blob, current) {
+  return window.preparePreviewData ? window.preparePreviewData(blob, current) : blob.arrayBuffer()
 }
 
 function freePDFCanvas(canvas) {
@@ -44,7 +44,20 @@ window.Preview = class Preview {
       if (this.proof && this.proofTarget() !== this.proof.number) this.clearProof()
       this.schedule()
     }, {passive:true})
-    this.resize = new ResizeObserver(this.schedule)
+    this.resize = new ResizeObserver(() => {
+      // Start PDF.js while TeX is still running. A hidden editor or collapsed
+      // pane shouldn't pay for a worker until its preview becomes visible.
+      if (!this.worker && container.clientWidth && container.clientHeight) {
+        try {
+          const worker = this.worker = new pdfjsLib.PDFWorker()
+          worker.promise.catch(() => {
+            if (this.worker === worker) this.worker = null
+            worker.destroy()
+          })
+        } catch { /* Let openPDF retry and report errors on a real document. */ }
+      }
+      this.schedule()
+    })
     this.resize.observe(container)
   }
 
@@ -82,7 +95,7 @@ window.Preview = class Preview {
   async paintProof(blob, proof) {
     const current = () => this.proof === proof && this.proofTarget() === proof.number
     try {
-      const data = await previewBytes(blob)
+      const data = await previewBytes(blob, () => this.proof === proof)
       if (!current()) return false
       const loading = proof.loading = this.openPDF(data)
       const doc = await loading.promise
@@ -146,7 +159,7 @@ window.Preview = class Preview {
     if (this.proof && !this.proof.shown) this.clearProof()
     let doc, first, loading
     try {
-      const data = await previewBytes(blob)
+      const data = await previewBytes(blob, () => generation === this.generation)
       if (generation !== this.generation) return 0
       loading = this.openPDF(data, true)
       doc = await loading.promise

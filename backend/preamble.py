@@ -1,0 +1,247 @@
+"""One disposable, single-use TeX pass parked before the likely next edit.
+
+Only the interactive, fixed-point BibTeX path can consume it. A mismatch,
+expiry or pipe failure falls back to the normal compiler. Nothing is dumped
+to a format file, and only an exact byte-for-byte prefix can be reused.
+"""
+import atexit
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+from contextlib import suppress
+from pathlib import Path
+
+_IDLE_SECONDS = 20
+_MAX_SOURCE = 2 * 1024 * 1024
+_BEGIN = re.compile(rb'(?m)^[ \t]*\\begin\{document\}')
+_UNSAFE = re.compile(rb'filemoddate|filesize|filedump|mdfivesum|elapsedtime|randomseed|'
+                     rb'uniformdeviate|normaldeviate|\\(?:openin|readline|catcode|'
+                     rb'verbatiminput|lstinputlisting|inputminted|XeTeXinputencoding|currfilename|'
+                     rb'jobname)(?![a-z@])|\\(?:ior_|file_get|file_size|file_mdfive)', re.I)
+# The standby engine is offline. An edit that may introduce a new resource
+# must go through the ordinary compiler, which can resolve missing packages.
+_LOADS = re.compile(rb'\\(?:input|include(?:only|graphics)?|IfFileExists|InputIfFileExists|'
+                    rb'addbibresource|bibliography(?:style)?|usepackage|RequirePackage|'
+                    rb'fontspec|set(?:main|sans|mono)font|usefont|font|import|subfile)'
+                    rb'(?![a-zA-Z@])[^\r\n]*')
+_INPUTS = ('.tex', '.ltx', '.sty', '.cls', '.cfg', '.clo', '.def', '.bbl',
+           '.bib', '.bst', '.dtx', '.inc', '.tikz', '.pgf', '.code', '.lua')
+_lock = threading.Lock()
+_idle = None
+_consuming = None
+
+
+def _source(main, overlay):
+    name = Path(main.name)
+    if name in overlay:
+        return overlay[name]
+    with main.open('rb') as stream:
+        return stream.read(_MAX_SOURCE + 1)
+
+
+def _sensitive(main, data):
+    # A pipe has different metadata and cannot be reopened as a second
+    # independent reader. Be conservative even for commented-out directives.
+    return bool(_UNSAFE.search(data) or main.name.lower().encode() in data.lower())
+
+
+def _other_inputs_safe(main, stamp, overlay):
+    # Only needed at launch. Consumption requires an identical stamp and
+    # identical overlays for every input other than the main source.
+    budget = 8 * 1024 * 1024
+    for name in stamp:
+        if name == str(main) or not name.lower().endswith(_INPUTS):
+            continue
+        path = Path(name)
+        data = overlay.get(path.relative_to(main.parent))
+        if data is None:
+            if path.stat().st_size > budget:
+                return False
+            with path.open('rb') as stream:
+                data = stream.read(budget + 1)
+        budget -= len(data)
+        if budget < 0 or _sensitive(main, data):
+            return False
+    return True
+
+
+def _other_files(mapping, key):
+    return {path: value for path, value in mapping.items() if path != key}
+
+
+def _expire(worker):
+    global _idle
+    with _lock:
+        if _idle is worker:
+            _idle = None
+            worker.close()
+
+
+def clear():
+    global _idle
+    with _lock:
+        if _idle:
+            _idle.close()
+            _idle = None
+
+
+atexit.register(clear)
+
+
+class _Pass:
+    timer = child = None
+
+    def __init__(self, main, info, overlay, prefix, source):
+        self.main = main
+        self.info = info
+        self.overlay = _other_files(overlay, Path(main.name))
+        self.prefix = prefix
+        self.loads = _LOADS.findall(source)
+        self.temp = tempfile.TemporaryDirectory()
+
+    def start(self, stage):
+        # A regular main filename preserves jobname, source lines and SyncTeX.
+        # Only the disposable input tree contains a link to the child's pipe.
+        args, self.cwd, self.out, self.deps = stage(Path(self.temp.name))
+        primary = self.cwd / self.main.name
+        if not self.cwd.resolve().is_relative_to(Path(self.temp.name).resolve()) or primary.is_symlink():
+            raise ValueError('Expected a disposable source file')
+        primary.unlink()
+        primary.symlink_to('/dev/fd/0')
+        self.child = subprocess.Popen([args[0], '--only-cached', *args[1:]], cwd=self.cwd,
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+        # XeTeX sniffs two BOM bytes and cannot rewind a pipe. Initial ASCII
+        # spaces are ignored at the start of the first ordinary LaTeX line,
+        # including on engines that put the sniffed bytes back.
+        data = b'  ' + self.prefix
+        fd = self.child.stdin.fileno()
+        os.set_blocking(fd, False)
+        self.tail = data[os.write(fd, data):]
+        self.timer = threading.Timer(_IDLE_SECONDS, _expire, (self,))
+        self.timer.daemon = True
+        self.timer.start()
+
+    def matches(self, main, previous, stamp, overlay):
+        if (self.main != main or self.info is not previous or not stamp
+                or self.info.minute != int(time.time() // 60)
+                or self.child.poll() is not None):
+            return False
+        return (_other_files(stamp, str(main)) == _other_files(previous.stamp, str(main))
+                and _other_files(overlay, Path(main.name)) == self.overlay)
+
+    def close(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        if self.child:
+            with suppress(OSError):
+                if self.child.poll() is None:
+                    self.child.kill()
+            with suppress(OSError, subprocess.TimeoutExpired):
+                self.child.wait(timeout=1)
+            with suppress(OSError):
+                self.child.stdin.close()
+        with suppress(OSError):
+            self.temp.cleanup()
+
+
+def _prefix(source, edit_line):
+    """The editor supplies a zero-based hint, never a trusted content offset."""
+    begin = _BEGIN.search(source)
+    if not begin or begin.start() > 65536 or br'\documentclass' not in source[:begin.start()]:
+        return
+    stop = begin.start()
+    # Nearby work often stays within a paragraph. Keep the preceding line
+    # mutable and never park beyond an end-of-document command.
+    if type(edit_line) is int and 1 < edit_line <= 65536:
+        end = source.find(br'\end{document}', stop)
+        if end > stop:
+            lines = source[:min(65534, end)].split(b'\n', edit_line - 1)
+            stop = max(stop, sum(len(line) + 1 for line in lines[:-1]))
+    return source[:stop]
+
+
+def start(main, info, overlay, stage, edit_line=None):
+    """Called under the build lock. Never block the response on TeX input."""
+    global _idle
+    if (os.name != 'posix' or os.environ.get('OPENCOCONUT_PREAMBLE') == '0'
+            or (os.cpu_count() or 1) < 4 or not info.graph or not info.comparable
+            or info.strict or info.minute != int(time.time() // 60)
+            or not Path('/dev/fd').is_dir()):
+        return
+    worker = None
+    try:
+        source = _source(main, overlay)
+        # Chapters count toward the size threshold even with a small root.
+        total = sum(v[2] for path, v in info.stamp.items()
+                    if path.lower().endswith('.tex') and v[0] != 'dir')
+        if (total < 16384 or len(source) > _MAX_SOURCE or source.startswith(b'\xef\xbb\xbf')
+                or source.count(br'\begin{document}') != 1 or br'\endinput' in source
+                or _sensitive(main, source) or not _other_inputs_safe(main, info.stamp, overlay)):
+            return
+        prefix = _prefix(source, edit_line)
+        if not prefix:
+            return
+        with _lock:
+            if _idle:
+                _idle.close()
+                _idle = None
+            worker = _Pass(main, info, overlay, prefix, source)
+            worker.start(stage)
+            _idle = worker
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        if worker:
+            worker.close()
+
+
+def covers(main, previous, stamp, overlay, source):
+    """Skip a redundant prefix proof when a prepared full pass is available."""
+    with _lock:
+        if previous is not None and _consuming is previous:
+            return True
+        return bool(_idle and _idle.matches(main, previous, stamp, overlay)
+                    and source.startswith(_idle.prefix))
+
+
+def _release(worker):
+    global _consuming
+    with _lock:
+        _consuming = None
+    worker.close()
+
+
+def take(main, previous, stamp, overlay, job, stack):
+    """Finish with the *current* body. The caller still verifies every auxiliary."""
+    global _idle, _consuming
+    with _lock:
+        worker, _idle = _idle, None
+        if not worker:
+            return
+        worker.timer.cancel()
+    try:
+        if not worker.matches(main, previous, stamp, overlay):
+            return
+        data = _source(main, overlay)
+        if (len(data) > _MAX_SOURCE or not data.startswith(worker.prefix)
+                or br'\endinput' in data or _sensitive(main, data)
+                or worker.loads != _LOADS.findall(data)):
+            return
+        body = worker.tail + data[len(worker.prefix):]
+        if not body:
+            return
+        with _lock:
+            _consuming = previous
+        if job.finish(worker.child, body, timeout=5) == 0:
+            result = worker.cwd, worker.out, worker.deps
+            stack.callback(_release, worker)
+            worker = None
+            return result
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        if worker:
+            _release(worker)

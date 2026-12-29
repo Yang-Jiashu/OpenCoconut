@@ -1,0 +1,26 @@
+\ProvidesPackage{note}
+\RequirePackage[paperwidth=119mm,paperheight=161mm,left=12mm,right=12mm,top=13mm,bottom=15mm]{geometry}
+\RequirePackage{xcolor}
+\RequirePackage{amsmath}
+\RequirePackage{graphicx}
+\newcommand{\displaymodel}[1]{%
+  \begin{center}\color{coconut}
+  \vspace{8pt}\resizebox{.72\linewidth}{!}{$\displaystyle #1$}\par\vspace{8pt}
+  \end{center}}
+\definecolor{coconut}{HTML}{007F67}
+\definecolor{navy}{HTML}{122F39}
+\definecolor{grid}{HTML}{CBDDDC}
+\definecolor{peach}{HTML}{CB5B2A}
+\setlength{\parindent}{0pt}
+\newcommand{\topic}[2]{\color{navy}{\color{coconut}\small\sffamily\bfseries #1\quad /\quad \MakeUppercase{#2}}\hfill{\footnotesize\sffamily FIELD NOTES}\par\vspace{2pt}{\color{coconut}\hrule height 1.45pt}\vspace{-2pt}}
+\newcommand{\curves}{\setlength{\unitlength}{0.83pt}\begin{picture}(260,174)
+\color{grid}\multiput(18,30)(0,30){5}{\line(1,0){222}}
+\multiput(18,30)(37,0){7}{\line(0,1){120}}
+\color{navy}\put(18,90){\vector(1,0){231}}\put(129,27){\vector(0,1){130}}
+\put(245,74){$x$}
+\linethickness{2pt}\color{peach}\qbezier(18,150)(129,30)(240,150)
+\color{coconut}\qbezier(18,30)(47,80)(86,86.5)\qbezier(86,86.5)(104,90)(129,90)
+\qbezier(129,90)(154,90)(172,93.5)\qbezier(172,93.5)(211,100)(240,150)
+\color{peach}\put(64,2){$x^2$}\put(39,7){\line(1,0){17}}
+\color{coconut}\put(181,2){$x^3$}\put(157,7){\line(1,0){17}}
+\end{picture}}

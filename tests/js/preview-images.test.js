@@ -149,3 +149,29 @@ test('browser serializes requests in one worker and falls back when it fails', a
   window.Worker = undefined
   assert.equal((await prepare(new Blob(['raw']))).byteLength, 3)
 })
+
+test('a full PDF preempts a superseded proof and skips any obsolete queued images', async () => {
+  const sent = []
+  let stopped = 0
+  class Worker {
+    postMessage(blob) {
+      sent.push(blob.name)
+      if (blob.name === 'full') setImmediate(() => this.onmessage({data:'painted'}))
+    }
+    terminate() { stopped++ }
+  }
+  const window = {Worker}
+  vm.runInNewContext(script, {window, Worker, setTimeout, clearTimeout})
+  const prepare = name => window.preparePreviewData({size:100000, name,
+    arrayBuffer() { assert.fail('obsolete sources should not be read again') }
+  }, () => current === name)
+  let current = 'proof'
+  const proof = prepare(current)
+  await new Promise(resolve => setImmediate(resolve))
+  const queued = prepare(current)
+  current = 'full'
+  const full = prepare(current)
+  assert.deepEqual(await Promise.all([proof, queued, full]), [undefined, undefined, 'painted'])
+  assert.deepEqual(sent, ['proof','full'])
+  assert.equal(stopped, 1)
+})

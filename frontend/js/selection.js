@@ -75,6 +75,7 @@
     active = target
     $('selectedCount').textContent = (target.pdf ? 'PDF · ' : '') + '已选 ' + target.text.length + ' 字符'
     $('paragraph').hidden = !!target.pdf
+    $('voiceSelection').hidden = !target.from
     $('reviewSelection').hidden = !target.from
     popup.hidden = false
     const left = Math.min(innerWidth - popup.offsetWidth - 8, x - popup.offsetWidth / 2)
@@ -103,6 +104,13 @@
     if (e.key === 'Escape') hide()
   })
   $('dismiss').onclick = hide
+  $('voiceSelection').onclick = () => {
+    hide()
+    if (!active?.from || active.file !== file || active.revision !== revision) return
+    window.showPane('sourcePane')
+    cm.setSelection(active.from, active.to)
+    window.openVoice?.(true)
+  }
   $('reviewSelection').onclick = () => {
     hide()
     if (!active?.from || active.file !== file || active.revision !== revision) return

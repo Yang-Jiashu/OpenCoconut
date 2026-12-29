@@ -53,6 +53,20 @@ No sampled frame went blank and no full build started during these typing bursts
 
 Open **文件大纲** below the file tree to jump between sections in the current file. After a successful full build, **定位 PDF** jumps from the editor to the output. Double-click the PDF to return to source, or drag to select text for AI assistance. SyncTeX positions are approximate, especially for figures, math, macros and bibliographies. The index loads on demand and is limited to editable project files, including author-supplied `.bbl` files.
 
+### Repeated body edits
+
+On macOS and Linux with at least four logical cores and pipe support, OpenCoconut can typeset up to the previous edit in the main file during idle time. Eligible BibTeX projects have stable auxiliary files and at least 16 KiB of TeX sources. The next build checks the prefix, all other project inputs and temporary overrides before continuing. It still checks references and bibliography output. Earlier edits, new images and edits to separate chapters typically use the regular build path.
+
+One extra engine may use CPU and memory for up to 20 seconds while idle. Set `OPENCOCONUT_PREAMBLE=0` before launch to disable it. Windows uses regular incremental builds. Faster lossless compression can slightly increase PDF size on projects with large images. Shift-click the build button to bypass these optimizations.
+
+**Measurement**　On an Apple M5 with Chromium 149, Tectonic 0.17.0 and cached packages, we edited first-page body text seven times in a 26-page Gemma 3 demo. Median time from clicking Build until the first page of the new full PDF was painted dropped from 1,970 ms at `f806fce` to 770 ms. Each edit followed an untimed 1.2-second pause available for preparation. In a second set of seven edits with no added pause between revisions, the median dropped from 1,975 ms to 1,489 ms. Importing projects and editing the preamble have different costs.
+
+With Playwright and Chromium installed, run the following against a trusted archive. Replace the phrase after `--before` with unique first-page prose in the main source. The tool uses a temporary copy and checks each new revision on screen. Pass `--pause-ms 0` to omit the pause.
+
+```sh
+python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present the newest"
+```
+
 ### Previous build measurements
 
 These timings cover [c221ade](https://github.com/Yang-Jiashu/OpenCoconut/commit/c221ade) before the live text preview was introduced.
@@ -235,6 +249,29 @@ Select text in the source or the PDF and click **✦ Skills**. Choose polishing,
 
 The app stores service, address and model name locally. A manually entered key lives only in the server process. Reenter it after quitting or switching providers or base URLs. Alternatively, save the target first, set `OPENCOCONUT_AI_KEY` and restart. The environment key stays bound to its initial provider and address. Clearing the key disables automatic loading.
 
+## Voice editing
+
+### CPM-o Desktop
+
+Set up a voice endpoint and task model in [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop/blob/main/docs/user-guide.zh-CN.md). MiniCPM-o 5.5 requires an authorized realtime endpoint using `semantic-v5`. Choose one integration.
+
+- **Foreground tool**. Copy both files in [tools/cpmo_dynamic](../tools/cpmo_dynamic) into `~/.cpm-harness/tools/dynamic/opencoconut/` or the `opencoconut/` subdirectory of your configured `CPM_DYNAMIC_TOOLS_DIR`. Review and approve the tool under **能力 → 热注册**, enable **前台** and start a new session with tool calling enabled.
+- **MCP**. Choose CPM-o Desktop under **语音 → 设置** and click **复制 MCP 配置**. Paste it under **能力 → MCP 服务 → 添加 MCP 服务** in the client. Review requests as they appear. The config contains local paths. Refresh it after moving the repository.
+
+Select source text, choose CPM-o Desktop in voice settings, save and click **允许桌面调用**. This grants same-user local processes access to the shared selection, edit proposals, compilation, status, page navigation and PDF zoom. Review edits and click **确认应用** to apply. You can leave screen sharing off. Review the desktop client's own permissions and data handling. Revoke editor access with **断开** and end microphone capture separately in the client.
+
+### Direct calls from the editor
+
+1. Open **模型设置 → 实时语音设置**, choose your provider and enter its API key. Voice settings are independent of the text assistant.
+2. Select a passage or place the cursor at an insertion point. Click the microphone, check the selected material and model, then choose **开始对话** and allow microphone access. Try “Shorten this paragraph by one third and preserve the citations.” Interrupt by speaking or pressing **打断**. Review the changes, optionally edit the suggestion, then choose **确认应用** to apply or **放弃** to discard. The editor supports undo.
+3. Ask to jump to a source line, select a paragraph, compile, turn pages or zoom. Click **共享当前选区或光标** to switch editing targets during a call. To discuss a chart, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it.
+
+Calls send microphone audio and approved content to the selected service. API charges may apply. The model can only use specific in-editor tools. It cannot capture the desktop, send pages on its own, approve edits or operate other apps. Each shared selection is limited to 6,000 characters. Ending the call, closing the panel, switching files or going home releases the microphone. Browser users need a loopback address or HTTPS.
+
+- **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** defaults to `gpt-realtime-mini`. The key stays in the server process until it exits. You can also set `OPENCOCONUT_AI_VOICE_KEY` before launch.
+- **[ModelBest · MiniCPM-o 5.5](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Use a ModelBest key with access and credit. The local browser connects directly using WebSocket subprotocol authentication. The key lives in page memory until reload or switching back to OpenAI. Audio-only is the default. For PDF discussion, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
+- **Verification and recording**. Protocol tests use a mock service. Live authentication remains unverified. For HTTP 401, check the provider and API key. With Playwright 1.60+, Chromium and a cached example TeX environment, run `python3 tools/record_minicpm.py --check` to test recording offline. Use `python3 tools/record_minicpm.py --output demo.webm` to make a real call in an isolated example. Recording starts after key entry and exports a silent WebM only after the model proposes an edit and the user applies it. Keep private content out of the recording.
+
 ## Troubleshooting
 
 - **Setup failed.** Check the Python version and write access. Run `python3 -X utf8 run.py --setup-only` to install dependencies separately. On Windows, substitute `py -3` for `python3`. Check access to npm, GitHub Releases and the Tectonic package service. Keep checksum verification enabled.
@@ -245,7 +282,7 @@ The app stores service, address and model name locally. A manually entered key l
 | System | Settings |
 | --- | --- |
 | macOS | `~/Library/Application Support/OpenCoconut/` |
-| Windows | `%USERPROFILE%\AppData\Local\OpenCoconut\` |
+| Windows | `%USERPROFILE%\AppData\Local\OpenCoconut` |
 | Linux | `~/.local/state/OpenCoconut/` |
 
 ## Contributing and license
