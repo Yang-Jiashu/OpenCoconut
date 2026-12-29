@@ -92,9 +92,15 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse((self.root/'.opencoconut/current').exists())
 
     def test_reject_unsafe_archive_and_staged_pointer(self):
-        for name in ('../other','D:/test',r'a\b','/root','a/../../target','NUL','a/aux.txt'):
+        for name in ('../other','D:/test','/root','a/../../target','NUL','a/aux.txt'):
             with tempfile.TemporaryDirectory() as work, self.assertRaises(ValueError):
                 updates.unpack(archive(extra=name),Path(work),'0.2.0')
+        # zipfile.writestr normalizes backslashes on Windows. Patch both
+        # local and central headers to exercise the same raw ZIP on every OS.
+        raw = archive(extra='bad+file')
+        for sep in (b'\\',b'\0'):
+            with tempfile.TemporaryDirectory() as work, self.assertRaises(ValueError):
+                updates.unpack(raw.replace(b'bad+file',b'bad'+sep+b'file'),Path(work),'0.2.0')
         updates.atomic(self.root/'.opencoconut/current','../outside')
         self.assertEqual(launcher.active(self.root),self.root)
 

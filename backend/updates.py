@@ -83,7 +83,8 @@ def unpack(raw, folder, version):
         if len(entries) > 2048 or sum(item.file_size for item in entries) > 64 * 1024 * 1024:
             raise ValueError('更新包超出解压限制')
         for item in entries:
-            if not item.filename.startswith(prefix):
+            # ZipInfo normalizes Windows separators and truncates at NUL.
+            if item.orig_filename != item.filename or not item.filename.startswith(prefix):
                 raise ValueError('更新包目录错误')
             name = item.filename[len(prefix):]
             kind = stat.S_IFMT(item.external_attr >> 16)
