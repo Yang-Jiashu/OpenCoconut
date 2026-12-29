@@ -1,0 +1,20 @@
+\ProvidesPackage{waves}
+\RequirePackage[paperwidth=122mm,paperheight=132mm,margin=12mm]{geometry}
+\RequirePackage{tikz}
+\definecolor{sea}{HTML}{00846A}
+\definecolor{ink}{HTML}{122F39}
+\definecolor{gridline}{HTML}{DCEDE8}
+\setlength{\parindent}{0pt}
+\pagestyle{empty}
+\AtBeginDocument{\color{ink}\large{\color{sea}\sffamily\bfseries\small SIGNALS\hfill LAB 01\par\vspace{4pt}\hrule height 1pt}}
+\newcommand{\waveplot}[1]{%
+  \par\vspace{6pt}\begin{tikzpicture}[x=9.6cm,y=2.3cm]
+    \draw[gridline,xstep=.125,ystep=.5] (0,-1) grid (1,1);
+    \fill[sea!19] (0,0) -- plot[domain=0:1,samples=161] (\x,{sin(#1*360*\x)}) -- (1,0) -- cycle;
+    \draw[ink!50] (0,0) -- (1,0);
+    \draw[sea,line width=1.8pt] plot[domain=0:1,samples=161] (\x,{sin(#1*360*\x)});
+    \node[below right] at (0,-1) {\small $0$};
+    \node[below] at (.5,-1) {\small Time (s)};
+    \node[below left] at (1,-1) {\small $1$};
+  \end{tikzpicture}%
+}

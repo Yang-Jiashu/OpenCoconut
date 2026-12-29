@@ -1,36 +1,48 @@
-# <img src="frontend/assets/coconut.svg" alt="" width="42" align="absmiddle"> OpenCoconut
+<h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
-[简体中文](README.md) · **English** · [User guide](docs/guide.en.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o notices](third_party/cpmo/README.md)
+<p align="center"><strong>Write LaTeX locally and watch the PDF update as you edit.</strong> No account or subscription required.</p>
 
-**Write LaTeX locally with a live PDF preview.** Automatic saves and background builds keep the last good PDF visible on errors. No account or subscription required. The interface is in Simplified Chinese.
+<p align="center">
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut"><strong>VS Code extension</strong></a> ·
+  <a href="docs/guide.en.md">User guide</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
-- **While typing** in the title of the 93-page Llama 3 report, [local previews](docs/guide.en.md#build-performance) took about 30 ms at the median.
-- **Full builds** took a median of **371 ms** across 21 local edits on an Apple M5, from clicking Compile to seeing the updated first page of a [20-page test document](tools/benchmark.tex). [Method and Overleaf test link](docs/overleaf.md)
-- **Undo and redo** can restore a recent full PDF and its source map when the inputs match. [Benchmark details](docs/guide.en.md#build-performance)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/waves.png">
+  <img src="docs/waves.gif" width="100%" alt="OpenCoconut recording. Changing the frequency on line 4 from 2 to 5 to 3 updates the title, equation and plot in the PDF.">
+</picture>
 
-![The file tree, LaTeX source and PDF preview side by side](docs/editor.png)
+<p align="center">Change one digit on line 4 to update the title, equation and plot. <a href="tools/demo/waves">View the example</a></p>
 
-## Quick start
+## Open your first paper
 
-Install [Python 3.9+](https://www.python.org/downloads/), [download the OpenCoconut release ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) and extract it. The first launch and build need internet access to download dependencies.
+Install [Python 3.9+](https://www.python.org/downloads/), then download and extract [`OpenCoconut-*.zip`](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest). The first launch and new TeX packages need internet access. The editor interface is in Simplified Chinese.
 
-| System | Launch from the extracted folder |
-| --- | --- |
-| macOS | Double-click `启动.command`. On macOS 12+ with Swift command line tools this builds `OpenCoconut.app`. Double-click the app on subsequent launches. |
-| Windows x64 | Double-click `start.bat` |
-| Linux | Run `sh start.sh` |
+| macOS | Windows x64 | Linux |
+| :---: | :---: | :---: |
+| Double-click `启动.command` | Double-click `start.bat` | Run `sh start.sh` |
 
-In browser mode, keep the terminal open. Press **Ctrl+C** to exit. [Launch help](docs/guide.en.md#quick-start)
+Drag an **Overleaf source ZIP** onto the home screen to work on a local copy. Starting a new paper? Browse [official templates and calls for papers for ICCV, CVPR and more](docs/guide.en.md#conference-templates).
 
-**Updates** run a daily stable release check on ZIP installations. Open **版本与更新** at the bottom of the library to enable automatic downloads for the next launch. [Update guide](docs/guide.en.md#version-updates)
+**Using VS Code?** Install the [extension](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut), open your main `.tex` file and press **⌘⌥Enter** or **Ctrl+Alt+Enter**. The side-by-side PDF refreshes on save.
 
-**VS Code** users can search for [OpenCoconut](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) in Extensions. Install it, open the main `.tex` file and press **⌘⌥Enter** or **Ctrl+Alt+Enter** for a side-by-side PDF preview. [Extension guide](vscode/README.md)
+## How soon can I see the updated PDF?
 
-## Start writing
+| Automatic build after accepting an edit | Median time to the new PDF’s first page |
+| --- | ---: |
+| [20-page test document](tools/benchmark.tex) | **389 ms** |
+| 26-page demo based on the Gemma 3 technical report | **959 ms** |
 
-1. Begin with a [conference template](docs/guide.en.md#conference-templates) or drop a trusted ZIP, arXiv source archive, folder or `.tex` file onto the library. Imports create a copy. Opening a local main file directly edits the original.
-2. Type `\cite{` or `\ref{` for suggestions. Click **语法提示** to jump to a marked line. Compile with **⌘ Enter** or **Ctrl Enter**. Double-click the PDF to return to the source.
-3. Open **模型设置** to choose local Ollama, DeepSeek, OpenAI, a compatible endpoint or Codex. [Polish selected text](docs/guide.en.md#writing-skills) or review a suggested fix. [Voice editing](docs/guide.en.md#voice-editing) includes a built-in CPM-o duplex client for ModelBest and self-hosted services.
-4. Open [**项目工具** (Project tools)](docs/guide.en.md#project-tools) for word counts, version history, reviews, one-file collaboration, Zotero, GitHub sync and ZIP export. Click the coconut to go home.
+We measured 21 edits per document on an Apple M5 with cached packages. Timings include saving, a full build and rendering the first page. They exclude import and the first build. [Tested revision](https://github.com/Yang-Jiashu/OpenCoconut/commit/c801eef531d5aa25431d5a5560478b25ad19753b) · [Method](docs/guide.en.md#repeated-body-edits) · [Raw data](docs/benchmarks/edit-latency.csv)
 
-OpenCoconut is an independent local editor with no affiliation to Overleaf.
+## Three things to try
+
+- **Jump to the source.** Double-click the PDF to return to the corresponding line. If a build fails, the last good PDF stays visible.
+- **Find a citation.** Type `\cite{` to search references or `\ref{` to find figures and equations. You can also [connect Zotero](docs/guide.en.md#zotero-desktop).
+- **Edit by voice.** Select a passage, click **语音** and say “Cut this by a third. Keep the equations and citations.” Review the suggestion before applying it. [Duplex voice](docs/guide.en.md#voice-editing) requires a model service that may charge for usage.
+
+[Launch help](docs/guide.en.md#quick-start) · [Version history](docs/guide.en.md#history-and-reviews) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o notices](third_party/cpmo/README.md)
+
+OpenCoconut is an independent project with no affiliation to Overleaf.

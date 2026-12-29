@@ -30,6 +30,7 @@ output/playwright/
 !templates/**/*.bib
 !tools/benchmark.tex
 !tools/demo/sample.tex
+!tools/demo/waves/main.tex
 
 /dist/
 *.vsix

@@ -1,0 +1,18 @@
+\documentclass[12pt]{article}
+\usepackage{waves}
+
+\newcommand{\cycles}{2}
+
+\begin{document}
+\section*{A \cycles\,Hz sine wave}
+
+The signal completes $\cycles$
+cycles in one second.
+
+\[
+  f(t) = \sin(2\pi n t),
+  \quad n = \cycles
+\]
+
+\waveplot{\cycles}
+\end{document}

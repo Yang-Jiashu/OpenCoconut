@@ -1,36 +1,48 @@
-# <img src="frontend/assets/coconut.svg" alt="" width="42" align="absmiddle"> OpenCoconut
+<h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
-**简体中文** · [English](README.en.md) · [使用指南](docs/guide.md) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o 组件许可](third_party/cpmo/README.md)
+<p align="center"><strong>在本地写 LaTeX，边改边看 PDF。</strong>无需注册或订阅。</p>
 
-**在本地写 LaTeX，边改边看 PDF。** 无需注册或订阅。自动保存、后台编译，出错时保留上一次成功的 PDF。
+<p align="center">
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>下载正式版</strong></a> ·
+  <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut"><strong>VS Code 插件</strong></a> ·
+  <a href="docs/guide.md">使用指南</a> ·
+  <a href="README.en.md">English</a>
+</p>
 
-- **边打字边看**　在 93 页 Llama 3 报告上连续改标题，[局部试排中位数为 30 毫秒](docs/guide.md#编译速度)。
-- **完整编译**　20 页测试稿改动后，从点编译到新版 PDF 首页显示，中位数为 **371 毫秒**。Apple M5，21 次。[同稿测速与 Overleaf 对照](docs/overleaf.md)
-- **撤销与重做**　输入与近期版本一致时，可直接恢复完整 PDF 和源码定位。[复测方法](docs/guide.md#本机编译耗时)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/waves.png">
+  <img src="docs/waves.gif" width="100%" alt="OpenCoconut 实录。把第 4 行的频率从 2 改为 5，再改为 3，右侧 PDF 自动更新标题、公式和波形。">
+</picture>
 
-![文件树、LaTeX 源码和 PDF 并排显示](docs/editor.png)
+<p align="center">改第 4 行的一个数字，标题、公式和波形一起更新。<a href="tools/demo/waves">查看示例源码</a></p>
 
-## 快速启动
+## 打开第一篇论文
 
-安装 [Python 3.9+](https://www.python.org/downloads/)，[下载正式版 OpenCoconut ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) 并解压。首次启动和编译需联网下载依赖。
+安装 [Python 3.9+](https://www.python.org/downloads/)，下载并解压 [`OpenCoconut-*.zip`](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)。首次启动和下载新宏包需要联网。
 
-| 系统 | 在解压目录启动 |
-| --- | --- |
-| macOS | 双击 `启动.command`。macOS 12+ 装有 Swift 命令行工具时会生成 `OpenCoconut.app`，以后直接双击应用 |
-| Windows x64 | 双击 `start.bat` |
-| Linux | 运行 `sh start.sh` |
+| macOS | Windows x64 | Linux |
+| :---: | :---: | :---: |
+| 双击 `启动.command` | 双击 `start.bat` | 运行 `sh start.sh` |
 
-浏览器模式会自动打开本机页面，保留终端，按 **Ctrl+C** 退出。[启动帮助](docs/guide.md#快速启动)
+把 Overleaf 导出的**源码 ZIP** 拖到主页，继续写本地副本。编辑器自动保存并编译。新开一篇？先看 [ICCV、CVPR 等会议的模板与征稿通知](docs/guide.md#顶会模板与-cfp)。
 
-**版本更新**　ZIP 版每天检查一次正式版。主页底部「版本与更新」可开启自动下载，重启生效。[更新说明](docs/guide.md#版本更新)
+**VS Code** 用户可单独安装[插件](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut)，打开主 `.tex` 文件，按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter** 并排预览。以后保存就会刷新。
 
-**VS Code**　在扩展中搜索 [OpenCoconut](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) 并安装。打开主 `.tex` 文件，按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter** 并排预览 PDF。[插件说明](vscode/README.md)
+## 改完多久能看到新版 PDF？
 
-## 开始写作
+| 确认修改后自动编译 | 新 PDF 首页显示耗时（中位数） |
+| --- | ---: |
+| [20 页测试稿](tools/benchmark.tex) | **389 ms** |
+| 26 页 Gemma 3 技术报告演示稿 | **959 ms** |
 
-1. 从[顶会模板与 CFP](docs/guide.md#顶会模板与-cfp)起稿，或拖入可信的 ZIP、arXiv 源码包、文件夹或 `.tex`。导入会创建副本，「直接打开」会修改原稿。
-2. 输入 `\cite{` 或 `\ref{` 自动补全，点击红色语法提示定位。按 **⌘ Enter** 或 **Ctrl Enter** 编译，双击 PDF 回到源码。
-3. 在「模型设置」选择文字助手，[润色选区](docs/guide.md#写作-skills)或解释报错。打开[语音改稿](docs/guide.md#语音改稿)，选「CPM-o 内置双工」连接 ModelBest 或自托管服务，口述修改、编译和翻页。
-4. 打开[项目工具](docs/guide.md#项目工具)查看字数、对比和回滚版本、邀请协作者批注修订，或连接本机 Zotero 和 GitHub。点椰子回到项目列表。
+在 Apple M5 上预热后各测 21 次，含保存、完整编译和首页绘制，不含导入和首次编译。[测试版本](https://github.com/Yang-Jiashu/OpenCoconut/commit/c801eef531d5aa25431d5a5560478b25ad19753b) · [复测方法](docs/guide.md#连续修改正文) · [逐次数据](docs/benchmarks/edit-latency.csv)
 
-OpenCoconut 是独立的本地编辑器，与 Overleaf 无隶属关系。
+## 写论文时的三个快捷操作
+
+- **跳回源码**　双击 PDF 就能定位到对应行。编译出错时，上一版 PDF 仍留在右侧。
+- **补全引用**　输入 `\cite{` 搜文献，输入 `\ref{` 找图表和公式。也能[连接 Zotero](docs/guide.md#zotero-和-github)。
+- **语音改稿**　选中一段，点「语音」，说“缩短三分之一，保留公式和引用”。确认后才会替换。[双工语音需配置模型](docs/guide.md#语音改稿)，服务商可能收费。
+
+[启动帮助](docs/guide.md#快速启动) · [历史与回滚](docs/guide.md#历史批注与协作) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o 组件许可](third_party/cpmo/README.md)
+
+OpenCoconut 是独立项目，与 Overleaf 无隶属关系。
