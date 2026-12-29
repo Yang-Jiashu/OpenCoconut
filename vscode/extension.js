@@ -6,7 +6,6 @@ const {spawn} = require('node:child_process')
 const {createInterface} = require('node:readline')
 const {randomBytes} = require('node:crypto')
 const {inside, mainFile, errors} = require('./common')
-const check = require('./update')
 const settings = () => vscode.workspace.getConfiguration('opencoconut')
 
 function worker(ctx, output) {
@@ -56,7 +55,7 @@ function viewer(ctx, onClose) {
     if (msg?.ready) { started=true; if (current) w.postMessage(current) }
     if (Number.isInteger(msg?.rendered) && Number.isInteger(msg.pages))
       panel.title = panel.title.split(' · ')[0]+' · '+msg.rendered+'/'+msg.pages
-    if (typeof msg?.error === 'string') window.showErrorMessage('OpenCoconut PDF: '+msg.error.slice(0,200))
+    if (typeof msg?.error === 'string') vscode.window.showErrorMessage('OpenCoconut PDF: '+msg.error.slice(0,200))
   })
   panel.onDidDispose(onClose)
   w.html = [
@@ -173,7 +172,11 @@ function activate(ctx) {
     const file = await window.showSaveDialog({defaultUri:Uri.file(snapshot.main.replace(/\.tex$/i,'.pdf')),filters:{PDF:['pdf']}})
     if (file && /\.pdf$/i.test(file.path)) await workspace.fs.writeFile(file,snapshot.bytes)
   })
-  register('update',()=>check(ctx,true))
-  check(ctx,false)
+  // Only the standalone GitHub VSIX includes its own update command.
+  if (ctx.extension.packageJSON.contributes.commands.some(c => c.command === 'opencoconut.update')) {
+    const check = require('./update')
+    register('update',()=>check(ctx,true))
+    check(ctx,false)
+  }
 }
 module.exports = {activate}

@@ -51,3 +51,5 @@ python3 tests/browser/workspace.py
 Update VERSION and vscode/package.json together. Use three numeric components. Review `git ls-files` for private data before packaging. With Node 24 and `@vscode/vsce@4.1.1` installed, run `python3 tools/package_release.py` from a clean checkout. Test the ZIP launcher and install the generated VSIX in a separate VS Code profile.
 
 After the checks pass on main, pushing an approved tag matching VERSION (for example v0.1.1) runs the release workflow. It validates versions, packages the tracked sources, verifies the artifacts and publishes the ZIP, VSIX and SHA256SUMS to GitHub Releases. Keep the asset names and launcher interface compatible with earlier clients. For corrections publish a new patch version.
+
+For a Marketplace release, run `python3 tools/package_release.py --marketplace` from the reviewed commit. Test the VSIX in `dist/marketplace/` before uploading it in the [publisher dashboard](https://marketplace.visualstudio.com/manage). This build uses VS Code's update settings. The GitHub workflow publishes only to GitHub.

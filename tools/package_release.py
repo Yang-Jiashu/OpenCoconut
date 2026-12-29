@@ -15,7 +15,7 @@ MODULES = ('__init__', 'paths', 'bootstrap', 'compiler', 'build_cache', 'build_g
            'synctex', 'tex_compat', 'workspace')
 
 
-def package(dest, vsce, tag=None):
+def package(dest, vsce, tag=None, *, marketplace=False):
     version = (ROOT / 'VERSION').read_text('ascii').strip()
     if tag and tag != 'v'+version:
         raise ValueError('Tag must match VERSION')
@@ -27,6 +27,13 @@ def package(dest, vsce, tag=None):
     name = 'OpenCoconut-' + version
     archive = dest / (name + '.zip')
     vsix = dest / ('opencoconut-' + version + '.vsix')
+    if marketplace:
+        # VS Code handles installation and updates for Marketplace users.
+        features = manifest['contributes']
+        features['commands'] = [c for c in features['commands'] if c['command'] != 'opencoconut.update']
+        del features['configuration']['properties']['opencoconut.checkUpdates']
+        build_vsix(vsix, vsce, manifest, marketplace=True)
+        return
     files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
     with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
         for rel in files:
@@ -40,25 +47,36 @@ def package(dest, vsce, tag=None):
             mode = 0o755 if rel.endswith(('.command','.sh')) else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             z.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    build_vsix(vsix, vsce, manifest)
+    hashes = [hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name for f in (archive,vsix)]
+    (dest/'SHA256SUMS').write_text('\n'.join(hashes)+'\n', encoding='ascii')
+
+
+def build_vsix(vsix, vsce, manifest, *, marketplace=False):
     with tempfile.TemporaryDirectory() as work:
         staging = Path(work)
-        for file in ('package.json','README.md','common.js','extension.js','preview.js','update.js','worker.py'):
+        (staging/'package.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf8')
+        for file in ('README.md', 'icon.png', 'common.js', 'extension.js', 'preview.js', 'worker.py'):
             shutil.copyfile(ROOT/'vscode'/file, staging/file)
+        if not marketplace:
+            shutil.copyfile(ROOT/'vscode/update.js', staging/'update.js')
         shutil.copyfile(ROOT/'LICENSE', staging/'LICENSE')
         target = staging / 'runtime/backend'
         target.mkdir(parents=True)
         for module in MODULES:
             file = module+'.py'
             shutil.copyfile(ROOT/'backend'/file, target/file)
-        subprocess.run([vsce, 'package', '--no-dependencies', '--out', str(vsix)], cwd=staging, check=True)
-    hashes = [hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name for f in (archive,vsix)]
-    (dest/'SHA256SUMS').write_text('\n'.join(hashes)+'\n',encoding='ascii')
+        images = 'https://raw.githubusercontent.com/Yang-Jiashu/OpenCoconut/main/vscode/'
+        subprocess.run([vsce, 'package', '--no-dependencies', '--baseImagesUrl', images,
+                        '--out', str(vsix)], cwd=staging, check=True)
 
 
 if __name__ == '__main__':
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument('--out',type=Path,default=ROOT/'dist')
+    args.add_argument('--out', type=Path)
+    args.add_argument('--marketplace', action='store_true', help='Build only a Marketplace VSIX with VS Code managed updates')
     args.add_argument('--vsce',default='vsce')
     args.add_argument('--tag')
     options = args.parse_args()
-    package(options.out,options.vsce,options.tag)
+    default = ROOT/'dist/marketplace' if options.marketplace else ROOT/'dist'
+    package(options.out or default, options.vsce, options.tag, marketplace=options.marketplace)
