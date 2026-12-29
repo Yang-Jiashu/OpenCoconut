@@ -24,7 +24,7 @@
 
 **版本更新**　ZIP 版每天检查一次正式版。主页底部「版本与更新」可开启自动下载，重启生效。[更新说明](docs/guide.md#版本更新)
 
-**VS Code**　在[正式版页面](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)下载 .vsix，选择「扩展 → … → 从 VSIX 安装」。打开 .tex 后按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter** 编译并排预览。[插件说明](vscode/README.md)
+**VS Code**　在扩展中搜索 [OpenCoconut](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) 并安装。打开主 `.tex` 文件，按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter** 并排预览 PDF。[插件说明](vscode/README.md)
 
 ## 开始写作
 

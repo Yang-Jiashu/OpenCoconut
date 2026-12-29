@@ -319,6 +319,8 @@ python3 -X utf8 tools/benchmark.py --pages 20 --runs 7 --replay
 
 ### VS Code 插件
 
-下载同一发行版的 .vsix 文件，打开 VS Code 的「扩展 → … → 从 VSIX 安装」。打开可信的本地项目，在主文件按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter**。保存后自动编译，出错时保留上一版预览，在「问题」面板点错误可跳回源码。子文件可在开头写 `% !TeX root = ../main.tex` 指定主文件。
+在扩展中搜索 [OpenCoconut](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) 或输入 `@id:Yang-Jiashu.opencoconut` 安装。商店版由 VS Code 管理更新。也可以从 GitHub Releases 下载 `.vsix` 文件，选择「扩展 → … → 从 VSIX 安装」。
 
-插件激活时每天检查一次正式版，确认后才安装。可关闭 `opencoconut.checkUpdates`，或运行 `OpenCoconut: Check for Extension Updates` 手动检查。项目管理、语音和 AI 改稿仍在桌面版使用。
+打开可信的本地项目，在主文件按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter**。保存后自动编译，出错时保留上一版预览，在「问题」面板点错误可跳回源码。子文件可在开头写 `% !TeX root = ../main.tex` 指定主文件。
+
+GitHub 下载版插件激活时每天检查一次正式版，确认后才安装。可关闭 `opencoconut.checkUpdates`，或运行 `OpenCoconut: Check for Extension Updates` 手动检查。项目管理、语音和 AI 改稿仍在桌面版使用。

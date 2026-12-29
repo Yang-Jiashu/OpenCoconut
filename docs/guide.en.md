@@ -335,4 +335,8 @@ Open **版本与更新** at the bottom of the library. ZIP installations check t
 
 Updates cover the editor and compiler service. To upgrade a native wrapper or launcher, extract a fresh ZIP when indicated in release notes. For recovery, run `python3 run.py --original` or `py -3 run.py --original` on Windows. To stay on the original version, quit and rename `.opencoconut/current` in the installation directory to `current.bak`. Leave manuscript folders untouched.
 
-Git clones default to manual checks. Save local changes before running `git pull --ff-only` in the source repository. The [VS Code extension](../vscode/README.md) checks for releases separately and asks before installing a new VSIX.
+Git clones default to manual checks. Save local changes before running `git pull --ff-only` in the source repository.
+
+### VS Code extension
+
+Search for [OpenCoconut](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) or `@id:Yang-Jiashu.opencoconut` in Extensions. VS Code manages Marketplace updates. The standalone VSIX from GitHub Releases checks for updates separately and asks before installation. [Extension guide](../vscode/README.md)

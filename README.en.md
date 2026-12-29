@@ -24,7 +24,7 @@ In browser mode, keep the terminal open. Press **Ctrl+C** to exit. [Launch help]
 
 **Updates** run a daily stable release check on ZIP installations. Open **版本与更新** at the bottom of the library to enable automatic downloads for the next launch. [Update guide](docs/guide.en.md#version-updates)
 
-**VS Code** users can download the .vsix from [Releases](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) and choose **Extensions → … → Install from VSIX…**. Open a .tex file and press **⌘⌥Enter** or **Ctrl+Alt+Enter** for a side-by-side preview. [Extension guide](vscode/README.md)
+**VS Code** users can search for [OpenCoconut](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) in Extensions. Install it, open the main `.tex` file and press **⌘⌥Enter** or **Ctrl+Alt+Enter** for a side-by-side PDF preview. [Extension guide](vscode/README.md)
 
 ## Start writing
 
