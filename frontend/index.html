@@ -170,10 +170,16 @@
     <div id="voiceNotice">
       <b id="voiceDestination">正在读取语音设置…</b>
       <p id="voicePrivacy">开始后，麦克风声音和下方选区可发送给 OpenAI，按 API 用量计费。改稿需你确认。</p>
+      <div id="voiceChoices">
+        <label><input id="voiceConfirm" type="checkbox" autocomplete="off" checked> 说“确认”后应用并编译</label>
+        <small>口令由语音模型识别，嘈杂环境可关闭，改用按钮。</small>
+        <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音切换当前文件的共享段落</label>
+      </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
       <small id="voiceWriterInfo" hidden></small>
     </div>
     <div id="voiceConnected" hidden></div>
+    <div id="voiceBuild" role="status" hidden></div>
     <div id="voiceWriting" hidden>
       <div class="row"><strong role="status">正在改稿，可继续说话</strong><i></i><button id="voiceCancelWrite">取消改稿</button></div>
       <div id="voiceTask"></div>
@@ -199,6 +205,7 @@
     <div id="voiceMessage" role="status"></div>
     <div id="voiceProposal" hidden>
       <b id="voiceReviewLabel">核对修改</b>
+      <div id="voicePrompt" role="status" hidden>说“确认”应用并编译，或说“放弃”</div>
       <div id="voiceDiff" aria-label="建议改动"></div>
       <label for="voiceReplacement">建议稿 · 可编辑</label>
       <textarea id="voiceReplacement" maxlength="12000" spellcheck="false" dir="auto"></textarea>
@@ -223,7 +230,8 @@
     <label for="voiceProvider">语音服务</label>
     <select id="voiceProvider">
       <option value="openai">OpenAI Realtime</option>
-      <option value="modelbest">CPM-o 内置双工 · ModelBest</option>
+      <option value="modelbest">CPM-o 内置双工 · ModelBest 中国站 (.cn)</option>
+      <option value="modelbest-ai">CPM-o 内置双工 · ModelBest 国际站 (.ai)</option>
       <option value="cpmo">CPM-o 内置双工 · 自托管</option>
       <option value="desktop">CPM-o Desktop · 桌面工具</option>
     </select>
@@ -253,7 +261,7 @@
     <label for="voiceKey">OpenAI API Key</label>
     <input id="voiceKey" type="password" dir="ltr" autocomplete="off" spellcheck="false">
     <label id="voiceRemove" hidden><input type="checkbox" id="voiceForget"> 保存时清除本次密钥</label>
-    <small id="voiceMiniHint" hidden>仅在本页内存中保存。使用官方浏览器接口直连 api.modelbest.cn，刷新后需重填。</small>
+    <small id="voiceMiniHint" hidden>仅在本页内存中保存。请使用对应站点的密钥。</small>
     <small id="voiceOpenAIHint">密钥仅在当前本地服务进程中有效。也可在启动前设置环境变量 <code>OPENCOCONUT_AI_VOICE_KEY</code>。</small>
     </div>
     <div id="voiceSettingsError" role="alert"></div>

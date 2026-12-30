@@ -7,7 +7,7 @@ const script = readFileSync(join(__dirname, '..', '..', 'frontend', 'js', 'voice
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function fake(t, overrides = {}) {
-  const events = [], calls = [], states = [], errors = [], transcripts = []
+  const events = [], calls = [], toolMeta = [], states = [], errors = [], transcripts = []
   const track = {enabled:true, stop() { this.stopped = true }}
   const stream = {getAudioTracks:() => [track], getTracks:() => [track]}
   const mediaDevices = {getUserMedia:async opts => {
@@ -41,7 +41,11 @@ function fake(t, overrides = {}) {
       assert.equal(signal.aborted, false)
       return {sdp:'answer'}
     },
-    onTool:(name, args) => { calls.push([name, args.text]); return {ok:true} },
+    onTool:(name, args, meta) => {
+      calls.push([name, args.text])
+      toolMeta.push({...meta})
+      return {ok:true}
+    },
     onEnd:message => errors.push(message),
     onState:value => states.push(value),
     onTranscript:value => transcripts.push(value),
@@ -57,13 +61,26 @@ function fake(t, overrides = {}) {
     assert.equal(await pending, true)
     assert.equal(timeout, null)
   }
-  return {client, channel, events, calls, states, errors, transcripts, track, stream, mediaDevices,
+  return {client, channel, events, calls, toolMeta, states, errors, transcripts, track, stream, mediaDevices,
     receive, start, expire:() => timeout()}
 }
 
 const tool = (call_id, name = 'edit', args = '{"text":"x"}') =>
   ({type:'function_call', call_id, name, arguments:args})
 const done = (id, output, status = 'completed') => ({response:{id, status, output}})
+
+test('muting mid-sentence never strands the next microphone command', async t => {
+  const {client, receive, start, toolMeta} = fake(t)
+  await start()
+  receive('input_audio_buffer.speech_started', {item_id:'partial'})
+  client.mute(true)
+  client.mute(false)
+  receive('input_audio_buffer.speech_started', {item_id:'new'})
+  receive('input_audio_buffer.speech_stopped', {item_id:'new'})
+  receive('response.created', {response:{id:'new'}})
+  receive('response.done', done('new', [tool('command')]))
+  assert.deepEqual(toolMeta, [{speechId:2,lastAudioId:2}])
+})
 
 test('wait for tool acknowledgement before enabling the microphone and support full duplex', async t => {
   const {client, track, events, receive, start, states, errors, transcripts, stream, channel} = fake(t)
@@ -95,7 +112,7 @@ test('wait for tool acknowledgement before enabling the microphone and support f
 })
 
 test('tool outputs are sent once and followed by a single response.create', async t => {
-  const {start, events, calls, receive} = fake(t)
+  const {start, events, calls, toolMeta, receive} = fake(t)
   await start()
   receive('response.function_call_arguments.done', tool('a'))
   receive('response.done', done('r0', [tool('0')], 'cancelled'))
@@ -105,9 +122,112 @@ test('tool outputs are sent once and followed by a single response.create', asyn
   receive('response.done', done('r2', [tool('a')]))
   await flush()
   assert.deepEqual(calls, [['edit','x'], ['edit','x']])
+  assert.deepEqual(toolMeta, [{speechId:0,lastAudioId:0}, {speechId:0,lastAudioId:0}])
   assert.deepEqual(events.slice(1).map(e => e.item?.call_id || e.type), ['a','b','response.create'])
   assert.equal(events[1].item.type, 'function_call_output')
   assert.deepEqual(JSON.parse(events[1].item.output), {ok:true})
+})
+
+test('each utterance identifies one response, including all its tools but no assistant follow-up', async t => {
+  const {client, start, receive, toolMeta} = fake(t)
+  await start()
+  receive('input_audio_buffer.speech_stopped')
+  receive('response.created', {response:{id:'intro'}})
+  receive('response.output_audio_transcript.done', {response_id:'intro', transcript:'确认'})
+  receive('response.done', done('intro', [tool('intro')]))
+  await flush()
+  assert.equal(client.lastAudioId, 0)
+
+  receive('input_audio_buffer.speech_started', {item_id:'one'})
+  receive('input_audio_buffer.speech_started', {item_id:'one'})
+  assert.equal(client.lastAudioId, 1)
+  receive('input_audio_buffer.speech_stopped', {item_id:'other'})
+  assert.equal(client.hearing, true)
+  receive('input_audio_buffer.speech_stopped', {item_id:'one'})
+  receive('response.created', {response:{id:'first'}})
+  receive('response.created', {response:{id:'first'}})
+  receive('response.done', done('first', [tool('proposal'), tool('same-response')]))
+  await flush()
+  receive('input_audio_buffer.speech_started', {item_id:'one'})
+  receive('input_audio_buffer.speech_stopped', {item_id:'one'})
+  receive('response.created', {response:{id:'followup'}})
+  receive('response.done', done('followup', [tool('followup')]))
+  await flush()
+
+  receive('input_audio_buffer.speech_started')
+  receive('input_audio_buffer.speech_stopped')
+  receive('response.created', {response:{id:'second'}})
+  receive('response.done', done('second', [tool('confirmation')]))
+  await flush()
+  assert.deepEqual(toolMeta, [
+    {speechId:0,lastAudioId:0},
+    {speechId:1,lastAudioId:1}, {speechId:1,lastAudioId:1},
+    {speechId:0,lastAudioId:1},
+    {speechId:2,lastAudioId:2}
+  ])
+})
+
+test('interrupted, premature and unpaired completions cannot claim new speech', async t => {
+  const {start, receive, toolMeta} = fake(t)
+  await start()
+  receive('input_audio_buffer.speech_started')
+  receive('input_audio_buffer.speech_stopped')
+  receive('response.created', {response:{id:'old'}})
+  receive('input_audio_buffer.speech_started')
+  receive('response.created', {response:{id:'early'}})
+  receive('input_audio_buffer.speech_stopped')
+  receive('response.created', {response:{id:'old'}})
+  for (const id of ['old', 'early', 'unknown']) receive('response.done', done(id, [tool(id)]))
+  receive('response.created', {response:{id:'new'}})
+  receive('response.done', done('new', [tool('valid')]))
+  await flush()
+  assert.deepEqual(toolMeta, [{speechId:2,lastAudioId:2}])
+})
+
+test('a superseded response cannot pass speech to its replacement or reclaim it later', async t => {
+  const {start, receive, toolMeta} = fake(t)
+  await start()
+  receive('input_audio_buffer.speech_started')
+  receive('input_audio_buffer.speech_stopped')
+  receive('response.created', {response:{id:'original'}})
+  receive('response.created', {response:{id:'replacement'}})
+  receive('response.done', done('replacement', [tool('new')]))
+  await flush()
+  receive('response.done', done('original', [tool('old')]))
+  await flush()
+  assert.deepEqual(toolMeta, [{speechId:0,lastAudioId:1}])
+})
+
+test('mute, manual interruption and standalone text discard speech eligibility', async t => {
+  const {client, start, receive, toolMeta} = fake(t)
+  await start()
+  const speak = () => {
+    receive('input_audio_buffer.speech_started')
+    receive('input_audio_buffer.speech_stopped')
+  }
+  client.mute(true)
+  speak()
+  assert.equal(client.lastAudioId, 0)
+  client.mute(false)
+  speak()
+  receive('response.created', {response:{id:'muted'}})
+  client.mute(true)
+  client.mute(false)
+  receive('response.done', done('muted', [tool('muted')]))
+  await flush()
+  speak()
+  client.interrupt()
+  receive('response.created', {response:{id:'manual'}})
+  receive('response.done', done('manual', [tool('manual')]))
+  await flush()
+  speak()
+  assert.equal(client.sendText('确认'), true)
+  receive('response.created', {response:{id:'text'}})
+  receive('response.done', done('text', [tool('text')]))
+  await flush()
+  assert.deepEqual(toolMeta, [
+    {speechId:0,lastAudioId:1}, {speechId:0,lastAudioId:2}, {speechId:0,lastAudioId:3}
+  ])
 })
 
 test('unknown tool names, malformed arguments and incomplete calls never reach editor', async t => {

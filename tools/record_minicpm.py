@@ -97,7 +97,7 @@ def record(page, dest, check):
             page.wait_for_timeout(700)
             return
         print('正在录制编辑器画面，无声音。点「开始对话」，允许麦克风。', flush=True)
-        print('例如说“把选中公式里的平方改成立方”。确认应用，等待 PDF 更新，再点「结束」。', flush=True)
+        print('说“把选中公式里的平方改成立方”。看到建议后单独说“确认”。等 PDF 更新后说“结束通话”。', flush=True)
         page.add_style_tag(content='#voiceStart {visibility:visible}')
         page.wait_for_function("() => document.body.dataset.started && $('voiceStop').hidden",
                                timeout=300000)

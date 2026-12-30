@@ -5,7 +5,9 @@
 ;(() => {
   const {AckQueue, SemanticV5Codec, formatInputId, OUTPUT_SAMPLE_RATE} = window.CPMoCore
   const validKey = value => typeof value === 'string' && /^[A-Za-z0-9._~-]{1,2048}$/.test(value)
-  const endpoint = 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5'
+  const endpoint = international => international
+    ? 'wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5'
+    : 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5'
   const maxQueue = 1500000
   function validServer(value) {
     if (typeof value !== 'string' || value.length > 512 || !/^wss?:\/\/[^/]/.test(value) ||
@@ -22,8 +24,10 @@
       this.options = options
       this.allowed = new Set(options.tools.map(tool => tool.name))
       this.calls = new Map()
+      this.callSpeech = new Map()
+      this.lastAudioId = this.frameSpeechId = this.sentSpeechId = 0
       this.codec = new SemanticV5Codec()
-      this.queue = new AckQueue({fcDuplexEnabled:true})
+      this.queue = options.server ? new AckQueue({fcDuplexEnabled:true}) : null
       this.epoch = this.turn = 0
       this.sent = this.events = this.pageVersion = 0
       this.transcript = ''
@@ -49,6 +53,15 @@
       if (!o.server && !validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
       this.audio = new window.MiniAudio({
         duck:o.duck,
+        onSpeech:active => {
+          if (!this.ready || this.muted) return
+          this.hearing = active
+          if (active) {
+            this.frameSpeechId = ++this.lastAudioId
+            this.speechAt = Date.now()
+          }
+          this.state()
+        },
         onChunk:data => this.chunk(data),
         onSpeaking:active => { this.speaking = active; this.state() },
         onError:message => this.finish(message)
@@ -58,7 +71,7 @@
       if (!opened) return this.finish('无法开启音频。')
       if (this.supportsPage) this.blank = this.frame()
       const mode = this.supportsPage ? 'omni' : 'audio'
-      const url = new URL(o.server || endpoint)
+      const url = new URL(o.server || endpoint(o.international))
       url.searchParams.set('mode', mode)
       if (!url.searchParams.has('ref_audio_lang')) url.searchParams.set('ref_audio_lang','zh')
       // Cloud subprotocol credentials must never be copied to another server.
@@ -95,7 +108,8 @@
     }
     state() {
       if (!this.ready) return
-      this.options.onState(this.speaking ? 'speaking' : this.thinking ? 'thinking' : 'listening')
+      this.options.onState(this.speaking ? 'speaking' : this.hearing ? 'hearing' :
+        this.thinking ? 'thinking' : 'listening')
     }
     send(event) {
       if (this.closed) return false
@@ -121,8 +135,13 @@
       if (typeof data !== 'string' || data.length !== 85336)
         return this.finish('语音输入须为每秒 16,000 个单声道采样点。')
       const input_id = formatInputId(++this.sent)
-      const {send, dropped} = this.queue.enqueue({type:'input.append', input_id, epoch:this.epoch,
-        input:{input_id,audio:data}})
+      const unit = {type:'input.append', input_id, epoch:this.epoch, speechId:this.frameSpeechId, input:{input_id,audio:data}}
+      this.frameSpeechId = 0
+      // ModelBest realtime consumes one unit per second. Waiting for each
+      // commit serializes capture behind inference and drops speech on stalls.
+      if (!this.queue) return this.transmit(unit)
+      const {send, dropped} = this.queue.enqueue(unit)
+      if (!send) this.latestQueued = unit
       if (dropped) this.options.onProgress?.('语音响应积压，已跳过最早的音频。')
       if (send) this.transmit(send)
     }
@@ -138,8 +157,12 @@
         input.force_listen = true
         this.forceListen = false
       }
-      this.ackTimer = setTimeout(() => this.finish('双工服务未确认音频，已停止采集。'), 30000)
-      this.send(unit)
+      if (this.ackTimer == null)
+        this.ackTimer = setTimeout(() => this.finish('双工服务未确认音频，已停止采集。'), 30000)
+      // Keep turn metadata local. A queued mic frame cannot authorize a
+      // response before it is sent. Dropped onsets don't carry to silence.
+      if (this.send(unit) && !this.muted && unit.epoch === this.epoch && unit.speechId)
+        this.sentSpeechId = unit.speechId
     }
     receive(raw) {
       if (this.closed) return
@@ -175,13 +198,18 @@
     handle(e, sampleRate) {
       switch (e.type) {
         case 'response.unit.started':
-          this.queue.noteStarted(e)
+          this.queue?.noteStarted(e)
           break
         case 'response.unit.committed': {
-          const pending = this.queue.pendingInputId
-          const {send} = this.queue.acknowledge(e)
-          if (pending === this.queue.pendingInputId) break
+          let send
+          if (this.queue) {
+            const pending = this.queue.pendingInputId
+            send = this.queue.acknowledge(e).send
+            if (pending === this.queue.pendingInputId) break
+            if (!this.queue.queuedCount) this.latestQueued = null
+          }
           clearTimeout(this.ackTimer)
+          this.ackTimer = null
           if (send) this.transmit(send)
           this.thinking = false
           this.state()
@@ -230,7 +258,13 @@
     mark(id, status) {
       if (typeof id !== 'string' || !id.trim() || id.length > 512) return false
       this.calls.set(id, status)
-      if (this.calls.size > 256) this.calls.delete(this.calls.keys().next().value)
+      if (status === 'collecting') this.callSpeech.set(id, this.sentSpeechId)
+      else this.callSpeech.delete(id)
+      if (this.calls.size > 256) {
+        const oldest = this.calls.keys().next().value
+        this.calls.delete(oldest)
+        this.callSpeech.delete(oldest)
+      }
       return true
     }
     async invoke(e) {
@@ -238,13 +272,16 @@
       const turn = this.turn
       if (this.calls.has(id) && this.calls.get(id) !== 'collecting') return
       if (this.skipping) return this.mark(id, 'aborted')
+      const speechId = this.callSpeech.get(id) ?? this.sentSpeechId
       if (!this.mark(id, 'running')) return
       let result
       try {
         if (!this.allowed.has(name)) throw Error()
         const args = JSON.parse(raw)
         if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error()
-        result = JSON.stringify(await this.options.onTool(name,args) ?? {})
+        const meta = {lastAudioId:this.lastAudioId,
+          speechId:!this.muted && Date.now() - this.speechAt <= 12000 ? speechId : 0}
+        result = JSON.stringify(await this.options.onTool(name,args,meta) ?? {})
       } catch { result = '{"error":"工具名或参数无效。"}' }
       if (!this.ready || this.calls.get(id) !== 'running' || this.turn !== turn) return
       this.mark(id, 'done')
@@ -285,8 +322,13 @@
     }
     clearPage() { this.pageVersion++; this.page = null }
     mute(value) {
-      if (value) this.epoch++
+      if (!!value !== !!this.muted) this.epoch++
       this.muted = !!value
+      if (this.muted) {
+        this.frameSpeechId = this.sentSpeechId = 0
+        this.hearing = false
+        this.state()
+      }
       this.audio?.mute(this.muted)
     }
     invalidateTurn() {
@@ -301,6 +343,9 @@
     }
     interrupt() {
       if (!this.ready) return
+      // The newest frame may contain the start of the interruption. Keep it
+      // behind the in-flight unit without discarding any subsequent speech.
+      if (this.queue?.queuedCount > 1) this.queue.enqueue(this.latestQueued, {maxQueued:1})
       this.forceListen = true
       // A spoken delta can arrive after the user cuts off a thinking turn.
       this.skipping = this.skipping || !!this.inReply || !!this.thinking
@@ -314,8 +359,10 @@
       clearTimeout(this.timer)
       clearTimeout(this.ackTimer)
       this.init = null
-      this.queue.stop()
+      this.queue?.stop()
+      this.latestQueued = null
       this.calls.clear()
+      this.callSpeech.clear()
       this.audio?.close()
       this.clearPage()
       const ws = this.ws

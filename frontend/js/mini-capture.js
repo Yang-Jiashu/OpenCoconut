@@ -35,7 +35,7 @@ class MiniCapture extends AudioWorkletProcessor {
   }
 
   // 10 ms of 16 kHz audio. Ignore DC, isolated clicks and low-level noise.
-  // This is a reversible volume change, never permission to cancel a turn.
+  // One onset per burst. This is motion on the mic, not a transcript.
   detect(sample) {
     this.dc += sample
     this.energy += sample * sample
@@ -46,8 +46,12 @@ class MiniCapture extends AudioWorkletProcessor {
     const loud = power > Math.max(.00016, this.noise * 8)
     if (!loud) this.noise += (power - this.noise) * (power < this.noise ? .15 : .02)
     this.loud = loud ? Math.min(4, this.loud + 1) : 0
-    if (this.loud === 4) this.hold = 20
-    else if (this.hold) this.hold--
+    if (this.loud === 4) {
+      if (!this.hold) this.port.postMessage({type:'speech', epoch:this.epoch})
+      this.hold = 20
+    } else if (this.hold && --this.hold === 0) {
+      this.port.postMessage({type:'quiet', epoch:this.epoch})
+    }
   }
 
   process(inputs, outputs) {
@@ -56,7 +60,7 @@ class MiniCapture extends AudioWorkletProcessor {
     const playback = inputs[1]?.[0], out = outputs[0][0]
     const count = out.length
     for (let i = 0; i < count; i++) {
-      if (this.hold) this.gain = Math.max(.1, this.gain - this.attack)
+      if (this.duck && this.hold) this.gain = Math.max(.1, this.gain - this.attack)
       else if (this.gain < 1) this.gain = Math.min(1, this.gain + this.release)
       if (playback) out[i] = playback[i] * this.gain
       const value = this.muted || !input ? 0 : input[i]
@@ -71,7 +75,7 @@ class MiniCapture extends AudioWorkletProcessor {
         this.phase += part
         if (this.phase < sampleRate) continue
         const sample = this.sum / sampleRate
-        if (this.duck && !this.muted) this.detect(sample)
+        if (!this.muted) this.detect(sample)
         this.frame[this.offset++] = sample
         this.phase = this.sum = 0
         if (this.offset < this.frame.length) continue

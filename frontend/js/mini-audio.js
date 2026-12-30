@@ -22,8 +22,9 @@
   }
 
   window.MiniAudio = class MiniAudio {
-    constructor({onChunk, onSpeaking, onError, duck = true}) {
+    constructor({onChunk, onSpeech, onSpeaking, onError, duck = true}) {
       this.duck = duck
+      this.onSpeech = onSpeech
       this.onChunk = onChunk
       this.onSpeaking = onSpeaking
       this.onError = onError
@@ -62,6 +63,10 @@
         node.onprocessorerror = () => this.fail('音频处理失败，请重新连接。')
         node.port.onmessage = ({data}) => {
           if (!this.active || this.closed) return
+          if (data.type === 'speech' || data.type === 'quiet') {
+            if (!this.muted && data.epoch === this.epoch) this.onSpeech?.(data.type === 'speech')
+            return
+          }
           if (data.type === 'overflow') return this.fail('音频发送跟不上录音进度，已结束本次通话。')
           if (data.type !== 'frame') return
           node.port.postMessage({type:'ack'})

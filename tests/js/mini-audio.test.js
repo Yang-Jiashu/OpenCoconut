@@ -65,13 +65,41 @@ function setup(sampleRate = 48000, permission, missingWorklet = false) {
   function feed(size, value) {
     while (size > 0) {
       const length = Math.min(128,size)
-      const input = value === undefined ? [] : [new Float32Array(length).fill(value)]
+      const input = value === undefined ? [] : [typeof value === 'function' ?
+        Float32Array.from({length}, (_, i) => value(i)) : new Float32Array(length).fill(value)]
       processor.process([input],[[new Float32Array(length)]])
       size -= length
     }
   }
   return {client, feed, spoken, chunks, errors, buffers, track, context:() => ctx, node:() => node}
 }
+
+test('mic onsets require sustained audio, ignore clicks and stale muted packets even with ducking off', async () => {
+  const {client, feed, node} = setup(16000)
+  const events = []
+  client.onSpeech = active => events.push(active)
+  client.duck = false
+  await client.open()
+  client.begin()
+  const tone = i => .15 * Math.sin(i * .2)
+  feed(160,tone)
+  feed(3200,0)
+  feed(639,tone)
+  assert.deepEqual(events,[])
+  feed(1,tone)
+  feed(2400,tone)
+  assert.deepEqual(events,[true])
+  feed(4000,0)
+  feed(1000,tone)
+  assert.deepEqual(events,[true,false,true])
+  const epoch = client.epoch
+  client.mute(true)
+  feed(1000,tone)
+  client.mute(false)
+  node().port.onmessage({data:{type:'speech',epoch}})
+  assert.deepEqual(events,[true,false,true])
+  client.close()
+})
 
 for (const rate of [44100,48000,16000]) {
   test('mono float32 little endian pacing at ' + rate + ' Hz, silent before begin and while muted', async () => {

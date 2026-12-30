@@ -56,7 +56,7 @@ window.WebSocket = class extends EventTarget {
       const bytes = Uint8Array.from(atob(input.audio_base64), c => c.charCodeAt(0))
       const url = new URL(this.url)
       const omni = url.searchParams.get('mode') === 'omni'
-      const cloud = url.hostname === 'api.modelbest.cn'
+      const cloud = ['api.modelbest.cn','api.modelbest.ai'].includes(url.hostname)
       if (bytes.length !== 64000 || !input.input_id ||
           (cloud ? 'sample_rate' in input : input.sample_rate !== 16000) ||
           (omni ? input.video_frames?.length !== 1 : 'video_frames' in input))
@@ -360,6 +360,32 @@ def exercise(driver, url):
         page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended'")
         page.evaluate('mockMini.context.close()')
         print('MiniCPM omni one JPEG per unit, explicit page sharing and unsharing passed')
+    page.click('#voiceSettingsOpen')
+    page.select_option('#voiceProvider', 'modelbest-ai')
+    assert 'api.modelbest.ai' in page.inner_text('#voiceMiniHint')
+    page.click('#voiceSave')
+    page.locator('#voiceDestination', has_text='ModelBest.ai').wait_for()
+    assert page.is_disabled('#voiceStart')
+    page.click('#voiceSettingsOpen')
+    assert page.input_value('#voiceProvider') == 'modelbest-ai'
+    page.uncheck('#voiceOmni')
+    page.fill('#voiceKey', 'international-FAKE')
+    page.click('#voiceSave')
+    page.evaluate('() => { mockMini.events = []; mockMini.ready = false }')
+    page.click('#voiceStart')
+    page.wait_for_function("() => mockMini.events[0]?.type === 'session.init'")
+    assert page.evaluate("""() => new URL(mockMini.socket.url).origin === 'wss://api.modelbest.ai'
+        && mockMini.protocols.join(' ') === 'map.realtime map-api-key.international-FAKE'
+        && !mockMini.socket.url.includes('FAKE') && mockMini.events[0].payload.fc_duplex === true""")
+    page.click('#voiceStop')
+    page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended'")
+    page.evaluate('mockMini.context.close()')
+    page.click('#voiceSettingsOpen')
+    page.select_option('#voiceProvider', 'modelbest')
+    page.click('#voiceSave')
+    page.locator('#voiceDestination', has_text='ModelBest.cn').wait_for()
+    assert page.is_disabled('#voiceStart')
+    print('ModelBest international endpoint and two-way credential isolation passed')
     self_hosted(page)
     assert not errors, errors
     browser.close()

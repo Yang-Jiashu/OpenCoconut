@@ -10,6 +10,8 @@ window.VoiceRTC = class VoiceRTC {
     this.responses = new Set()
     this.calls = new Set()
     this.turn = 0
+    this.lastAudioId = 0
+    this.audioItems = new Set()
   }
 
   start() {
@@ -125,22 +127,40 @@ window.VoiceRTC = class VoiceRTC {
       return
     }
     switch (event.type) {
-      case 'input_audio_buffer.speech_started':
+      case 'input_audio_buffer.speech_started': {
+        if (this.muted || this.hearing || this.audioItems.has(event.item_id)) return
+        if (event.item_id) this.audioItems.add(event.item_id)
         // Server VAD cancels generation and truncates unplayed WebRTC audio.
         const interrupted = this.active || this.playing || this.waiting
         this.invalidate()
-        if (interrupted) this.options.onInterrupt?.()
+        // A proposal displayed partway through this utterance must already
+        // count it, even before the server reports its end.
+        this.speech = {id:++this.lastAudioId, item:event.item_id}
         this.hearing = true
+        if (interrupted) this.options.onInterrupt?.()
         break
+      }
       case 'input_audio_buffer.speech_stopped':
+        if (!this.hearing || (this.speech?.item && event.item_id && this.speech.item !== event.item_id)) return
         this.hearing = false
         this.waiting = true
         break
-      case 'response.created':
-        if (this.responses.has(event.response.id)) return
-        this.active = event.response.id
+      case 'response.created': {
+        const {id} = event.response
+        if (!id || id === this.active || this.responses.has(id)) return
+        if (this.hearing) {
+          this.responses.add(id)
+          return
+        }
+        if (this.active) this.responses.add(this.active)
+        this.active = id
+        // Only the first response after VAD stopped can refer to this input.
+        // Tool follow-ups cannot inherit it or manufacture a new speech ID.
+        if (this.speech?.response) this.speech = null
+        if (this.speech) this.speech.response = id
         this.waiting = false
         break
+      }
       case 'output_audio_buffer.started':
         this.playing = true
         break
@@ -157,7 +177,7 @@ window.VoiceRTC = class VoiceRTC {
         const {id, status, output} = event.response
         if (!id || this.responses.has(id)) return
         this.responses.add(id)
-        if (this.active && this.active !== id) return
+        if ((this.active || this.speech) && this.active !== id) return
         this.active = null
         this.waiting = false
         if (status === 'failed') {
@@ -168,7 +188,7 @@ window.VoiceRTC = class VoiceRTC {
         if (status === 'completed' && !this.hearing && Array.isArray(output)) {
           const calls = output.filter(item => item.type === 'function_call' &&
             (!item.status || item.status === 'completed') && typeof item.call_id === 'string' && item.call_id)
-          if (calls.length) this.runTools(calls, this.turn)
+          if (calls.length) this.runTools(calls, this.turn, id)
         }
         break
       }
@@ -177,7 +197,7 @@ window.VoiceRTC = class VoiceRTC {
     this.state()
   }
 
-  async runTools(calls, turn) {
+  async runTools(calls, turn, responseId) {
     let answered = false
     for (const call of calls) {
       if (this.calls.has(call.call_id)) continue
@@ -189,7 +209,9 @@ window.VoiceRTC = class VoiceRTC {
         if (!this.allowed.has(call.name) || !args || typeof args !== 'object' || Array.isArray(args)) {
           throw Error()
         }
-        output = JSON.stringify(await this.options.onTool(call.name, args) ?? {})
+        const speechId = this.speech?.response === responseId ? this.speech.id : 0
+        const meta = {speechId, lastAudioId:this.lastAudioId}
+        output = JSON.stringify(await this.options.onTool(call.name, args, meta) ?? {})
       } catch {
         output = JSON.stringify({error:'无法执行此操作，请核对工具与参数。'})
       }
@@ -203,6 +225,7 @@ window.VoiceRTC = class VoiceRTC {
 
   invalidate() {
     this.turn++
+    this.speech = null
     if (this.active) this.responses.add(this.active)
     this.active = null
     this.waiting = this.playing = false
@@ -249,6 +272,11 @@ window.VoiceRTC = class VoiceRTC {
 
   mute(muted) {
     this.muted = !!muted
+    if (this.muted) {
+      this.speech = null
+      // Disabling the track mid-sentence can suppress speech_stopped.
+      this.hearing = false
+    }
     if (this.ready) this.mic.enabled = !this.muted
   }
 

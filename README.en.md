@@ -42,7 +42,7 @@ We measured 21 edits per document on an Apple M5 with cached packages. Timings i
 
 - **Jump to the source.** Double-click the PDF to return to the corresponding line. If a build fails, the last good PDF stays visible.
 - **Find a citation.** Type `\cite{` to search references or `\ref{` to find figures and equations. You can also [connect Zotero](docs/guide.en.md#zotero-desktop).
-- **Edit by voice.** Select a passage, click **语音** and say “Cut this by a third. Keep the equations and citations.” Review the suggestion before applying it. [Duplex voice](docs/guide.en.md#voice-editing) requires a model service that may charge for usage.
+- **Edit by voice.** Select a passage and say “Cut this by a third. Keep the equations and citations.” Review the diff and say “Confirm” to apply it. Keep talking while LaTeX builds. [Built-in duplex voice](docs/guide.en.md#voice-editing) requires a model service that may charge for usage.
 
 [Launch help](docs/guide.en.md#quick-start) · [Version history](docs/guide.en.md#history-and-reviews) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o notices](third_party/cpmo/README.md)
 

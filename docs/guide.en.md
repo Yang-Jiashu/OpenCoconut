@@ -63,7 +63,7 @@ On macOS and Linux with pipe support and enough resources, OpenCoconut can types
 
 Reuse requires matching source bytes, other inputs, temporary overrides and all auxiliary files. Earlier edits or changes to references or figures may require a regular build. One extra engine may use CPU and memory and expires after 20 idle seconds. Set `OPENCOCONUT_PREAMBLE=0` before launch to disable it. Windows uses regular incremental builds. Faster lossless compression can slightly increase PDF size on projects with large images. Shift-click the build button to bypass these optimizations.
 
-With auto-build enabled, accepting a voice or AI suggestion, pasting, inserting a figure or a citation from the search dialog, and replacing all matches schedule a build after about 16 ms. Continuous typing still waits for a pause.
+Spoken confirmation requests a build immediately. With auto-build enabled, clicking to accept a suggestion, pasting, inserting a figure or a citation from the search dialog, and replacing all matches schedule a build after about 16 ms. Continuous typing still waits for a pause.
 
 **Measurements by edit location** on Apple M5, Chromium 149 and Tectonic 0.17.0. We alternated builds against `c801eef` in runs of seven edits with cached packages. Times are medians from the build click until the edited page of the new full PDF paints. The script verified the displayed revision after every edit. Import, the first build and the pause before each edit are excluded. [Raw timings](benchmarks/replay-latency.csv)
 
@@ -299,13 +299,31 @@ Click **断开 Codex** to keep talking without Codex. Closing the panel also end
 
 ## Voice editing
 
+### Direct calls from the editor
+
+1. Open **模型设置 → 实时语音设置**, choose your provider and enter an API key or a self-hosted endpoint. Voice settings are independent of the text assistant.
+2. Select source text or place the cursor at an insertion point. Click **语音** and check the shared content and model. Built-in MiniCPM-o and OpenAI Realtime enable **说“确认”后应用并编译** by default. The voice model can mishear commands and does not verify your voiceprint or identity. In noisy surroundings, uncheck this option before starting.
+3. Click **开始对话** and allow microphone access. Try “Shorten this paragraph by one third and keep the equations and citations.”
+4. Wait for the suggestion to appear and review the changes. With voice confirmation enabled, say just “确认” (confirm) or “放弃” (discard) in a separate turn. Confirming by voice immediately applies the current call’s suggestion and starts a background build, even with auto-build off. You can keep talking and turning pages.
+5. Ask “Did it compile?” or “Show page two.” Say “End call” to turn off the microphone.
+
+You can always click **确认应用** or **放弃**. If you edit a suggestion by hand, only the buttons work. You can undo applied changes in the editor. External tools in Codex and CPM-o Desktop cannot approve suggestions or turn on the editor’s microphone.
+
+### Switching passages
+
+After you apply an edit, only text revised directly by the voice model during this call stays shared. The editor never automatically expands the selection. To switch passages, select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.
+
+To switch by voice, enable **允许语音切换当前文件的共享段落** before starting the call. Try “Next paragraph,” “Previous paragraph” or “Select the paragraph containing line 12.” This allows the voice model to request paragraphs in the current file. The option is off by default, applies to one call and is unavailable while Codex is connected.
+
+**Check voice confirmation.** Run `python3 tests/browser/voice_review.py`. It uses synthetic audio and simulated model calls, builds the document and verifies the formula in the PDF. The printed duration covers local tool receipt through applying the edit and replying. It excludes speech recognition, inference, network and compilation.
+
 ### Keep talking while the text assistant edits
 
 Select a passage and open the voice panel. With built-in CPM-o or OpenAI Realtime, you can enable **本次通话用文字助手后台改稿** before starting a call. Check the displayed text model and endpoint. This option starts off for each call. Configure the text assistant under **模型设置**.
 
 The voice model can delegate a rewrite using a short instruction. The editor sends the shared passage and that instruction to the selected text assistant. Keep talking, navigate or request status while it works. Replacement requests supersede earlier drafts. Changing the shared target, editing the source, clicking **取消改稿** or ending the call discards pending results. Submitted requests may still incur charges.
 
-Review the draft and click **确认应用** to apply it. Share the selection again if you want the voice model to read the new text. Ask to compile and go to page three in one command. The editor can perform both actions in one tool call and keeps the previous preview on build failure.
+The draft appears only in the editor. To let the voice model read it after you apply it, click **共享当前选区或光标**.
 
 ### Built-in CPM-o duplex
 
@@ -327,17 +345,15 @@ Set up a voice endpoint and task model in [CPM-o Desktop](https://github.com/Ope
 
 Select source text, choose CPM-o Desktop in voice settings, save and click **允许桌面调用**. This grants same-user local processes access to the shared selection, edit proposals, compilation, status, page navigation and PDF zoom. Review edits and click **确认应用** to apply. You can leave screen sharing off. Review the desktop client's own permissions and data handling. Revoke editor access with **断开** and end microphone capture separately in the client.
 
-### Direct calls from the editor
+### Navigating and sharing PDFs
 
-1. Open **模型设置 → 实时语音设置**, choose your provider and enter an API key or a self-hosted endpoint. Voice settings are independent of the text assistant.
-2. Select a passage or place the cursor at an insertion point. Click the microphone, check the selected material and model, then choose **开始对话** and allow microphone access. Try “Shorten this paragraph by one third and preserve the citations.” Interrupt by speaking or pressing **打断**. Review the changes, optionally edit the suggestion, then choose **确认应用** to apply or **放弃** to discard. The editor supports undo.
-3. Ask to jump to a source line, select a paragraph, compile, turn pages or zoom. Click **共享当前选区或光标** to switch editing targets during a call. To discuss a chart, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it.
+Interrupt by speaking or pressing **打断**. Ask to jump to a source line, select a paragraph or zoom in. Ask to compile and go to page three in one command. The editor keeps the previous preview if the build fails. To discuss a chart, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it.
 
-Calls send microphone audio and approved content to the selected service. API charges may apply. The model can only use specific in-editor tools. It cannot capture the desktop, send pages on its own, approve edits or operate other apps. Each shared selection is limited to 6,000 characters. Ending the call, closing the panel, switching files or going home releases the microphone. Browser users need a loopback address or HTTPS.
+Calls send microphone audio and approved content to the selected service. API charges may apply. The model cannot capture the desktop, send pages on its own or operate other apps. Ending the call, closing the panel, switching files or going home releases the microphone. Browser users need a loopback address or HTTPS.
 
 - **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** defaults to `gpt-realtime-mini`. The key stays in the server process until it exits. You can also set `OPENCOCONUT_AI_VOICE_KEY` before launch.
-- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Use a ModelBest key with access and credit. The local browser connects directly using WebSocket subprotocol authentication. Audio-only is the default. For PDF discussion, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
-- **Verification and recording**. Protocol tests use a mock service. Live authentication remains unverified. For HTTP 401, check the provider and API key. With Playwright 1.60+, Chromium and a cached example TeX environment, run `python3 tools/record_minicpm.py --check` to test recording offline. Use `python3 tools/record_minicpm.py --output demo.webm` to make a real call in an isolated example. Recording starts after key entry and exports a silent WebM only after the model proposes an edit and the user applies it. Keep private content out of the recording.
+- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Choose China (.cn) or [International (.ai)](https://platform.modelbest.ai/console/docs/api/o5_5) to match the site that issued your key. Switching sites requires a new entry. Check model access and available credit. The local browser connects directly using WebSocket subprotocol authentication. Audio-only is the default. For PDF discussion, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
+- **Verification and recording**. In one live Edge test with MiniCPM-o 5.5 on ModelBest.cn, saying “确认” changed x² to x³ in the source and the full two-page PDF. Using microphone activity to estimate speech boundaries, the new first page appeared about 1.57 s after speech began and 1.28 s after it ended. Timing varies with audio framing, network, model load and document complexity. For HTTP 401, check the provider and API key. With Playwright 1.60+, Chromium and a cached example TeX environment, run `python3 tools/record_minicpm.py --check` to test recording offline. Use `python3 tools/record_minicpm.py --output demo.webm` to make a real call in an isolated example. Recording starts after key entry and exports a silent WebM only after the model proposes an edit and the user applies it. Keep private content out of the recording.
 
 ## Troubleshooting
 

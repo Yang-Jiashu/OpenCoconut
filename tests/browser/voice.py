@@ -11,7 +11,7 @@ from tools.benchmark_ui import local_editor
 
 
 RTC = r"""
-const mock = window.mockVoice = {tracks: [], sent: [], calls: 0}
+const mock = window.mockVoice = {tracks: [], sent: [], calls: 0, utterances: 0}
 Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia: async () => {
   const track = Object.assign(new EventTarget(), {
     kind:'audio', enabled:true, readyState:'live',
@@ -55,18 +55,24 @@ window.RTCPeerConnection = class extends EventTarget {
   }
   close() { this.connectionState = 'closed' }
 }
-mock.tool = (name, args, interrupt = false) => {
-  const id = 'test-' + ++mock.calls
-  const output = [{type:'function_call', name, id:'item-'+id, call_id:id, status:'completed',
-                   arguments:JSON.stringify(args)}]
-  mock.channel.receive({type:'response.created', response:{id}})
-  if (interrupt) {
-    mock.channel.receive({type:'input_audio_buffer.speech_started'})
-    mock.channel.receive({type:'input_audio_buffer.speech_stopped'})
-  }
-  mock.channel.receive({type:'response.done', response:{id, status:'completed', output}})
-  return id
+mock.speak = () => {
+  const item_id = 'speech-' + ++mock.utterances
+  mock.channel.receive({type:'input_audio_buffer.speech_started', item_id})
+  mock.channel.receive({type:'input_audio_buffer.speech_stopped', item_id})
 }
+mock.respond = (calls, interrupt = false) => {
+  const id = 'test-' + ++mock.calls
+  const output = calls.map(([name, args], index) => {
+    const call_id = id + '-' + index
+    return {type:'function_call', name, id:'item-'+call_id, call_id, status:'completed',
+            arguments:JSON.stringify(args)}
+  })
+  mock.channel.receive({type:'response.created', response:{id}})
+  if (interrupt) mock.speak()
+  mock.channel.receive({type:'response.done', response:{id, status:'completed', output}})
+  return output.map(item => item.call_id)
+}
+mock.tool = (name, args, interrupt) => mock.respond([[name, args]], interrupt)[0]
 mock.propose = (replacement, interrupted) => mock.tool('propose_edit', {replacement}, interrupted)
 mock.result = id => mock.sent.find(e => e.item?.call_id === id)?.item.output
 """
@@ -108,10 +114,119 @@ def open_editor(browser, url, *, real_pdf=False):
     return page, errors, offers, saves
 
 
-def tool(page, name, args):
-    call_id = page.evaluate('([name,args]) => mockVoice.tool(name, args)', [name, args])
+def tool_result(page, call_id):
     page.wait_for_function('id => !!mockVoice.result(id)', arg=call_id, timeout=30000)
     return page.evaluate('id => JSON.parse(mockVoice.result(id))', call_id)
+
+
+def tool(page, name, args, *, spoken=False):
+    if spoken:
+        page.evaluate('mockVoice.speak()')
+    call_id = page.evaluate('([name,args]) => mockVoice.tool(name, args)', [name, args])
+    return tool_result(page, call_id)
+
+
+def hands_free(page, editor, start):
+    def propose(text):
+        result = tool(page, 'propose_edit', dict(replacement=text), spoken=True)
+        proposal = result['proposal_id']
+        assert type(proposal) is int and proposal > 0
+        assert page.input_value('#voiceReplacement') == text
+        return proposal
+
+    def review(proposal, phrase='确认', *, spoken=True):
+        return tool(page, 'review_edit', dict(proposal_id=proposal, phrase=phrase), spoken=spoken)
+
+    def advertised():
+        return page.evaluate("""mockVoice.sent.filter(e => e.type === 'session.update')
+            .at(-1).session.tools.map(t => t.name)""")
+
+    editor('setSelection({line:2,ch:0}, {line:2,ch:6})')
+    page.click('#voiceOpen')
+    assert page.is_checked('#voiceConfirm') and not page.is_checked('#voiceParagraphs')
+    start()
+    tools = advertised()
+    assert 'review_edit' in tools and 'share_paragraph' not in tools
+    assert 'error' in tool(page, 'share_paragraph', dict(line=5), spoken=True)
+    first = propose('Earlier')
+    assert page.is_visible('#voicePrompt')
+    # The model's response to its own proposal has no new microphone turn.
+    assert 'error' in review(first, spoken=False)
+    current = propose('Later')
+    assert current != first and tool(page, 'get_status', {})['proposal_id'] == current
+    # A stale ID cannot be retried with a different ID in the same response.
+    ids = page.evaluate("""calls => {
+        mockVoice.speak()
+        return mockVoice.respond(calls)
+    }""", [['review_edit', dict(proposal_id=i, phrase='确认')] for i in (first, current)])
+    assert len(ids) == 2 and all('error' in tool_result(page, i) for i in ids)
+    assert 'error' in review(current, '先不要确认')
+    page.click('#voiceMute')
+    assert 'error' in review(current)
+    page.click('#voiceMute')
+    assert page.input_value('#voiceReplacement') == 'Later'
+    assert 'error' not in review(current, '放弃')
+    assert not page.is_visible('#voiceProposal') and editor('getLine(2)') == 'Manual'
+
+    edited = propose('Suggested')
+    page.fill('#voiceReplacement', 'Local correction')
+    assert not page.is_visible('#voicePrompt')
+    assert 'error' in review(edited)
+    assert page.input_value('#voiceReplacement') == 'Local correction'
+    assert editor('getLine(2)') == 'Manual'
+    assert 'Local correction' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+    page.click('#voiceDiscard')
+
+    approved = propose('By voice')
+    assert 'error' not in review(approved)
+    assert not page.is_visible('#voiceProposal') and editor('getLine(2)') == 'By voice'
+    assert page.inner_text('#voiceExcerpt') == 'By voice'
+    page.wait_for_function('() => !busy && compiled === revision')
+    page.locator('#voiceBuild', has_text='编译成功').wait_for()
+    assert 'error' in review(approved)
+    editor('undo()')
+    assert editor('getLine(2)') == 'Manual'
+    page.click('#voiceStop')
+
+    # Swap permissions for the next call and share only the requested paragraph.
+    before = editor('getValue()')
+    editor(r"replaceRange('\n\nNext paragraph\ncontinued', {line:2,ch:6})")
+    editor('setSelection({line:2,ch:0}, {line:2,ch:6})')
+    page.click('#voiceShare')
+    page.uncheck('#voiceConfirm')
+    page.check('#voiceParagraphs')
+    start()
+    tools = advertised()
+    assert 'review_edit' not in tools and 'share_paragraph' in tools
+    assert 'error' in tool(page, 'share_paragraph', dict(line=5))
+    assert page.inner_text('#voiceExcerpt') == 'Manual'
+    text = 'Next paragraph\ncontinued'
+    assert tool(page, 'share_paragraph', dict(line=5), spoken=True) == dict(text=text, mode='replace')
+    assert editor('getSelection()') == text and page.inner_text('#voiceExcerpt') == text
+    assert tool(page, 'read_selection', {}) == dict(text=text, mode='replace')
+    assert tool(page, 'share_adjacent_paragraph', dict(direction='previous'), spoken=True)['text'] == 'Manual'
+    assert tool(page, 'share_adjacent_paragraph', dict(direction='next'), spoken=True)['text'] == text
+    assert 'error' in tool(page, 'share_adjacent_paragraph', dict(direction='next'), spoken=True)
+    assert editor('getSelection()') == text
+    editor('setCursor({line:2,ch:1})')
+    assert 'error' not in tool(page, 'share_paragraph', dict(line=0), spoken=True)
+    assert editor('getSelection()') == 'Manual' and page.inner_text('#voiceExcerpt') == 'Manual'
+    draft = tool(page, 'propose_edit', dict(replacement='Click only'), spoken=True)
+    assert 'error' not in draft and not page.is_visible('#voicePrompt')
+    assert 'error' in review(draft.get('proposal_id', 1))
+    assert page.is_visible('#voiceProposal') and editor('getLine(2)') == 'Manual'
+    assert 'Private' not in page.evaluate('JSON.stringify(mockVoice.sent)')
+    page.click('#voiceDiscard')
+    assert 'error' in tool(page, 'end_call', dict(phrase='结束通话'))
+    # A successful hangup closes the channel without sending another response.
+    page.evaluate("() => { mockVoice.speak(); mockVoice.tool('end_call', {phrase:'结束通话'}) }")
+    page.wait_for_function("() => mockVoice.tracks.at(-1).readyState === 'ended'")
+    assert not page.is_checked('#voiceParagraphs')
+    page.check('#voiceConfirm')
+    page.click('#voiceClose')
+    editor('undo()')
+    assert editor('getValue()') == before
+    print('Voice review, fresh speech, opt-out, manual changes and paragraph sharing passed')
 
 
 def background_writer(page, editor, start):
@@ -153,9 +268,17 @@ def background_writer(page, editor, start):
     assert page.evaluate('tasks[1].signal.aborted')
     page.evaluate("tasks[1].resolve('Cancelled')")
     assert not page.is_visible('#voiceProposal')
-    rewrite('精简')
-    page.evaluate("tasks[2].resolve('Writer draft')")
+    proposal = rewrite('精简')['proposal_id']
+    # Finish the assistant's follow-up. User speech arrives before the writer
+    # finishes, while the tool call for that speech arrives after the draft.
+    page.evaluate("""() => {
+        mockVoice.respond([])
+        mockVoice.speak()
+        tasks[2].resolve('Writer draft')
+    }""")
     page.locator('#voiceApply:enabled').wait_for()
+    assert 'error' in tool(page, 'review_edit', dict(proposal_id=proposal, phrase='确认'))
+    assert tool(page, 'get_status', {})['proposal_id'] == proposal
     assert page.input_value('#voiceReplacement') == 'Writer draft'
     assert editor('getLine(2)') == 'Manual'
     page.fill('#voiceReplacement', 'Hand edited')
@@ -294,6 +417,8 @@ def exercise(driver, url, engine):
     page.click('#voiceClose')
     released()
     assert len(offers) == 2 and all('Private' not in str(offer) for offer in offers)
+    hands_free(page, editor, start)
+    released()
     background_writer(page, editor, start)
     assert not errors, errors
     browser.close()

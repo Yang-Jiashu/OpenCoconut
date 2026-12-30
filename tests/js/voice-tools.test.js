@@ -36,7 +36,7 @@ test('limit shared ranges, support insertion and never collect surrounding text'
   assert.throws(() => capture(cm,{},'m.tex',1))
 })
 
-test('only allow editor tool schemas, never model-driven approvals, sharing or desktop actions', () => {
+test('shared tool schemas exclude approvals, sharing and desktop actions', () => {
   const names = tools.map(t => t.name)
   const actions = new Proxy({}, {get() { throw Error('reached a restricted action') }})
   for (const name of ['apply','send_page','click','run','__proto__','toString','open_file','share','delete']) {
@@ -49,6 +49,31 @@ test('only allow editor tool schemas, never model-driven approvals, sharing or d
     ['read_selection',{file:'secret.tex'}],['compile',null]]) {
     assert.ok(dispatch(actions,name,args).error)
   }
+})
+
+test('only native microphone sessions can request scoped actions with exact words', () => {
+  const actions = {review:(id, yes) => [id, yes], shareParagraph:(...args) => args, endCall:() => 'closed'}
+  const options = {confirm:true, paragraphs:true}
+  const enabled = protocol(true, {...options, microphone:true})
+  const direct = (name, args) => dispatch(actions, name, args, enabled.tools)
+  const review = (phrase, id = 7) => direct('review_edit', {proposal_id:id,phrase})
+  for (const unscoped of [tools, protocol(false).tools, protocol(true, options).tools]) {
+    assert.ok(dispatch(actions,'review_edit',{proposal_id:7,phrase:'确认'},unscoped).error)
+    assert.ok(dispatch(actions,'share_paragraph',{line:1},unscoped).error)
+    assert.ok(dispatch(actions,'end_call',{phrase:'结束通话'},unscoped).error)
+  }
+  for (const phrase of ['确认','确认应用！',' 确认并编译。','CONFIRM.']) assert.deepEqual(review(phrase),[7,true])
+  for (const phrase of ['放弃','取消修改','discard']) assert.deepEqual(review(phrase),[7,false])
+  for (const phrase of ['确认吗','不要确认','确认？','先等等','如果我说确认','确认，再改','好',null,{},['确认']])
+    assert.ok(review(phrase).error)
+  for (const bad of ['7',0,-1,2.5,2**53]) assert.ok(review('确认',bad).error)
+  assert.ok(direct('review_edit',{proposal_id:7,phrase:'确认',replacement:'other'}).error)
+  assert.ok(direct('share_paragraph',{line:-1}).error)
+  assert.deepEqual(direct('share_paragraph',{line:0}),[0])
+  assert.deepEqual(direct('share_adjacent_paragraph',{direction:'next'}),[0,'next'])
+  assert.ok(direct('share_adjacent_paragraph',{direction:'all'}).error)
+  assert.ok(direct('end_call',{phrase:'不要结束通话'}).error)
+  assert.equal(direct('end_call',{phrase:'结束通话'}),'closed')
 })
 
 test('valid calls pass only explicit primitive arguments to each action', () => {

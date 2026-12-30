@@ -4,17 +4,22 @@
   const proposal = $('voiceProposal'), replacement = $('voiceReplacement')
   const {protocol, capture, matches, dispatch} = window.VoiceTools
   const delegate = $('voiceWriter')
+  const paragraphs = $('voiceParagraphs'), buildStatus = $('voiceBuild')
+  let handsFree = false, paragraphAccess = false, review, lastCommand = 0, serial = 0
   let writer, writing, codex, lookup = 0
   const states = {connecting:'连接中', listening:'正在听', hearing:'听你说', speaking:'回答中', thinking:'思考中', available:'已允许调用'}
   let config, settings, settingsError, owner, target, pending, call, state, muted, request = 0, saving = false
   // The local-only ModelBest credential never enters the OpenAI settings API.
   const provider = $('voiceProvider')
   let useMini = false, useDesktop = false, miniKey = '', miniServer = '', gateway = false, omni = false, duck = true
+  let miniProvider = 'modelbest'
+  const isCloud = () => ['modelbest', 'modelbest-ai'].includes(provider.value)
   const miniConfig = () => ({model:'MiniCPM-o-5.5',hasKey:!!(miniServer || miniKey)})
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
   const inProject = () => !panel.hidden && !!owner && owner === project
   const stale = {error:'请用户在 OpenCoconut 面板中重新指定选区或光标。'}
+  const stateLabel = () => muted ? '已静音' : states[state] || '未连接'
 
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
@@ -34,8 +39,12 @@
     $('voiceShare').disabled = active && !ready
     codexControls()
     $('voiceStatus').classList.toggle('live', ready && !muted)
-    $('voiceStatus').textContent = muted ? '已静音' : states[state] || '未连接'
+    $('voiceStatus').textContent = stateLabel()
     $('voiceNotice').hidden = active
+    $('voiceChoices').hidden = useDesktop
+    paragraphs.disabled = !!codex
+    if (codex) paragraphs.checked = false
+    $('voicePrompt').hidden = !review || muted
     $('voiceExamples').hidden = !!pending || !!writing || !!$('voiceReply').textContent
   }
 
@@ -63,7 +72,7 @@
       const current = useMini ? miniConfig() : await openAISettings()
       if (id !== request || !inProject()) return
       config = current
-      const name = miniServer ? new URL(miniServer).host : useMini ? 'ModelBest' : 'OpenAI'
+      const name = miniServer ? new URL(miniServer).host : useMini ? (miniProvider === 'modelbest-ai' ? 'ModelBest.ai' : 'ModelBest.cn') : 'OpenAI'
       $('voicePrivacy').textContent = '开始后，麦克风声音和下方选区可发送给 ' + name +
         (miniServer ? '。改稿需你确认。' : '，按 API 用量计费。改稿需你确认。')
       $('voiceImageNote').textContent = useMini ? '确认后每秒向 ' + name + ' 发送此页，直至停止共享或结束。' :
@@ -128,7 +137,7 @@
     try {
       const reply = await api('ai', {prompt,revision:writer.revision}, null, job.controller.signal)
       if (writing !== job || job.source !== target || !valid() || !inProject()) return
-      const result = dispatch(actions, 'propose_edit', {
+      const result = dispatch({...actions, propose:value => actions.propose(value, job.id)}, 'propose_edit', {
         replacement:text.match(/^\s*/)[0] + reply.trim() + text.match(/\s*$/)[0]
       })
       if (result.error) message(result.error)
@@ -165,16 +174,20 @@
       return
     }
     const custom = provider.value === 'cpmo'
-    const mini = custom || provider.value === 'modelbest'
+    const mini = custom || isCloud()
     $('voiceServerBox').hidden = $('voiceServer').disabled = !custom
     $('voiceServer').value = custom ? miniServer : ''
     $('voiceGateway').checked = custom && !!miniServer && gateway
     dialog.querySelector('label[for=voiceKey]').hidden = key.hidden = key.disabled = custom
-    const current = mini ? {...miniConfig(), hasKey:!!miniKey} : settings
+    const current = mini ? {...miniConfig(), hasKey:provider.value === miniProvider && !!miniKey} : settings
     key.placeholder = current.hasKey ? '已设置，留空保留现有密钥' : '请输入密钥'
     $('voiceForget').checked = false
     $('voiceRemove').hidden = custom || !current.hasKey
-    $('voiceMiniHint').hidden = !mini || custom
+    $('voiceMiniHint').hidden = !isCloud()
+    if (isCloud()) {
+      const host = provider.value === 'modelbest-ai' ? 'api.modelbest.ai' : 'api.modelbest.cn'
+      $('voiceMiniHint').textContent = '浏览器直连 ' + host + '。密钥只保存在本页内存中，切换站点后需重新填写。'
+    }
     $('voiceMiniOptions').hidden = !mini
     $('voiceOpenAIHint').hidden = mini
     $('voiceOmni').checked = omni
@@ -200,7 +213,7 @@
     settings = null
     const id = ++request
     settingsError = '正在读取 OpenAI 语音设置…'
-    provider.value = useDesktop ? 'desktop' : miniServer ? 'cpmo' : useMini ? 'modelbest' : 'openai'
+    provider.value = useDesktop ? 'desktop' : miniServer ? 'cpmo' : useMini ? miniProvider : 'openai'
     dialog.showModal()
     showProvider()
     // The local ModelBest and desktop modes are independent of OpenAI settings.
@@ -230,14 +243,16 @@
       dialog.close()
       return
     }
-    if (provider.value === 'modelbest' || provider.value === 'cpmo') {
+    if (isCloud() || provider.value === 'cpmo') {
       const custom = provider.value === 'cpmo'
       const server = custom ? $('voiceServer').value.trim() : ''
       if (custom && !window.MiniCPMVoice.validServer(server)) {
         $('voiceSettingsError').textContent = '请填写本机 ws:// 或远程 wss:// 模型地址，勿包含密钥或账号。'
         return
       }
-      const next = custom || $('voiceForget').checked ? '' : key.value.trim() || miniKey
+      // A blank field can retain a credential only on the same origin.
+      const saved = provider.value === miniProvider ? miniKey : ''
+      const next = custom || $('voiceForget').checked ? '' : key.value.trim() || saved
       if (next && !window.MiniCPMVoice.validKey(next)) {
         $('voiceSettingsError').textContent = '请检查 ModelBest 密钥格式。'
         return
@@ -246,6 +261,7 @@
       useMini = true
       miniServer = server
       gateway = custom && $('voiceGateway').checked
+      if (!custom) miniProvider = provider.value
       miniKey = next
       omni = $('voiceOmni').checked
       duck = $('voiceDuck').checked
@@ -279,6 +295,8 @@
   $('aiVoiceSettings').onclick = $('voiceSettingsOpen').onclick = openSettings
 
   function clearProposal() {
+    review = null
+    $('voicePrompt').hidden = true
     $('voiceReviewLabel').textContent = '核对修改'
     pending = null
     proposal.hidden = true
@@ -358,6 +376,7 @@
   $('voiceShare').onclick = share
   cm.on('change', () => {
     if (!inProject()) return
+    buildStatus.hidden = true
     unshare()
     clearPage()
     if (!inProject() || !target) return
@@ -380,15 +399,27 @@
     }
     $('voiceApply').disabled = !value.trim() || value === pending.text || value.length > 12000
   }
-  replacement.oninput = diff
-  $('voiceDiscard').onclick = () => { clearProposal(); controls(); message('已放弃建议。') }
-  $('voiceApply').onclick = () => {
+  replacement.oninput = () => {
+    review = null
+    $('voicePrompt').hidden = true
+    diff()
+  }
+  function discardProposal() {
+    clearProposal()
+    controls()
+    message('已放弃建议。')
+    return {status:'已放弃建议。'}
+  }
+  $('voiceDiscard').onclick = discardProposal
+  $('voiceApply').onclick = () => applyProposal(false)
+  function applyProposal(spoken) {
     if (!pending || pending !== target || !valid() || !inProject()) {
       displayTarget(null)
-      return message('改稿位置已失效，请重新选择。')
+      message('改稿位置已失效，请重新选择。')
+      return stale
     }
     const value = replacement.value, {from, to} = pending
-    if (!value.trim() || value.length > 12000 || value === pending.text) return
+    if (!value.trim() || value.length > 12000 || value === pending.text) return {error:'没有有效改动。'}
     const start = cm.indexFromPos(from)
     const reshare = pending.fromWriter || value !== pending.suggestion
     displayTarget(null)
@@ -401,7 +432,54 @@
     if (!reshare) {
       try { displayTarget(capture(cm, project, file, revision)) } catch { displayTarget(null) }
     }
+    if (spoken) {
+      message('')
+      compileApplied()
+      return {status:'已应用，正在后台编译。无需再次编译。', selection:!!target}
+    }
     message(target ? '已应用，可用编辑器的撤销恢复。' : '已应用。继续改稿前，请重新指定选区。')
+  }
+
+  // build() coalesces with the editor timer. Never hold up the model's tool
+  // result or its next turn while TeX runs, even with auto-build switched off.
+  async function compileApplied() {
+    const session = call, version = revision
+    buildStatus.hidden = false
+    buildStatus.classList.remove('failed')
+    buildStatus.textContent = '已应用 · 正在编译，可继续说话'
+    await build()
+    if (session !== call || version !== revision || !inProject()) return
+    const ok = compiled === version && $('errors').hidden
+    buildStatus.classList.toggle('failed', !ok)
+    buildStatus.textContent = ok ? '已应用 · 编译成功 · ' + preview.numPages + ' 页' :
+      '已应用 · ' + ($('status').textContent || '编译未完成，请查看编辑器提示')
+  }
+
+  // Require a new mic turn after the proposal appeared. Neither a model
+  // follow-up, nor a queued pre-interrupt command may grant consent.
+  function takeSpeech(meta) {
+    if (!call?.ready || muted || !meta?.speechId || meta.speechId !== call.lastAudioId ||
+        meta.speechId <= lastCommand) return false
+    lastCommand = meta.speechId
+    return true
+  }
+  function reviewEdit(id, apply) {
+    if (!review || review.id !== id || review.session !== call ||
+        review.baseline >= lastCommand || !pending || pending !== target || !valid() ||
+        pending.fromCodex || replacement.value !== pending.suggestion || proposal.hidden)
+      return {error:'未修改。请用户核对当前建议后重新说一次口令，或使用面板按钮。'}
+    return apply ? applyProposal(true) : discardProposal()
+  }
+  function shareParagraph(line, direction) {
+    if (!paragraphAccess || codex) return {error:'请用户明确指定本次要共享的段落。'}
+    if (writing || pending) return {error:'请先完成或放弃当前改稿。'}
+    const result = actions.paragraph(line, direction)
+    if (result.error) return result
+    try {
+      displayTarget(capture(cm, project, file, revision))
+      message('已切换共享段落。')
+      return actions.read()
+    } catch (e) { return {error:e.message} }
   }
 
   let navigation = 0
@@ -412,17 +490,17 @@
       if (!target.text.trim()) return {error:'请先共享一段正文。光标处听写请使用 propose_edit。'}
       if (pending && replacement.value !== pending.suggestion)
         return {error:'用户正在手动编辑建议，请等待确认或放弃。'}
-      if (writing?.instruction === instruction) return {status:'已在后台改稿。'}
+      if (writing?.instruction === instruction) return {status:'已在后台改稿。', proposal_id:writing.id}
       cancelWriting()
       clearProposal()
       message('')
       if (codex) codex.context = null
-      writing = {instruction, source:target, controller:new AbortController()}
+      writing = {instruction, source:target, id:handsFree ? ++serial : undefined, controller:new AbortController()}
       $('voiceTask').textContent = instruction
       $('voiceWriting').hidden = false
       controls()
       draft(writing)
-      return {status:'后台改稿已启动，可以继续对话。结果须用户确认。'}
+      return {status:'后台改稿已启动，可以继续对话。建议显示后须用户确认。', proposal_id:writing.id}
     },
     cancelRewrite() {
       const status = cancelWriting() ? '已取消后台改稿。' : '当前没有后台任务。'
@@ -433,7 +511,7 @@
       if (!valid()) return stale
       return {text:target.text, mode:target.text ? 'replace' : 'insert'}
     },
-    propose(text) {
+    propose(text, id) {
       if (pending?.fromCodex) return {error:'请先在编辑器中处理 Codex 的修改建议。'}
       if (!valid()) return stale
       if (text === target.text) return {error:'与选区相同，没有改动。'}
@@ -445,6 +523,7 @@
       pending.fromCodex = false
       pending.fromWriter = false
       pending.suggestion = text
+      review = id && handsFree && call?.ready ? {id, session:call, baseline:call.lastAudioId} : null
       replacement.value = text
       proposal.hidden = false
       message('')
@@ -452,7 +531,8 @@
       controls()
       $('voiceBody').scrollTop = 0
       proposal.scrollIntoView({block:'nearest'})
-      return {status:'待用户在面板确认，尚未写入。'}
+      return review ? {status:'建议已显示。等用户另说确认或放弃。', proposal_id:id} :
+        {status:'待用户在面板确认，尚未写入。'}
     },
     line(n) {
       if (n > cm.lineCount()) return {error:'行号超出文件范围。'}
@@ -461,13 +541,25 @@
       cm.scrollIntoView(cm.getCursor(), 48)
       return {line:n, status:'已跳转，改稿位置未变。'}
     },
-    paragraph() {
+    paragraph(line, direction) {
+      if (line > cm.lineCount()) return {error:'行号超出文件范围。'}
       window.showPane('sourcePane')
-      let a = cm.getCursor().line, b = a
       const boundary = n => /^\s*(?:$|%|\\(?:begin|end|section|subsection|chapter|paragraph)\b)/.test(cm.getLine(n))
+      let a = line ? line - 1 : cm.getCursor().line
+      if (direction) {
+        const step = direction === 'next' ? 1 : -1
+        const inside = () => a >= 0 && a <= cm.lastLine()
+        if (valid()) a = (step > 0 ? target.to : target.from).line
+        while (inside() && !boundary(a)) a += step
+        while (inside() && boundary(a)) a += step
+        if (!inside()) return {error:'该方向没有更多正文段落。'}
+      }
       if (boundary(a)) return {error:'请先定位到正文段落。'}
+      let b = a
       while (a > 0 && !boundary(a-1)) a--
       while (b < cm.lastLine() && !boundary(b+1)) b++
+      if (line !== undefined && cm.indexFromPos({line:b,ch:cm.getLine(b).length}) -
+          cm.indexFromPos({line:a,ch:0}) > 6000) return {error:'该段超过 6,000 个字符，请缩小选区。'}
       cm.setSelection({line:a,ch:0},{line:b,ch:cm.getLine(b).length})
       return {status:'已选中，用户点击共享后才能读取新选区。'}
     },
@@ -510,15 +602,18 @@
   // microphone. The grant never carries audio, page images or model keys.
   function codexControls() {
     const button = $('codexConnect')
-    button.disabled = !codex && (!valid() || useDesktop && !!call)
+    button.disabled = !codex && (!valid() || (useDesktop && !!call) || paragraphAccess)
     button.textContent = codex ? '断开 Codex' : '允许 Codex 调用'
     button.classList.toggle('primary', !codex)
     const label = panel.classList.contains('codex-only') ? '本机连接' : 'Codex 插件'
     $('codexLabel').textContent = codex ? label + (codex.owner ? ' · 已授权' : ' · 连接中') : label
     $('codexTips').hidden = !!pending || !panel.classList.contains('codex-only')
-    const conflict = '请先断开 CPM-o Desktop。'
-    if (!codex && useDesktop && call) $('codexLog').textContent = conflict
-    else if ($('codexLog').textContent === conflict) $('codexLog').textContent = ''
+    const conflict = paragraphAccess ? '语音换段期间不可连接 Codex。' :
+      useDesktop && call ? '请先断开 CPM-o Desktop。' : ''
+    if (!codex && (conflict || $('codexLog').dataset.conflict)) {
+      $('codexLog').textContent = conflict
+      $('codexLog').dataset.conflict = conflict
+    }
     $('voiceShare').textContent = codex && call ? '同时共享给 Codex 和语音助手' :
       codex || call ? '共享当前选区或光标' : '使用当前选区或光标'
     $('voiceClose').title = codex && call ? '断开 Codex 并结束通话' :
@@ -546,12 +641,15 @@
     if (session !== codex || !inProject() || document.querySelector('dialog[open]')) return stale
     if (name === 'interrupt_voice') {
       if (!call?.ready || useDesktop) return {error:'没有可打断的内置语音会话。'}
-      call.interrupt()
+      interruptVoice()
       return {status:'已发出打断指令，通话仍在继续。'}
     }
     if (name === 'get_status') {
+      // Local mic activity is visual feedback for the caller. Keep it out
+      // of the plugin's transport status, including during interruptions.
+      const voice = useMini && state === 'hearing' ? 'listening' : state
       return {...actions.status(), page:preview.proofPage() || null,
-        voice:muted ? 'muted' : state || 'offline', selection:valid(),
+        voice:muted ? 'muted' : voice || 'offline', selection:valid(),
         review:pending ? '待用户确认' : writing ? '改稿中' : '空闲'}
     }
     if (name === 'read_selection') {
@@ -577,7 +675,7 @@
 
   $('codexConnect').onclick = () => {
     if (codex) return codex.stop()
-    if (!inProject() || !valid() || (useDesktop && call)) return
+    if (!inProject() || !valid() || (useDesktop && call) || paragraphAccess) return
     const info = $('codexLog')
     const connection = new window.DesktopBridge({
       projectId:project.id, codex:true,
@@ -612,16 +710,31 @@
     $('voiceReply').textContent = ''
     $('voiceReply').hidden = true
     const model = config
-    const {tools, instructions} = protocol(!!writer)
+    handsFree = !useDesktop && $('voiceConfirm').checked
+    paragraphAccess = !useDesktop && !codex && paragraphs.checked
+    lastCommand = 0
+    const {tools, instructions} = protocol(!!writer, {
+      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess
+    })
     const connectionLabel = $('voiceConnected').textContent
-    if (writer) $('voiceConnected').textContent += ' · 后台改稿 ' + writer.name
+    const modes = [handsFree && '语音确认', paragraphAccess && '可语音换段',
+      writer && '后台改稿 ' + writer.name].filter(Boolean)
+    if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
     const session = new Client({
       projectId:project.id,
-      ...(useMini ? {server:miniServer,apiKey:miniServer ? '' : miniKey,omni,gateway,duck} : {}),
+      ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni,gateway,duck} : {}),
       tools, instructions,
       connect:(sdp, signal) => api('voiceConnect', {revision:model.revision,sdp}, null, signal),
-      onState:next => { if (call === session && next !== state) { state = next; controls() } },
+      onState:next => {
+        if (call !== session || next === state) return
+        // During a conversation only the label changes. Avoid re-reading
+        // the editor range and rebuilding all controls on every speech burst.
+        const live = state && state !== 'connecting' && next !== 'connecting'
+        state = next
+        if (live) $('voiceStatus').textContent = stateLabel()
+        else controls()
+      },
       onInterrupt:interrupted,
       onProgress:text => { if (call === session) message(text) },
       onTranscript:text => {
@@ -630,15 +743,26 @@
         reply.textContent = text.slice(0,6000)
         if (reply.hidden) { reply.hidden = false; controls() }
       },
-      onTool:(name, args) => {
+      onTool:(name, args, meta) => {
         if (call !== session || !inProject() || document.querySelector('dialog[open]')) return stale
-        return dispatch(actions, name, args, tools)
+        // Spend at most one sensitive command per utterance, including
+        // rejected attempts. The provider cannot retry with different words.
+        if (['review_edit','share_paragraph','share_adjacent_paragraph','end_call'].includes(name) &&
+            !takeSpeech(meta)) return {error:'未执行，请等待用户重新说出指令。'}
+        return dispatch({...actions,
+          propose:text => actions.propose(text, handsFree ? ++serial : undefined),
+          status:() => ({...actions.status(), proposal_id:review?.id}),
+          review:reviewEdit, shareParagraph, endCall:() => session.stop()
+        }, name, args, tools)
       },
       onEnd:error => {
         if (session !== call) return
         clearPage()
         unshare()
         resetWriter()
+        review = null
+        handsFree = paragraphAccess = paragraphs.checked = false
+        buildStatus.hidden = true
         $('voiceConnected').textContent = connectionLabel
         call = state = null
         muted = false
@@ -650,8 +774,17 @@
     session.start()
   }
   $('voiceStop').onclick = () => call?.stop()
-  $('voiceMute').onclick = () => { muted = !muted; call?.mute(muted); controls() }
-  $('voiceInterrupt').onclick = () => call?.interrupt()
+  $('voiceMute').onclick = () => {
+    lastCommand = call?.lastAudioId || 0
+    muted = !muted
+    call?.mute(muted)
+    controls()
+  }
+  function interruptVoice() {
+    lastCommand = call?.lastAudioId || 0
+    call?.interrupt()
+  }
+  $('voiceInterrupt').onclick = interruptVoice
 
   window.openVoice = (retarget = false) => {
     if (!project) return
@@ -677,6 +810,7 @@
     $('codexPanel').open = false
     $('codexLog').textContent = ''
     call?.stop()
+    paragraphs.checked = false
     resetWriter()
     owner = config = null
     displayTarget(null)
