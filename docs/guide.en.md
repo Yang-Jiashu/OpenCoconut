@@ -313,7 +313,13 @@ You can always click **确认应用** or **放弃**. If you edit a suggestion by
 
 After you apply an edit, only text revised directly by the voice model during this call stays shared. The editor never automatically expands the selection. To switch passages, select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.
 
-To switch by voice, enable **允许语音切换当前文件的共享段落** before starting the call. Try “Next paragraph,” “Previous paragraph” or “Select the paragraph containing line 12.” This allows the voice model to request paragraphs in the current file. The option is off by default, applies to one call and is unavailable while Codex is connected.
+Enable **允许语音定位并共享本项目的选段** before a call to switch passages across TeX files. Try “Find the title definition,” “Next paragraph” or “Select the paragraph containing line 12.” The editor searches locally. Only the chosen passage is shared. For multiple matches, pick a candidate in the panel or say “定位第二个”. With this permission off, click **共享当前选区或光标** before editing a new match. Permission expires when the call ends and is unavailable while Codex is connected.
+
+- “Remove the title text” keeps `\title{}`. Deleting the entire definition can break templates that use `\maketitle`. Check the deletion preview and say “确认” separately.
+- With spoken confirmation enabled, say “undo” or “redo” to restore an edit and rebuild. Undo while reviewing only discards the pending suggestion. The panel also provides undo and redo buttons.
+- The editor retains up to 32 consecutive voice edits in the current file. After typing, switching files, closing the panel or starting a new call, use **查看历史版本** to review previous revisions.
+
+Lookup does not expand TeX macros. It scans up to 96 `.tex` or `.ltx` files, with limits of 1.25 million characters per file and 3 million total. An incomplete scan requires an explicit choice. The local lookup box also accepts command names, labels and literal keywords.
 
 **Check voice confirmation.** Run `python3 tests/browser/voice_review.py`. It uses synthetic audio and simulated model calls, builds the document and verifies the formula in the PDF. The printed duration covers local tool receipt through applying the edit and replying. It excludes speech recognition, inference, network and compilation.
 

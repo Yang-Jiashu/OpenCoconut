@@ -50,6 +50,8 @@ jobs:
           python tests/browser/voice_loopback.py
           python tests/browser/minicpm.py
           python tests/browser/voice_review.py
+          python tests/browser/voice_recovery.py
+          python tests/browser/voice_location.py
           python tests/browser/reviewer.py
           python tests/browser/desktop_bridge.py
           python tests/browser/desktop_bridge.py --foreground

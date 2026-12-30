@@ -19,7 +19,8 @@ BASE = paths.BASE
 TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
        'history', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
-       'voice', 'voice-rtc', 'voice-tools', 'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
+       'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
+       'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
 assets.update({name + '.js': paths.FRONTEND / 'js' / (name + '.js') for name in _JS})

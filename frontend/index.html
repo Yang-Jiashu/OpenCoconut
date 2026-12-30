@@ -172,13 +172,19 @@
       <p id="voicePrivacy">开始后，麦克风声音和下方选区可发送给 OpenAI，按 API 用量计费。改稿需你确认。</p>
       <div id="voiceChoices">
         <label><input id="voiceConfirm" type="checkbox" autocomplete="off" checked> 说“确认”后应用并编译</label>
-        <small>口令由语音模型识别，嘈杂环境可关闭，改用按钮。</small>
-        <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音切换当前文件的共享段落</label>
+        <small>可单独说“回退”或“重做”，无需再次确认。嘈杂环境可关闭，改用按钮。</small>
+        <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
+        <small>可切换 .tex 文件。只共享定位到的选段。关闭时仅在本机定位，改稿前需手动共享。</small>
       </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
       <small id="voiceWriterInfo" hidden></small>
     </div>
     <div id="voiceConnected" hidden></div>
+    <div id="voiceRecovery" class="row" hidden>
+      <button id="voiceUndo" disabled>撤销改稿</button>
+      <button id="voiceRedo" disabled>重做</button>
+      <small>仅限语音改稿</small>
+    </div>
     <div id="voiceBuild" role="status" hidden></div>
     <div id="voiceWriting" hidden>
       <div class="row"><strong role="status">正在改稿，可继续说话</strong><i></i><button id="voiceCancelWrite">取消改稿</button></div>
@@ -189,6 +195,12 @@
       <b id="voiceRange"></b>
       <pre id="voiceExcerpt" dir="auto"></pre>
       <div class="row"><button id="voiceShare">使用当前选区或光标</button><button id="voiceInspect" hidden>预览待分享的 PDF 页</button></div>
+      <form id="voiceFind" autocomplete="off">
+        <input type="search" id="voiceQuery" maxlength="120" placeholder="标题定义、摘要、关键词…" aria-label="在本地定位论文源码" required>
+        <button type="submit">定位</button>
+      </form>
+      <div id="voiceMatches" hidden></div>
+      <button type="button" id="voiceVersions">查看历史版本</button>
       <div id="voicePage" hidden>
         <img id="voicePageImage" alt="准备发送的整页 PDF 缩略图">
         <small id="voiceImageNote">只发送这张图片给 OpenAI。请核对整页内容。</small>
@@ -207,7 +219,7 @@
       <b id="voiceReviewLabel">核对修改</b>
       <div id="voicePrompt" role="status" hidden>说“确认”应用并编译，或说“放弃”</div>
       <div id="voiceDiff" aria-label="建议改动"></div>
-      <label for="voiceReplacement">建议稿 · 可编辑</label>
+      <label id="voiceReplacementLabel" for="voiceReplacement">建议稿 · 可编辑</label>
       <textarea id="voiceReplacement" maxlength="12000" spellcheck="false" dir="auto"></textarea>
       <div class="row"><button id="voiceDiscard">放弃</button><i></i><button class="primary" id="voiceApply">确认应用</button></div>
     </div>
@@ -219,7 +231,8 @@
     </div>
     <div id="voiceExamples"><b>试着说</b>
       <p>“把选中这段缩短三分之一，保留引用。”</p>
-      <p>“在光标处写一个交叉熵公式。”</p>
+      <p>“定位论文标题定义。” “删除选区。”</p>
+      <p>“撤销上一步。” “重做。”</p>
       <p>“编译一下，翻到 PDF 第三页。”</p>
     </div>
   </div>
@@ -408,6 +421,7 @@
 <script src="integrations.js"></script><script src="workspace.js"></script>
 <script src="cpmo-core.js"></script><script src="mini-audio.js"></script><script src="minicpm.js"></script>
 <script src="desktop-bridge.js"></script>
+<script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-source.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice.js"></script>
 <script src="updates.js"></script>
 </body></html>

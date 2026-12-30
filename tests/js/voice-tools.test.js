@@ -119,3 +119,24 @@ test('page sharing respects the channel budget and clears temporary pixels', () 
     assert.equal(canvas.width,0)
   } finally { delete global.document }
 })
+
+test('only opted-in live calls can use the editor history, only explicit commands are valid', () => {
+  const actions = {history:direction => direction, locate:(query,remove) => [query,remove]}
+  const ordinary = protocol(false,{microphone:true}).tools
+  const live = protocol(false,{microphone:true,confirm:true}).tools
+  for (const toolset of [tools,ordinary,protocol(true,{confirm:true}).tools])
+    assert.ok(dispatch(actions,'history_edit',{phrase:'撤销'},toolset).error)
+  const run = phrase => dispatch(actions,'history_edit',{phrase},live)
+  for (const phrase of ['回退','请回退到上一步。','撤销','回撤','撤回一下','undo'])
+    assert.equal(run(phrase),'undo')
+  for (const phrase of ['重做','重做一下','REDO!']) assert.equal(run(phrase),'redo')
+  for (const phrase of ['不要撤销','回退吗','回退？','我要说撤销','取消','确定','重做三次','撤销，改标题',{},false])
+    assert.ok(run(phrase).error)
+  for (const name of ['locate_source','propose_delete']) {
+    assert.ok(dispatch(actions,name,{query:'标题定义'}).error)
+    assert.deepEqual(dispatch(actions,name,{query:' 标题定义 '},ordinary),['标题定义',name==='propose_delete'])
+    for (const q of ['',null,{},'a'.repeat(121),'a\nb']) assert.ok(dispatch(actions,name,{query:q},ordinary).error)
+    assert.ok(dispatch(actions,name,{query:'标题',file:'other.tex'},live).error)
+  }
+  assert.ok(dispatch(actions,'propose_edit',{replacement:''},live).error)
+})

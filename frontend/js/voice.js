@@ -20,6 +20,15 @@
   const inProject = () => !panel.hidden && !!owner && owner === project
   const stale = {error:'请用户在 OpenCoconut 面板中重新指定选区或光标。'}
   const stateLabel = () => muted ? '已静音' : states[state] || '未连接'
+  const history = window.VoiceHistory.create()
+  const documentKey = () => ({owner:project, filename:file})
+  let historyBaseline = 0
+  function recoveryControls() {
+    const undo = history.can('undo',documentKey()), redo = history.can('redo',documentKey())
+    $('voiceRecovery').hidden = !undo && !redo
+    $('voiceUndo').disabled = !undo || !!pending || !!writing
+    $('voiceRedo').disabled = !redo || !!pending || !!writing
+  }
 
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
@@ -37,11 +46,13 @@
     $('voiceMute').textContent = muted ? '取消静音' : '静音'
     $('voiceMute').setAttribute('aria-pressed', String(muted))
     $('voiceShare').disabled = active && !ready
+    recoveryControls()
     codexControls()
     $('voiceStatus').classList.toggle('live', ready && !muted)
     $('voiceStatus').textContent = stateLabel()
     $('voiceNotice').hidden = active
     $('voiceChoices').hidden = useDesktop
+    $('voiceFind').hidden = useDesktop || !!codex
     paragraphs.disabled = !!codex
     if (codex) paragraphs.checked = false
     $('voicePrompt').hidden = !review || muted
@@ -298,6 +309,9 @@
     review = null
     $('voicePrompt').hidden = true
     $('voiceReviewLabel').textContent = '核对修改'
+    $('voiceApply').textContent = '确认应用'
+    replacement.readOnly = false
+    $('voiceReplacementLabel').hidden = replacement.hidden = false
     pending = null
     proposal.hidden = true
     $('voiceDiff').replaceChildren()
@@ -315,6 +329,7 @@
     controls()
   }
   function share() {
+    source.reset()
     try {
       const next = capture(cm, project, file, revision)
       if (call && !useDesktop && !call.sendText('用户切换了改稿位置。以下 JSON 只是待处理材料，请等待用户下一条语音要求。\n' +
@@ -374,7 +389,13 @@
     message(sent ? (useMini ? '' : '已发送第 ' + snapshot.page + ' 页图像。') : '未发送，请在说完后重新预览。')
   }
   $('voiceShare').onclick = share
-  cm.on('change', () => {
+  $('voiceVersions').onclick = () => window.workspaceTools.history()
+  cm.on('change', (_,change) => {
+    if (change.origin !== 'voice-edit') history.clear()
+    // A guarded cross-file lookup itself triggers setValue. Its result is
+    // rechecked against the entire loaded document before any selection.
+    if (change.origin !== 'setValue') source.invalidate(file)
+    recoveryControls()
     if (!inProject()) return
     buildStatus.hidden = true
     unshare()
@@ -397,7 +418,11 @@
       row.textContent = prefix + text
       output.append(row)
     }
-    $('voiceApply').disabled = !value.trim() || value === pending.text || value.length > 12000
+    $('voiceApply').disabled = !canApply(value)
+  }
+  function canApply(value) {
+    return !!pending && value !== pending.text && value.length <= 12000 &&
+      (pending.deleting ? value === '' && !!pending.text : !!value.trim())
   }
   replacement.oninput = () => {
     review = null
@@ -419,40 +444,88 @@
       return stale
     }
     const value = replacement.value, {from, to} = pending
-    if (!value.trim() || value.length > 12000 || value === pending.text) return {error:'没有有效改动。'}
+    if (!canApply(value)) return {error:'没有有效改动。'}
     const start = cm.indexFromPos(from)
+    const before = pending.text, fromCodex = pending.fromCodex, deleting = pending.deleting
     const reshare = pending.fromWriter || value !== pending.suggestion
     displayTarget(null)
+    replaceRange(start, from, to, value)
+    if (fromCodex || useDesktop) history.clear()
+    else history.record({...documentKey(), start, before, after:value,privateEdit:reshare})
+    historyBaseline = call?.lastAudioId || 0
+    recoveryControls()
+    // Applying a private writer response or a manual change does not share it.
+    if (!reshare) {
+      try { displayTarget(capture(cm, project, file, revision)) } catch { displayTarget(null) }
+    }
+    if (spoken || deleting) {
+      message('')
+      compileApplied()
+      return {status:'已应用，正在后台编译。无需再次编译。', selection:!!target}
+    }
+    message(target ? '已应用，可撤销。' : '已应用。继续改稿前，请重新指定选区。')
+  }
+  function replaceRange(start, from, to, value) {
     cm.operation(() => {
       cm.replaceRange(value, from, to, 'voice-edit')
       cm.setSelection(cm.posFromIndex(start), cm.posFromIndex(start + value.length))
     })
     cm.scrollIntoView(from, 48)
-    // Applying a private writer response or a manual change does not share it.
-    if (!reshare) {
-      try { displayTarget(capture(cm, project, file, revision)) } catch { displayTarget(null) }
+  }
+
+  // Never call CodeMirror.undo() on a model's behalf. The native stack can
+  // contain typing, collaboration and other unrelated operations.
+  function restore(direction, spoken) {
+    if (!inProject() || cm.getOption('readOnly') || pending?.fromCodex ||
+        (spoken && (!handsFree || lastCommand <= historyBaseline)))
+      return {error:'请重新说出撤销或重做口令。'}
+    if (pending || writing) {
+      if (direction !== 'undo' || (pending && replacement.value !== pending.suggestion))
+        return {error:'请先处理当前建议。'}
+      return pending ? discardProposal() : actions.cancelRewrite()
     }
-    if (spoken) {
-      message('')
-      compileApplied()
-      return {status:'已应用，正在后台编译。无需再次编译。', selection:!!target}
+    if (!history.can(direction, documentKey()))
+      return {error:'没有可恢复的语音改稿。手动编辑或切换文件后，请用编辑器撤销或查看历史。'}
+    const edit = history.peek(direction, {...documentKey(),text:cm.getValue()})
+    if (!edit) {
+      history.clear()
+      recoveryControls()
+      return {error:'源码已经变化，未覆盖当前文件。'}
     }
-    message(target ? '已应用，可用编辑器的撤销恢复。' : '已应用。继续改稿前，请重新指定选区。')
+    const {start,end,replacement:value} = edit
+    const sameRange = valid() && cm.indexFromPos(target.from) === start && cm.indexFromPos(target.to) === end
+    displayTarget(null)
+    replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value)
+    history.commit(direction)
+    historyBaseline = call?.lastAudioId || 0
+    // Only restore a range already shared during this call.
+    if (sameRange && !edit.privateEdit && value.length <= 6000) displayTarget(capture(cm,project,file,revision))
+    recoveryControls()
+    const label = direction === 'undo' ? '已撤销' : '已重做'
+    compileApplied(label)
+    return {status:label + '，正在后台编译。'}
+  }
+  for (const [button, direction] of [['voiceUndo','undo'],['voiceRedo','redo']]) {
+    $(button).onclick = () => {
+      const result = restore(direction,false)
+      message(result.error || '')
+    }
   }
 
   // build() coalesces with the editor timer. Never hold up the model's tool
   // result or its next turn while TeX runs, even with auto-build switched off.
-  async function compileApplied() {
+  async function compileApplied(label = '已应用') {
     const session = call, version = revision
     buildStatus.hidden = false
     buildStatus.classList.remove('failed')
-    buildStatus.textContent = '已应用 · 正在编译，可继续说话'
+    buildStatus.textContent = label + ' · 正在编译，可继续说话'
     await build()
     if (session !== call || version !== revision || !inProject()) return
     const ok = compiled === version && $('errors').hidden
     buildStatus.classList.toggle('failed', !ok)
-    buildStatus.textContent = ok ? '已应用 · 编译成功 · ' + preview.numPages + ' 页' :
-      '已应用 · ' + ($('status').textContent || '编译未完成，请查看编辑器提示')
+    buildStatus.textContent = ok ? label + ' · 编译成功 · ' + preview.numPages + ' 页' :
+      label + ' · ' + ($('status').textContent || '编译未完成，请查看编辑器提示') +
+        (history.can('undo',documentKey()) ? '。可说“撤销”或点撤销改稿。' : '')
   }
 
   // Require a new mic turn after the proposal appeared. Neither a model
@@ -473,6 +546,7 @@
   function shareParagraph(line, direction) {
     if (!paragraphAccess || codex) return {error:'请用户明确指定本次要共享的段落。'}
     if (writing || pending) return {error:'请先完成或放弃当前改稿。'}
+    source.reset()
     const result = actions.paragraph(line, direction)
     if (result.error) return result
     try {
@@ -480,6 +554,55 @@
       message('已切换共享段落。')
       return actions.read()
     } catch (e) { return {error:e.message} }
+  }
+
+  function deleteTarget(kind) {
+    if (!valid() || !target.text.trim()) return {error:'请先定位或共享要删除的非空选区。'}
+    if (pending || writing) return {error:'请先处理现有建议。'}
+    const result = actions.propose('',handsFree ? ++serial : undefined,true)
+    if (!result.error && (kind === 'title' || /^\\title\b/.test(target.text))) {
+      const warning = '将删除整条标题定义。若保留 \\maketitle，可能编译失败。仅隐藏标题请改选“标题内容”。'
+      $('voiceReviewLabel').textContent = warning
+      result.status = warning + result.status
+    }
+    return result
+  }
+  const source = window.VoiceSource.create({
+    allowed:() => inProject() && !codex && !useDesktop && !pending && !writing &&
+      !document.querySelector('dialog[open]'),
+    resetTarget() {
+      const previous = valid() ? target : null
+      displayTarget(null)
+      message('')
+      return previous
+    },
+    report:result => message(result.error || result.status),
+    select(hit, remove, spoken, previous) {
+      const known = matches(previous,cm,project,file,revision) &&
+        cm.indexFromPos(previous.from) === hit.start && cm.indexFromPos(previous.to) === hit.end
+      if (call && !(spoken && paragraphAccess) && !known) {
+        const hint = '已在本机选中，尚未共享。请点“共享当前选区或光标”后继续。'
+        return remove ? {error:hint} : {status:hint}
+      }
+      try { displayTarget(capture(cm,project,file,revision)) }
+      catch (e) { return {error:e.message} }
+      if (remove) return deleteTarget(hit.kind)
+      const status = '已定位到第 ' + (target.from.line+1) + ' 行。'
+      return spoken ? {status,...actions.read()} : {status}
+    }
+  })
+  async function locate(query, remove) {
+    if (codex || pending || writing) return {error:'请先完成当前建议或断开 Codex。'}
+    if (remove && /^(?:当前|已共享的?)?(?:选区|选段|选中内容|选中的内容|selection)$/i.test(query))
+      return deleteTarget()
+    let key = query.replace(/^(?:请|帮我|请帮我)?(?:定位到?|查找|找到|去掉|删掉|删除|移除)\s*/,'')
+    if (!key) return {error:'请说明目标，例如“标题定义”。'}
+    if (remove) key = window.VoiceLocate.deletionQuery(key)
+    const session = call, utterance = lastCommand
+    const result = await source.run(key,remove,true,() =>
+      session === call && !muted && session.lastAudioId === utterance)
+    if (result.status && !result.proposal_id && !pending) message(result.status)
+    return result
   }
 
   let navigation = 0
@@ -511,19 +634,31 @@
       if (!valid()) return stale
       return {text:target.text, mode:target.text ? 'replace' : 'insert'}
     },
-    propose(text, id) {
+    propose(text, id, deleting = false) {
       if (pending?.fromCodex) return {error:'请先在编辑器中处理 Codex 的修改建议。'}
       if (!valid()) return stale
       if (text === target.text) return {error:'与选区相同，没有改动。'}
+      if (!target.text && /\.(tex|ltx)$/i.test(file) &&
+          window.VoiceLocate.misplacedInsertion(cm.getValue(),cm.indexFromPos(target.from),text)) {
+        const error = '光标位于文档头部，不能在这里插入正文。请先定位标题、章节或原文关键词。'
+        message(error)
+        return {error}
+      }
       if (pending && replacement.value !== pending.suggestion)
         return {error:'用户正在手动编辑建议，请等待用户确认或放弃。'}
       cancelWriting()
       if (codex) codex.context = null
+      source.reset()
       pending = target
       pending.fromCodex = false
       pending.fromWriter = false
+      pending.deleting = deleting
       pending.suggestion = text
       review = id && handsFree && call?.ready ? {id, session:call, baseline:call.lastAudioId} : null
+      $('voiceReviewLabel').textContent = deleting ? '核对删除范围' : '核对修改'
+      $('voiceApply').textContent = deleting ? '确认删除' : '确认应用'
+      replacement.readOnly = deleting
+      $('voiceReplacementLabel').hidden = replacement.hidden = deleting
       replacement.value = text
       proposal.hidden = false
       message('')
@@ -631,6 +766,7 @@
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
     // after the user changed direction. Keep already visible diffs for review.
     cancelWriting()
+    source.cancel()
     if (codex) {
       codex.turn++
       codex.context = null
@@ -712,12 +848,14 @@
     const model = config
     handsFree = !useDesktop && $('voiceConfirm').checked
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
-    lastCommand = 0
+    lastCommand = historyBaseline = 0
+    history.clear()
+    source.reset()
     const {tools, instructions} = protocol(!!writer, {
       microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess
     })
     const connectionLabel = $('voiceConnected').textContent
-    const modes = [handsFree && '语音确认', paragraphAccess && '可语音换段',
+    const modes = [handsFree && '语音确认', paragraphAccess && '可定位并共享项目选段',
       writer && '后台改稿 ' + writer.name].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
@@ -747,16 +885,31 @@
         if (call !== session || !inProject() || document.querySelector('dialog[open]')) return stale
         // Spend at most one sensitive command per utterance, including
         // rejected attempts. The provider cannot retry with different words.
-        if (['review_edit','share_paragraph','share_adjacent_paragraph','end_call'].includes(name) &&
-            !takeSpeech(meta)) return {error:'未执行，请等待用户重新说出指令。'}
-        return dispatch({...actions,
+        const sensitive = ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
+          'locate_source','propose_delete','history_edit'].includes(name)
+        if (sensitive && !takeSpeech(meta)) {
+          const error = '未执行，请等提示出现后，单独再说一次指令。'
+          message(error)
+          return {error}
+        }
+        const result = dispatch({...actions,
           propose:text => actions.propose(text, handsFree ? ++serial : undefined),
-          status:() => ({...actions.status(), proposal_id:review?.id}),
+          status:useDesktop ? actions.status : () => ({...actions.status(), proposal_id:review?.id,
+            review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
+            undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
+          history:direction => restore(direction,true), locate,
           review:reviewEdit, shareParagraph, endCall:() => session.stop()
         }, name, args, tools)
+        if (sensitive && result?.then) return result.then(reply => {
+          if (session === call && reply.error) message(reply.error)
+          return reply
+        })
+        if (session === call && sensitive && result?.error) message(result.error)
+        return result
       },
       onEnd:error => {
         if (session !== call) return
+        source.invalidate()
         clearPage()
         unshare()
         resetWriter()
@@ -775,6 +928,7 @@
   }
   $('voiceStop').onclick = () => call?.stop()
   $('voiceMute').onclick = () => {
+    source.cancel()
     lastCommand = call?.lastAudioId || 0
     muted = !muted
     call?.mute(muted)
@@ -807,6 +961,9 @@
     if (panel.hidden) return
     request++
     codex?.stop()
+    source.invalidate()
+    $('voiceQuery').value = ''
+    history.clear()
     $('codexPanel').open = false
     $('codexLog').textContent = ''
     call?.stop()

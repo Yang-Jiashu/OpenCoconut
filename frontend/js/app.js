@@ -271,15 +271,18 @@ async function runBuild(job, resume, refresh) {
   }
 }
 
-async function load(next, name) {
+async function load(next, name, voiceGuard) {
+  // Only an in-project voice lookup can preserve the active microphone.
+  const locating = typeof voiceGuard === 'function' && next === project
+  if (locating && !voiceGuard()) return
   const origin = project, ticket = ++loadId
-  window.closeVoice?.()
+  if (!locating) window.closeVoice?.()
   cm.setOption('readOnly', true)
   $('files').disabled = $('openFile').disabled = true
   try {
     await save()
     const content = await api('read', {id: next.id, file: name})
-    if (ticket !== loadId || origin !== project) return
+    if (ticket !== loadId || origin !== project || (locating && !voiceGuard())) return
     const switched = project !== next
     if (switched) {
       noteChange()

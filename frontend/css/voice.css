@@ -62,6 +62,14 @@ body.is-editor.voice-open {
 }
 
 #voiceContext .row { gap:6px; flex-wrap:wrap; margin-top:8px }
+#voiceRecovery { gap:6px; flex-wrap:wrap; align-items:center }
+#voiceRecovery small { color:var(--muted) }
+#voiceFind { display:flex; gap:6px; margin-top:9px; flex-wrap:wrap }
+#voiceQuery { min-width:0; flex:1 1 130px; width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:7px }
+#voiceMatches { margin-top:8px; max-height:24vh; overflow:auto }
+#voicePanel #voiceVersions { margin-top:8px; border:0; padding:0; background:transparent; color:var(--accent) }
+#voiceMatches button { width:100%; display:block; margin-top:4px; text-align:left; white-space:normal; overflow-wrap:anywhere }
+#voicePanel.codex-only :is(#voiceFind,#voiceMatches,#voiceRecovery) { display:none }
 #voicePageImage { display:block; object-fit:contain; width:100%; max-height:34vh; margin-block:10px }
 
 #voiceProvider { display:block; width:100%; margin:6px 0 16px; padding:9px }
