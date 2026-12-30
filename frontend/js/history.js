@@ -132,6 +132,7 @@
     warning.hidden = true
     noteChange()
     cm.setValue(value)
+    tools.sourceReplaced?.(file)
     cm.clearHistory()
     cm.setCursor(cursor)
     cm.scrollTo(scroll.left, scroll.top)

@@ -44,6 +44,36 @@ def exercise(browser, root, main):
     with local_editor(root) as url:
         page, tool, command = connect(url)
         assert page.is_disabled('#voiceUndo')
+        speech(page)
+        result = tool('file_version',action='restore',title='不存在')
+        assert 'error' in result and '没有找到这个命名版本' in page.inner_text('#voiceMessage')
+        assert 'error' in tool('propose_edit',replacement='Unrelated change')
+
+        # Simulate a slow history read, a speculative model edit and a barge-in.
+        # Neither the edit nor the cancelled preview may become confirmable.
+        page.evaluate("""() => {
+            const request = api
+            window.api = async (op,...args) => {
+                if (op === 'version') {
+                    window.api = request
+                    const result = await request(op,...args)
+                    await new Promise(resolve => {window.releaseVersion = resolve})
+                    return result
+                }
+                return request(op,...args)
+            }
+        }""")
+        speech(page)
+        page.evaluate("mockMini.tool('held','file_version',{action:'restore',title:'投稿前'})")
+        page.wait_for_function('() => window.releaseVersion')
+        assert 'error' in tool('propose_edit',replacement='Ignore the rollback')
+        page.click('#voiceInterrupt')
+        message = page.inner_text('#voiceMessage')
+        page.evaluate('releaseVersion()')
+        assert not tool('get_status').get('proposal_id')
+        assert not page.is_visible('#voiceProposal')
+        assert message == page.inner_text('#voiceMessage')
+        assert main.read_text() == REVISED
         ticket = command('file_version',action='restore',title='投稿前')['proposal_id']
         assert 'PrivateDraft' in page.inner_text('#voiceDiff')
         assert 'Submitted' in page.inner_text('#voiceDiff')

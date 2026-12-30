@@ -38,6 +38,7 @@
   const valid = () => matches(target, cm, project, file, revision)
   const inProject = () => !panel.hidden && !!owner && owner === project
   const stale = {error:'请用户在 OpenCoconut 面板中重新指定选区或光标。'}
+  const versionError = {error:'文件版本操作未完成，请按本机面板提示核对。'}
   const stateLabel = () => muted ? '已静音' : states[state] || '未连接'
   const history = window.VoiceHistory.create()
   const documentKey = () => ({owner:project, filename:file})
@@ -426,6 +427,12 @@
   }
   $('voiceShare').onclick = share
   $('voiceVersions').onclick = () => window.workspaceTools.history()
+  // Unlike a guarded file switch, a restore or remote replacement changes
+  // the source we indexed. Discard matches before locating across files.
+  window.workspaceTools.sourceReplaced = path => {
+    source.invalidate(path)
+    followUp = null
+  }
   cm.on('change', (_,change) => {
     if (!['voice-edit','voice-undo','voice-redo'].includes(change.origin)) history.clear()
     // A guarded cross-file lookup itself triggers setValue. Its result is
@@ -596,10 +603,12 @@
     return apply ? applyProposal(true) : discardProposal()
   }
 
+  let versionTurn = 0
   async function fileVersion(action,title) {
     if (!handsFree || pending || writing || codex || locating || cm.getOption('readOnly'))
       return {error:'请先完成当前任务或断开 Codex，再操作文件版本。'}
     const session = call, utterance = lastCommand, epoch = taskEpoch
+    versionTurn = utterance
     const active = () => session === call && call?.ready && !muted && !pending && !writing &&
       !codex && inProject() && !document.querySelector('dialog[open]') &&
       session.lastAudioId === utterance && taskEpoch === epoch
@@ -620,7 +629,7 @@
       return {status:'已在本机展示整个文件的版本差异，请核对后另说“确认”或“放弃”。',proposal_id:review.id}
     } catch (error) {
       if (active()) message(error.message)
-      return {error:'未操作文件版本，请按本机面板提示核对。'}
+      return versionError
     }
   }
 
@@ -641,7 +650,7 @@
       return {status:label+'，正在后台编译。'}
     } catch (error) {
       if (session === call) message(error.message)
-      return {error:'恢复未完成，请重新核对磁盘文件及历史版本。'}
+      return versionError
     }
   }
   function shareParagraph(line, direction) {
@@ -1090,7 +1099,7 @@
     const model = config
     handsFree = !useDesktop && $('voiceConfirm').checked
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
-    lastCommand = historyBaseline = 0
+    versionTurn = lastCommand = historyBaseline = 0
     history.clear()
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
@@ -1145,6 +1154,10 @@
           message(error)
           return {error}
         }
+        // The model may send a second edit while the local history is still
+        // loading, or after a failed lookup. Never offer it for confirmation.
+        if (versionTurn && versionTurn === session.lastAudioId && ['propose_edit','rewrite_selection'].includes(name))
+          return {error:'本轮只操作文件版本，请另说一次改稿指令。'}
         if ((writing?.checked || pending?.checked || pending?.fileRestore) && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
@@ -1170,10 +1183,15 @@
           const clear = () => { if (locating === scope) locating = null }
           result.then(clear,clear)
         }
-        if (sensitive && result?.then) return result.then(reply => {
-          if (session === call && reply.error) message(reply.error)
-          return reply
-        })
+        if (sensitive && result?.then) {
+          const epoch = taskEpoch, speech = session.lastAudioId
+          return result.then(reply => {
+            // Detailed version errors stay local. Never overwrite a newer turn.
+            if (session === call && epoch === taskEpoch && speech === session.lastAudioId &&
+                reply.error && reply !== versionError) message(reply.error)
+            return reply
+          })
+        }
         if (session === call && sensitive && result?.error) message(result.error)
         return result
       },
