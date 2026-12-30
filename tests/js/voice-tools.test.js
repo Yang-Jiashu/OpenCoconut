@@ -140,3 +140,64 @@ test('only opted-in live calls can use the editor history, only explicit command
   }
   assert.ok(dispatch(actions,'propose_edit',{replacement:''},live).error)
 })
+
+test('multi-target plans and controls need microphone, voice review and paragraph sharing together', () => {
+  const step = {target:'摘要',instruction:'保持数字不变并精简两句'}
+  const actions = {plan:steps => steps,control:action => action}
+  for (const writer of [true,false]) {
+    for (let bits = 0; bits < 8; bits++) {
+      const live = protocol(writer, {microphone:!!(bits&1),confirm:!!(bits&2),paragraphs:!!(bits&4)})
+      const run = (name,args) => dispatch(actions,name,args,live.tools)
+      assert.equal(new Set(live.tools.map(t => t.name)).size, live.tools.length)
+      if (bits !== 7) {
+        assert.ok(run('paper_plan',{steps:[step,step]}).error)
+        assert.ok(run('plan_control',{action:'pause'}).error)
+        assert.doesNotMatch(live.instructions,/paper_plan|plan_control/)
+        continue
+      }
+      assert.match(live.instructions,/paper_plan/)
+      assert.match(live.instructions,/plan_control/)
+      for (const action of ['pause','resume','cancel','retry'])
+        assert.equal(run('plan_control',{action}),action)
+      for (const input of [{action:'confirm'},{action:'skip'},{action:'resume',apply:true},{action:['pause']},{}])
+        assert.ok(run('plan_control',input).error)
+    }
+  }
+  assert.ok(dispatch(actions,'paper_plan',{steps:[step,step]}).error)
+  assert.ok(dispatch(actions,'plan_control',{action:'cancel'}).error)
+})
+
+test('a bad step rejects the entire plan before dispatch, with no partial edits or extra fields', () => {
+  const enabled = protocol(false,{microphone:true,confirm:true,paragraphs:true}).tools
+  const run = args => dispatch({plan:() => assert.fail('Invalid plan started')},'paper_plan',args,enabled)
+  const step = {target:'公式:eq:power',instruction:'平方改成立方'}
+  for (const steps of [undefined,null,'[]',{},[],[step],Array(9).fill(step),Array(2)])
+    assert.ok(run({steps}).error)
+  assert.ok(run({steps:[step,step],confirm:true}).error)
+  for (const bad of [null,[],{},'摘要',{target:'摘要'},{...step,apply:true},{...step,proposal_id:1},
+    {...step,target:''},{...step,target:'x'.repeat(121)},{...step,instruction:'x'.repeat(601)}])
+    assert.ok(run({steps:[step,bad]}).error)
+  for (const key of ['target','instruction']) {
+    for (const value of [null,0,{},['x'],'　 ','x\ny','x\t','\0x','x\x7f','x\x80'])
+      assert.ok(run({steps:[step,{...step,[key]:value}]}).error)
+  }
+})
+
+test('MiniCPM v5 preserves nested two- to eight-step calls and ordered, trimmed arguments', () => {
+  const {SemanticV5Codec} = require('../../third_party/cpmo/duplex')
+  const codec = new SemanticV5Codec()
+  const live = protocol(true,{microphone:true,confirm:true,paragraphs:true})
+  const spec = live.tools.find(t => t.name === 'paper_plan').parameters.properties.steps
+  assert.deepEqual([spec.minItems,spec.maxItems,spec.items.additionalProperties],[2,8,false])
+  assert.deepEqual(spec.items.required,['target','instruction'])
+  const actions = {plan:steps => steps}
+  const items = [{target:'公式:eq:power',instruction:'平方改成立方'},
+    {target:'摘要',instruction:'精简两句，保留数字'}]
+  for (const length of [2,8]) {
+    const expected = items.concat(Array(length-2).fill({target:'文'.repeat(120),instruction:'改'.repeat(600)}))
+    const args = {steps:[{target:' 公式:eq:power ',instruction:' 平方改成立方 '},...expected.slice(1)]}
+    const {events:[event]} = codec.decode({type:'response.tool_call.done',tool_call_id:String(length),
+      call:{name:'paper_plan',arguments:length === 2 ? args : JSON.stringify(args)}})
+    assert.deepEqual(dispatch(actions,event.name,JSON.parse(event.args_raw),live.tools),expected)
+  }
+})

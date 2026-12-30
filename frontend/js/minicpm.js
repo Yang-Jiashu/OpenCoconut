@@ -55,11 +55,12 @@
         duck:o.duck,
         onSpeech:active => {
           if (!this.ready || this.muted) return
-          this.hearing = active
           if (active) {
             this.frameSpeechId = ++this.lastAudioId
             this.speechAt = Date.now()
-          }
+            this.speechEndedAt = undefined
+          } else if (this.hearing) this.speechEndedAt = Date.now()
+          this.hearing = active
           this.state()
         },
         onChunk:data => this.chunk(data),
@@ -258,7 +259,9 @@
     mark(id, status) {
       if (typeof id !== 'string' || !id.trim() || id.length > 512) return false
       this.calls.set(id, status)
-      if (status === 'collecting') this.callSpeech.set(id, this.sentSpeechId)
+      if (status === 'collecting') this.callSpeech.set(id, {
+        speechId:this.sentSpeechId, scope:this.options.toolScope?.()
+      })
       else this.callSpeech.delete(id)
       if (this.calls.size > 256) {
         const oldest = this.calls.keys().next().value
@@ -272,15 +275,22 @@
       const turn = this.turn
       if (this.calls.has(id) && this.calls.get(id) !== 'collecting') return
       if (this.skipping) return this.mark(id, 'aborted')
-      const speechId = this.callSpeech.get(id) ?? this.sentSpeechId
+      const started = this.callSpeech.get(id)
+      const speechId = started?.speechId ?? this.sentSpeechId
       if (!this.mark(id, 'running')) return
       let result
       try {
         if (!this.allowed.has(name)) throw Error()
         const args = JSON.parse(raw)
         if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error()
-        const meta = {lastAudioId:this.lastAudioId,
-          speechId:!this.muted && Date.now() - this.speechAt <= 12000 ? speechId : 0}
+        // A multi-step request may take longer than the entire response
+        // window to dictate. Only its own completed utterance starts that
+        // window. Approvals and other short commands still time out from onset.
+        const plan = name === 'paper_plan'
+        const age = Date.now() - (plan ? this.speechEndedAt : this.speechAt)
+        const current = !plan || (!this.hearing && speechId === this.lastAudioId)
+        const meta = {lastAudioId:this.lastAudioId,scope:started?.scope,
+          speechId:!this.muted && current && age >= 0 && age <= 12000 ? speechId : 0}
         result = JSON.stringify(await this.options.onTool(name,args,meta) ?? {})
       } catch { result = '{"error":"工具名或参数无效。"}' }
       if (!this.ready || this.calls.get(id) !== 'running' || this.turn !== turn) return
@@ -326,6 +336,7 @@
       this.muted = !!value
       if (this.muted) {
         this.frameSpeechId = this.sentSpeechId = 0
+        this.speechEndedAt = undefined
         this.hearing = false
         this.state()
       }

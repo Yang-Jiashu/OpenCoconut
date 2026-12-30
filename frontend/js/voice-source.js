@@ -5,7 +5,7 @@
   const {index} = window.VoiceLocate
   const {paths, scoped, search, isOrdinal} = window.VoiceTargets
   const limit = 8
-  function create({allowed, select, report, resetTarget}) {
+  function create({allowed, select, report, resetTarget, choosePlan}) {
     const box = $('voiceMatches')
     let task, choices = [], cache
     function cancel() {
@@ -108,7 +108,9 @@
               const button = document.createElement('button')
               const line = 1 + (item.text.slice(0,item.start).match(/\n/g) || []).length
               button.textContent = (i+1) + ' · ' + item.path + ' 第 ' + line + ' 行 · ' + item.label
-              button.onclick = () => run('第'+(i+1)+'个').then(report)
+              button.onclick = () => {
+                if (!choosePlan?.(i+1)) run('第'+(i+1)+'个').then(report)
+              }
               box.append(button)
             })
             box.hidden = false

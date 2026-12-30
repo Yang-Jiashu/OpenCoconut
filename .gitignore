@@ -33,6 +33,7 @@ output/playwright/
 !tools/demo/waves/main.tex
 !tools/demo/reviewer/main.tex
 !tools/demo/reviewer/samples.tex
+!tools/demo/plan/*.tex
 /reviewer.webm
 
 /dist/

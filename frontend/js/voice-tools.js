@@ -51,8 +51,15 @@
     phrase:{type:'string',maxLength:24}
   })
   const query = {query:{type:'string',minLength:1,maxLength:120}}
-  const task = tool('paper_task', '优先使用。按用户指定位置改稿或修复编译报错，编辑器负责定位、生成和试编译建议。只传目标和修改要求，不编写整份源码。', {
+  const task = tool('paper_task', '修改一个位置或修复一个编译报错。编辑器负责定位、生成和试编译建议。只传目标和修改要求。', {
     target:query.query, instruction:{type:'string',minLength:1,maxLength:600}
+  })
+  const plan = tool('paper_plan', '一次提出多处修改时，按顺序列出每步的定位目标和要求。每步由用户单独确认。', {
+    steps:{type:'array',minItems:2,maxItems:8,items:task.parameters}
+  })
+  const controls = ['pause','resume','cancel','retry']
+  const control = tool('plan_control', '仅在用户明确要求暂停、继续、取消计划或重试当前步骤时调用。不会确认或跳过步骤。', {
+    action:{type:'string',enum:controls}
   })
   const locate = tool('locate_source', '只定位。可传文件名、标题、公式:eq:loss、第二个公式、包含关键词的段落、编译报错。多处命中后传“第2个”。', query)
   const remove = tool('propose_delete', '预览删除。传“选区”、要删除的结构名或关键词。传“标题内容”保留命令，传“标题定义”删除整条命令。', query)
@@ -74,7 +81,7 @@
       enabled.unshift(task)
       enabled.push(hangup, locate, remove)
       if (!delegate) enabled.push(cancel)
-      rules.push('修改已有内容或修复报错时，只调用一次 paper_task，保留用户原意，不要自己编写代码。' +
+      rules.push('修改一处内容或修复一个报错时，只调用一次 paper_task。同一选段的多项要求合并到 instruction，保留用户原意，不要自己编写代码。' +
         '“修复第一个错误”传 target="编译报错", instruction="修复"。“第二个公式平方改成立方”传 target="第二个公式", instruction="平方改成立方"。' +
         '原选区传“选区”，目标段落传“包含关键词的段落”，若指定文件则保留文件名，例如“model.tex 的第二个公式”。用 get_status 查进度，cancel_rewrite 取消，等待试编译结果再报告。' +
         '仅当任务结果明确要求提供源码，或用户在光标处听写时，才用 propose_edit。')
@@ -96,6 +103,16 @@
       rules.push('用户主动要求换段时，指定行用 share_paragraph，上一段或下一段用 share_adjacent_paragraph。' +
         '按名称用 locate_source，只共享唯一命中的选段。返回的选段可直接改写。不得自行浏览。')
     } else rules.push('语音或界面选择其他位置后，请用户点共享再改。')
+    if (microphone && confirm && paragraphs) {
+      enabled.unshift(plan)
+      enabled.push(control)
+      rules.push('用户一次明确要求修改多处时，只调用一次 paper_plan。按原顺序传 2 至 8 个步骤，保留文件名、标签及限制。' +
+        '例如“先把公式 eq:power 的平方改成立方，再精简摘要”传 steps=[{"target":"公式:eq:power","instruction":"平方改成立方"},{"target":"摘要","instruction":"精简"}]。' +
+        '每一步都要给出独立目标，不用“选区”。查阅、删除、保存、确认、编译、翻页或回滚请单独操作。目标不清或超过八步先问用户。' +
+        '编辑器逐步执行，每步等用户看完建议后另说“确认”，按当前编号调用 review_edit。不得代为确认或一次确认多步。' +
+        '失败停在当前步骤，不跳步。用 get_status 查进度。用户要求暂停、继续、取消计划、重试时分别用 plan_control 的 pause、resume、cancel、retry。' +
+        '暂停时用户明确纠正这一步，用 paper_task 提交本步新的目标和完整要求。计划在 draft 阶段需要你用 read_selection 读取当前选段后用 propose_edit 提交本步草稿。')
+    } else if (microphone) rules.push('多处修改请用户分步提出，每次只处理一个明确目标。')
     return {tools:enabled, instructions:rules.join('\n')}
   }
 
@@ -115,14 +132,31 @@
       cm.getRange(target.from, target.to) === target.text
   }
 
+  function exactFields(args, keys) {
+    return args && typeof args === 'object' && !Array.isArray(args) &&
+      keys.length === Object.keys(args).length && keys.every(k => Object.hasOwn(args,k))
+  }
+
+  function planSteps(steps) {
+    const {minItems,maxItems,items} = plan.parameters.properties.steps
+    if (!Array.isArray(steps) || steps.length < minItems || steps.length > maxItems) return
+    const result = []
+    for (const step of steps) {
+      if (!exactFields(step,items.required)) return
+      for (const key of items.required) {
+        const value = step[key]
+        if (typeof value !== 'string' || value.length > items.properties[key].maxLength ||
+            !value.trim() || /[\x00-\x1f\x7f-\x9f]/.test(value)) return
+      }
+      result.push({target:step.target.trim(),instruction:step.instruction.trim()})
+    }
+    return result
+  }
+
   // Never run arbitrary model-supplied commands, key sequences or selectors.
   function dispatch(actions, name, args, allowed = tools) {
     const spec = allowed.find(t => t.name === name)
-    const keys = spec?.parameters.required
-    if (!keys || !args || typeof args !== 'object' || Array.isArray(args) ||
-        keys.length !== Object.keys(args).length || keys.some(k => !Object.hasOwn(args,k))) {
-      return {error:'操作或参数无效。'}
-    }
+    if (!spec || !exactFields(args,spec.parameters.required)) return {error:'操作或参数无效。'}
     const positive = n => Number.isSafeInteger(n) && n > 0
     const phrase = typeof args.phrase === 'string' && args.phrase.length <= 24
       ? args.phrase.trim().replace(/[。！!.]$/, '').toLowerCase() : ''
@@ -134,6 +168,14 @@
           return {error:'请提供不超过 600 字符的改写要求。'}
         return actions.rewrite(args.instruction.trim())
       case 'cancel_rewrite': return actions.cancelRewrite()
+      case 'paper_plan': {
+        const steps = planSteps(args.steps)
+        if (!steps) return {error:'请按顺序提供 2 至 8 步，每步仅填写目标（最多 120 字符）和要求（最多 600 字符）。'}
+        return actions.plan(steps)
+      }
+      case 'plan_control':
+        if (!controls.includes(args.action)) return {error:'只能暂停、继续、取消计划或重试当前步骤。'}
+        return actions.control(args.action)
       case 'file_version': {
         const {action,title} = args
         if (typeof title !== 'string' || title.length > 80 || /[\x00-\x1f]/.test(title) ||

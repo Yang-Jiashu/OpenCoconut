@@ -341,6 +341,20 @@ When the voice model calls paper_task, the editor locates the target, tries a lo
 
 Trials use cached packages and allow 96 MiB, 4,096 entries and 30 seconds. Run a normal build first to populate the package cache. For offline checks, run `python3 tests/browser/voice_agent.py` and `python3 tests/browser/voice_tasks.py` with Playwright and Tectonic. These simulate model calls and verify real PDF output.
 
+### Multi-step voice editing
+
+Start from the [main branch](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip). Drag the [tools/demo/plan](../tools/demo/plan) folder into the home screen and let the first build finish. The numbers and citation are fictional.
+
+1. Before a built-in MiniCPM-o or OpenAI Realtime call, enable voice confirmation and project passage sharing. For rewrites, enable the text assistant and check the provider and billing.
+2. Ask to cube the expression in eq:power, update the paragraph containing “quadratic penalty” while keeping both references, then shorten the abstract and mention the cubic penalty while keeping the numbers. Expand the list to check the order and targets.
+3. Review each diff after the trial build. Say “Confirm” separately for each one. The next step starts after a successful full build. Check the cube, equation reference, citation, 24 tasks and 3 seeds in the PDF.
+
+The voice model proposes 2–8 explicit targets. Progress stays in the current call. Say “Pause” and specify a corrected target and instruction to replace the pending step. Say “Continue” to retry a paused step. After a write, retry only rebuilds. “Cancel the plan” or discarding a proposal stops the remaining work and keeps approved changes. Manual source edits and hanging up also end the plan. File history remains available.
+
+The text assistant receives only the current passage and instruction for each draft. Repeat shared constraints in each step that needs them. Without a writer, the voice model can supply a draft. Check the panel for requests to clarify a target or resume after an error.
+
+Run `python3 tests/browser/voice_plan.py` with Playwright and Tectonic. It simulates microphone input, model calls and writer replies. It checks real source edits, builds and PDF text. A live model may miss a step or select a different target.
+
 ### Keep talking while the text assistant edits
 
 Select a passage and open the voice panel. With built-in CPM-o or OpenAI Realtime, you can enable **本次通话用文字助手后台改稿** before starting a call. Check the displayed text model and endpoint. This option starts off for each call. Configure the text assistant under **模型设置**.

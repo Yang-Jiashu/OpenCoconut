@@ -176,6 +176,7 @@
         <small>说“回退”或“重做”可直接撤销或重做语音改稿。恢复整个文件需另说“确认”。</small>
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
         <small>可定位文件、公式和编译错误。只共享命中选段与错误类别，关闭时需手动共享新选区。</small>
+        <small>同时开启语音确认后，可一次指定 2–8 处修改。每步独立确认，编译通过后再继续。</small>
       </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
       <small id="voiceWriterInfo" hidden></small>
@@ -183,6 +184,15 @@
       <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
     </div>
     <div id="voiceConnected" hidden></div>
+    <section id="voicePlan" aria-label="本次改稿计划" hidden>
+      <div class="row"><strong id="voicePlanState" role="status"></strong><i></i>
+        <button id="voicePlanToggle">暂停</button><button id="voicePlanCancel">取消计划</button>
+      </div>
+      <progress id="voicePlanProgress" aria-label="已完成步骤"></progress>
+      <div id="voicePlanStep"></div>
+      <div id="voicePlanHint"></div>
+      <details><summary>查看全部步骤</summary><ol id="voicePlanList"></ol></details>
+    </section>
     <div id="voiceRecovery" class="row" hidden>
       <button id="voiceUndo" disabled>撤销改稿</button>
       <button id="voiceRedo" disabled>重做</button>
@@ -430,6 +440,7 @@
 <script src="desktop-bridge.js"></script>
 <script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-targets.js"></script>
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
-<script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script><script src="voice.js"></script>
+<script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
+<script src="voice-plan.js"></script><script src="voice.js"></script>
 <script src="updates.js"></script>
 </body></html>

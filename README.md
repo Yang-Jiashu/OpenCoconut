@@ -1,7 +1,8 @@
 <h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
-<p align="center"><strong>Full-Duplex Vibe Coding for LaTeX</strong><br>
-在本地写论文，随时打断 AI 改要求。核对差异后说“确认”，PDF 在后台更新，讨论可以继续。</p>
+<p align="center"><strong>像 Vibe Coding 一样写论文</strong><br>
+OpenCoconut 是一款开源的全双工 LaTeX 论文写作助手。<br>
+一句话安排多处修改，随时打断。逐步核对差异，说“确认”就能看到更新的 PDF。</p>
 
 <p align="center">
   <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>下载桌面版</strong></a> ·
@@ -18,6 +19,14 @@
 </picture>
 
 <p align="center">语音与模型为模拟，PDF 由编辑器实际编译。动图已剪辑，耗时见下表。<a href="tools/demo/reviewer">查看示例和复现方法</a></p>
+
+## 一句话改三处
+
+> “先把公式 eq:power 里的平方改成立方。再把含有 quadratic penalty 的那段改成三次惩罚，保留公式和文献引用。最后精简摘要，写明用了三次惩罚，保留实验数字。”
+
+[主分支源码](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip)支持一次安排 **2–8 处修改**，可跨文件。每一步先在副本试编译，等你确认后才写入。正式编译通过，再处理下一处。说“暂停”可以改口，取消计划会保留已确认的改动。
+
+把[两文件示例](tools/demo/plan)拖到主页。通话前开启 **语音确认** 和 **定位并共享项目选段**。复杂改写建议再开启文字助手。[配置与复测](docs/guide.md#多步骤语音改稿) · v0.2.0 下载包尚未包含多步计划。
 
 ## 试着打断 AI
 

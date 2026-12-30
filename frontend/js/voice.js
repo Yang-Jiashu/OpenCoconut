@@ -42,12 +42,85 @@
   const stateLabel = () => muted ? '已静音' : states[state] || '未连接'
   const history = window.VoiceHistory.create()
   const documentKey = () => ({owner:project, filename:file})
+  const planLabels = {locating:'定位中',choice:'等待选择',draft:'等待草稿',checking:'准备与试编译',
+    review:'等你确认',building:'编译中',paused:'已暂停'}
+  const plan = window.VoicePlan.create({
+    ready:() => call?.ready && inProject() && handsFree && paragraphAccess && !muted && !codex &&
+      !pending && !writing && !cm.getOption('readOnly') && !document.querySelector('dialog[open]'),
+    run(item, token, applied, choice) {
+      taskEpoch++
+      if (applied) {
+        compileApplied('重新核对已应用的修改',token)
+        return {status:'正在重新编译已应用的修改。'}
+      }
+      return paperTask(choice || item.target,item.instruction)
+    },
+    reset() {
+      taskEpoch++
+      locating = null
+      source.reset()
+      displayTarget(null)
+    },
+    render(steps, current, reason) {
+      $('voicePlan').hidden = !steps
+      $('voicePlanList').replaceChildren()
+      $('voicePlanStep').textContent = $('voicePlanHint').textContent = ''
+      controls()
+      if (!steps) return
+      const {step,total,state} = current
+      $('voicePlanState').textContent = step+' / '+total+' · '+planLabels[state]
+      $('voicePlanToggle').textContent = state === 'paused' ? '继续' : '暂停'
+      $('voicePlanProgress').max = total
+      $('voicePlanProgress').value = step-1
+      steps.forEach(({target,instruction}, i) => {
+        const li = document.createElement('li')
+        li.textContent = target+' · '+instruction
+        if (i+1 === step) {
+          li.setAttribute('aria-current','step')
+          $('voicePlanStep').textContent = li.textContent
+        }
+        $('voicePlanList').append(li)
+      })
+      if (state === 'draft') {
+        reason = '等待语音助手给出本步草稿。可以说“按计划修改当前选段”。'
+        notifyMini(call,call.lastAudioId,'计划第 '+step+' 步需要草稿。请用 read_selection 读取本步选段，再用 propose_edit 提供修改。')
+      }
+      $('voicePlanHint').textContent = reason || ''
+      if (state === 'paused') $('voicePlan').scrollIntoView({block:'nearest'})
+    },
+    done(count) {
+      const text = '已完成全部 '+count+' 步，PDF 已更新。'
+      buildStatus.textContent = text
+      message('')
+      notifyMini(call,call.lastAudioId,text)
+    }
+  })
+  const selectionName = /^(?:当前|共享|已共享的?)?(?:选区|选段|选中的内容|selection)$/i
+  const ordinal = /^第?[1-8一二三四五六七八](?:个|项|处|条)$/
+  function planTarget(s) {
+    return !selectionName.test(s.target) && !ordinal.test(s.target) &&
+      !['delete','inspect'].includes(agent.intent(s.instruction))
+  }
+  function startPlan(steps) {
+    if (pending || writing || locating || codex || !handsFree || !paragraphAccess)
+      return {error:'请先处理当前任务，并在通话前开启语音确认和项目选段共享。'}
+    if (!steps.every(planTarget))
+      return {error:'每步需明确指定公式、段落或报错。选区、查询和删除请单独操作。'}
+    return plan.start(steps)
+  }
+  async function panelControl(action) {
+    lastCommand = call?.lastAudioId || 0
+    const result = await plan.control(action)
+    message(result.error || (action === 'cancel' ? result.status : ''))
+  }
+  $('voicePlanToggle').onclick = () => panelControl(plan.state === 'paused' ? 'resume' : 'pause')
+  $('voicePlanCancel').onclick = () => panelControl('cancel')
   let historyBaseline = 0
   function recoveryControls() {
     const undo = history.can('undo',documentKey()), redo = history.can('redo',documentKey())
     $('voiceRecovery').hidden = !undo && !redo
-    $('voiceUndo').disabled = !undo || !!pending || !!writing
-    $('voiceRedo').disabled = !redo || !!pending || !!writing
+    $('voiceUndo').disabled = !undo || !!pending || !!writing || !!plan.state
+    $('voiceRedo').disabled = !redo || !!pending || !!writing || !!plan.state
   }
 
   function controls() {
@@ -65,14 +138,15 @@
     $('voiceMute').hidden = $('voiceInterrupt').hidden = !ready || useDesktop
     $('voiceMute').textContent = muted ? '取消静音' : '静音'
     $('voiceMute').setAttribute('aria-pressed', String(muted))
-    $('voiceShare').disabled = active && !ready
+    $('voiceShare').disabled = active && !ready || !!plan.state
+    $('voicePlanToggle').disabled = muted && plan.state === 'paused'
     recoveryControls()
     codexControls()
     $('voiceStatus').classList.toggle('live', ready && !muted)
     $('voiceStatus').textContent = stateLabel()
     $('voiceNotice').hidden = active
     $('voiceChoices').hidden = useDesktop
-    $('voiceFind').hidden = useDesktop || !!codex
+    $('voiceFind').hidden = useDesktop || !!codex || !!plan.state
     paragraphs.disabled = !!codex
     if (codex) paragraphs.checked = false
     $('voicePrompt').hidden = !review || muted
@@ -166,7 +240,7 @@
     controls()
     return true
   }
-  $('voiceCancelWrite').onclick = () => actions.cancelRewrite()
+  $('voiceCancelWrite').onclick = () => plan.state ? panelControl('pause') : actions.cancelRewrite()
 
   // The text service is pinned to the reviewed settings revision. Its reply
   // stays in this editor and never becomes the realtime tool's return value.
@@ -430,10 +504,15 @@
   // Unlike a guarded file switch, a restore or remote replacement changes
   // the source we indexed. Discard matches before locating across files.
   window.workspaceTools.sourceReplaced = path => {
+    plan.stop()
     source.invalidate(path)
     followUp = null
   }
   cm.on('change', (_,change) => {
+    if (plan.state && !['voice-edit','setValue'].includes(change.origin)) {
+      plan.stop()
+      message('源码已变动，已停止剩余步骤。')
+    }
     if (!['voice-edit','voice-undo','voice-redo'].includes(change.origin)) history.clear()
     // A guarded cross-file lookup itself triggers setValue. Its result is
     // rechecked against the entire loaded document before any selection.
@@ -479,6 +558,12 @@
     diff()
   }
   function discardProposal() {
+    if (plan.state) {
+      plan.stop()
+      const status = '已放弃本步和剩余计划，保留已应用的改动。'
+      message(status)
+      return {status}
+    }
     clearProposal()
     taskStatus = ''
     progress()
@@ -497,6 +582,8 @@
     }
     const value = replacement.value, {from, to} = pending
     if (!canApply(value)) return {error:'没有有效改动。'}
+    const token = plan.commit()
+    if (plan.state && !token) return stale
     const start = cm.indexFromPos(from)
     const before = pending.text, fromCodex = pending.fromCodex, deleting = pending.deleting, checked = pending.checked
     const reshare = pending.fromWriter || value !== pending.suggestion
@@ -510,9 +597,9 @@
     if (!reshare) {
       try { displayTarget(capture(cm, project, file, revision)) } catch { displayTarget(null) }
     }
-    if (spoken || deleting || checked) {
+    if (spoken || deleting || checked || token) {
       message('')
-      compileApplied()
+      compileApplied('已应用',token)
       return {status:'已应用，正在后台编译。无需再次编译。', selection:!!target}
     }
     message(target ? '已应用，可撤销。' : '已应用。继续改稿前，请重新指定选区。')
@@ -566,18 +653,26 @@
 
   // build() coalesces with the editor timer. Never hold up the model's tool
   // result or its next turn while TeX runs, even with auto-build switched off.
-  async function compileApplied(label = '已应用') {
+  async function compileApplied(label = '已应用', token) {
     const session = call, version = revision, speechId = call?.lastAudioId, epoch = taskEpoch
     buildStatus.hidden = false
     buildStatus.classList.remove('failed')
     buildStatus.textContent = label + ' · 正在编译，可继续说话'
     await build()
-    if (session !== call || version !== revision || !inProject()) return
+    if (session !== call || !inProject()) return
+    if (version !== revision) {
+      if (token) plan.built(token,false,false)
+      return
+    }
     const ok = compiled === version && $('errors').hidden
     buildStatus.classList.toggle('failed', !ok)
     buildStatus.textContent = ok ? label + ' · 编译成功 · ' + preview.numPages + ' 页' :
       label + ' · ' + ($('status').textContent || '编译未完成，请查看编辑器提示') +
         (history.can('undo',documentKey()) ? '。可说“撤销”或点撤销改稿。' : '')
+    if (token) {
+      plan.built(token, ok, epoch === taskEpoch && !muted && speechId === session.lastAudioId)
+      if (ok) return
+    }
     if (epoch !== taskEpoch || muted) return
     const issue = window.currentCompileIssues()[0]
     if (!ok && issue) {
@@ -678,6 +773,12 @@
     return result
   }
   const source = window.VoiceSource.create({
+    choosePlan:i => {
+      if (plan.state !== 'choice') return false
+      lastCommand = call?.lastAudioId || 0
+      plan.choose('第'+i+'个')
+      return true
+    },
     allowed:() => inProject() && !codex && !useDesktop && !pending && !writing &&
       !document.querySelector('dialog[open]'),
     resetTarget() {
@@ -784,8 +885,10 @@
       if (result.error) throw Error(result.error)
       pending.checked = true
       pending.fromWriter = !job.initial || attempts > 1
+      plan.verified(job.plan)
       taskStatus = '副本试编译通过，等待确认'
-      $('voiceReviewLabel').textContent = '核对修改 · 试编译通过'
+      const position = plan.status()
+      $('voiceReviewLabel').textContent = (position ? '第 '+position.step+' / '+position.total+' 步' : '核对修改') + ' · 试编译通过'
       const reason = selected.analysis?.replacement === candidate ? selected.analysis.reason : ''
       progress([file+' · 第 '+(selected.from.line+1)+' 行',reason,
         (attempts > 1 ? '已根据报错修正一次。' : '') + taskStatus].filter(Boolean).join('\n'))
@@ -799,6 +902,7 @@
         : '未生成通过验证的建议，原稿未改'
       progress(error.message || taskStatus,true)
       notifyMini(job.session,job.speechId,taskStatus)
+      if (job.plan) plan.pause(error.message || taskStatus)
     } finally {
       if (writing === job) cancelWriting()
     }
@@ -806,7 +910,7 @@
 
   async function paperTask(destination, instruction) {
     if (codex || pending || writing) return {error:'请先处理当前建议、取消后台任务或断开 Codex。'}
-    const same = /^(?:当前|共享|已共享的?)?(?:选区|选段|选中的内容|selection)$/i.test(destination)
+    const same = selectionName.test(destination)
     const intent = agent.intent(instruction)
     if (intent === 'delete') return same ? deleteTarget() : locate(destination,true)
     const requested = agent.issueNumber(instruction)
@@ -838,7 +942,7 @@
 
   function startCheck(instruction,initial) {
     if (muted || !call?.ready || writing || pending || !valid()) return stale
-    const job = writing = {checked:true, source:target, session:call, speechId:call.lastAudioId,
+    const job = writing = {checked:true, source:target, session:call, speechId:call.lastAudioId, plan:plan.checking(),
       writer, instruction, initial, retry:!!writer && $('voiceRetry').checked,
       id:handsFree ? ++serial : undefined, controller:new AbortController()}
     $('voiceWriting').hidden = false
@@ -1013,6 +1117,7 @@
   function interrupted() {
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
     // after the user changed direction. Keep already visible diffs for review.
+    if (['locating','checking','building','draft'].includes(plan.state)) plan.pause()
     cancelWriting()
     source.cancel()
     taskEpoch++
@@ -1125,6 +1230,7 @@
         else controls()
       },
       onInterrupt:interrupted,
+      toolScope:() => taskEpoch,
       onProgress:text => { if (call === session) message(text) },
       onTranscript:text => {
         if (call !== session) return
@@ -1134,6 +1240,9 @@
       },
       onTool:function handleTool(name, args, meta) {
         if (call !== session || !inProject() || document.querySelector('dialog[open]')) return stale
+        // A streaming call may have started before the user paused or
+        // corrected this step. Do not trial that draft on a different target.
+        if (meta?.scope !== undefined && meta.scope !== taskEpoch) return stale
         // MiniCPM may dispatch its next call before an async lookup resolves.
         // Only dependent operations wait. Playback, stop and status stay live.
         if (locating && ['read_selection','propose_edit','rewrite_selection'].includes(name)) {
@@ -1148,11 +1257,24 @@
         // Spend at most one sensitive command per utterance, including
         // rejected attempts. The provider cannot retry with different words.
         const sensitive = ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
-          'locate_source','propose_delete','history_edit','file_version','paper_task'].includes(name)
+          'locate_source','propose_delete','history_edit','file_version','paper_task','paper_plan','plan_control'].includes(name)
         if (sensitive && !takeSpeech(meta)) {
           const error = '未执行，请等提示出现后，单独再说一次指令。'
           message(error)
           return {error}
+        }
+        if (plan.state) {
+          const choosing = plan.state === 'choice' && name === 'locate_source' &&
+            typeof args.query === 'string' && ordinal.test(args.query.trim())
+          // Drafts are tool follow-ups and can arrive without fresh audio.
+          // They still require a local trial and an independent review turn.
+          const drafting = plan.state === 'draft' && name === 'propose_edit' && valid() && target.preflight &&
+            (!meta?.speechId || meta.speechId === session.lastAudioId)
+          const revising = plan.state === 'paused' && name === 'paper_task'
+          if (!choosing && !drafting && !revising && !['plan_control','review_edit','end_call','get_status','show_page',
+              'zoom_pdf','read_selection','compile','compile_and_show'].includes(name))
+            return {error:'正在执行计划。请先确认当前建议、继续或取消计划。'}
+          if (name === 'read_selection' && !['review','draft'].includes(plan.state)) return stale
         }
         // The model may send a second edit while the local history is still
         // loading, or after a failed lookup. Never offer it for confirmation.
@@ -1162,23 +1284,31 @@
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
           propose:text => !useDesktop && valid() && target.preflight && !pending
-            ? startCheck('按语音要求修改选区',text)
+            ? startCheck(plan.instruction || '按语音要求修改选区',text)
             : actions.propose(text, handsFree ? ++serial : undefined),
           status:useDesktop ? actions.status : () => ({...actions.status(), proposal_id:review?.id,
+            plan:plan.status(),
             task:taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
             review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
-          history:direction => restore(direction,true), task:paperTask, version:fileVersion,
+          history:direction => restore(direction,true), version:fileVersion,
+          task:(target,instruction) => {
+            if (!plan.state) return paperTask(target,instruction)
+            const item = {target,instruction}
+            return planTarget(item) ? plan.revise(item) : {error:'请明确本步的目标和修改要求。'}
+          },
+          plan:startPlan, control:plan.control,
           locate:(query, remove) => {
+            if (plan.state === 'choice') return plan.choose(query)
             const next = followUp
             if (!remove && next?.session === session && next.version === revision &&
-                next.epoch === taskEpoch && /^第?[1-8一二三四五六七八](?:个|项|处|条)$/.test(query))
+                next.epoch === taskEpoch && ordinal.test(query))
               return paperTask(query,next.instruction)
             return locate(query,remove)
           },
           review:reviewEdit, shareParagraph, endCall:() => session.stop()
         }, name, args, tools)
-        if (['locate_source','paper_task','propose_delete'].includes(name) && result?.then) {
+        if (['locate_source','paper_task','propose_delete','paper_plan','plan_control'].includes(name) && result?.then) {
           const scope = locating = {done:result, epoch:taskEpoch, speech:session.lastAudioId}
           const clear = () => { if (locating === scope) locating = null }
           result.then(clear,clear)
@@ -1197,6 +1327,7 @@
       },
       onEnd:error => {
         if (session !== call) return
+        plan.stop()
         taskEpoch++
         locating = null
         taskStatus = ''
@@ -1221,6 +1352,7 @@
   }
   $('voiceStop').onclick = () => call?.stop()
   $('voiceMute').onclick = () => {
+    plan.pause()
     source.cancel()
     taskEpoch++
     locating = null
@@ -1231,6 +1363,7 @@
     controls()
   }
   function interruptVoice() {
+    plan.pause()
     lastCommand = call?.lastAudioId || 0
     call?.interrupt()
   }
@@ -1255,6 +1388,7 @@
   }
   window.closeVoice = () => {
     if (panel.hidden) return
+    plan.stop()
     request++
     codex?.stop()
     source.invalidate()

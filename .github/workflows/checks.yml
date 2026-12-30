@@ -49,6 +49,7 @@ jobs:
           python tests/browser/project_history.py
           python tests/browser/voice_versions.py
           python tests/browser/voice_version_workflow.py
+          python tests/browser/voice_plan.py
           python tests/browser/ai_settings.py
           python tests/browser/voice.py
           python tests/browser/voice_loopback.py

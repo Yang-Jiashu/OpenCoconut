@@ -9,7 +9,7 @@ const source = readFileSync(join(__dirname, '../../frontend/js/minicpm.js'), 'ut
 const unit = btoa('a'.repeat(64000))
 const next = () => new Promise(resolve => setImmediate(resolve))
 
-function setup(t, overrides = {}) {
+function setup(t, overrides = {}, clock = Date) {
   const sent = [], played = [], progress = [], ended = [], timers = new Map()
   class Socket {
     readyState = 1
@@ -28,7 +28,7 @@ function setup(t, overrides = {}) {
   }
   const window = {CPMoCore,MiniAudio}
   vm.runInNewContext(source, {
-    window, WebSocket:Socket, URL, btoa,
+    window, WebSocket:Socket, URL, btoa, Date:clock,
     setTimeout(fn,ms) { timers.set(fn, ms); return fn },
     clearTimeout(id) { timers.delete(id) }
   })
@@ -340,4 +340,62 @@ test('a dropped onset in a stalled queue cannot reappear on a later silent frame
   receive('response.unit.committed', {input_id:'unit_001'})
   assert.equal(client.sentSpeechId, 0)
   assert.equal(client.lastAudioId, 1)
+})
+
+test('only paper plans get 12 seconds from the end of a long utterance', async t => {
+  let now = 1000
+  const markers = []
+  const {client, connect, receive} = setup(t, {
+    tools:[{name:'paper_plan'}, {name:'review_edit'}, {name:'plan_control'}],
+    onTool:(name,args,meta) => markers.push(meta.speechId)
+  }, {now:() => now})
+  await connect()
+  const done = (id, name = 'paper_plan') => receive('response.tool_call.done', {
+    tool_call_id:id, call:{name,arguments:{}}
+  })
+  client.audio.opts.onSpeech(true)
+  client.chunk(unit)
+  done('still-talking')
+  now += 25000
+  done('still-talking-long')
+  client.audio.opts.onSpeech(false)
+  done('plan')
+  done('confirm', 'review_edit')
+  done('continue', 'plan_control')
+  now += 12000
+  done('at-limit')
+  client.audio.opts.onSpeech(false) // Extra quiet events cannot extend the window.
+  now++
+  done('too-late')
+  assert.deepEqual(markers, [0,0,1,0,0,1,0])
+})
+
+test('a partial plan cannot borrow a new mic turn or an unsent or muted frame', async t => {
+  const markers = []
+  const {client, connect, receive} = setup(t, {
+    tools:[{name:'paper_plan'}, {name:'review_edit'}],
+    onTool:(name,args,meta) => markers.push([meta.speechId,meta.lastAudioId])
+  })
+  await connect()
+  const done = (id, name = 'paper_plan') => receive('response.tool_call.done', {
+    tool_call_id:id, call:{name,arguments:{}}
+  })
+  const speak = client.audio.opts.onSpeech
+  speak(true)
+  client.chunk(unit)
+  speak(false)
+  receive('response.tool_call.begin', {tool_call_id:'old-plan'})
+  receive('response.tool_call.begin', {tool_call_id:'old-confirm'})
+  speak(true)
+  client.chunk(unit)
+  speak(false)
+  done('before-ack')
+  receive('response.unit.committed', {input_id:'unit_001'})
+  done('old-plan')
+  done('old-confirm', 'review_edit') // Pinned to the old turn, rejected by takeSpeech.
+  done('current')
+  client.mute(true)
+  client.mute(false)
+  done('after-mute')
+  assert.deepEqual(markers, [[0,2],[0,2],[1,2],[2,2],[0,2]])
 })
