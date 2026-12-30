@@ -332,6 +332,8 @@ codex plugin add opencoconut@opencoconut-local
 - **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** 为实验性接入。按密钥的签发站点选择中国站（.cn）或[国际站（.ai）](https://platform.modelbest.ai/console/docs/api/o5_5)。切换站点需重新输入密钥，请确认有模型权限和可用额度。使用官方本地浏览器 WebSocket 鉴权，默认纯语音。需要看图时，通话前勾选「允许手动分享 PDF 单页」。确认后每秒发送同一张已选页面图像，停止共享后改为发送空白画面。静音时仍会发送静音数据，点「结束」断开。未使用摄像头。
 - **验证与录屏**　已在 Edge 中用 ModelBest 中国站的 MiniCPM-o 5.5 实测两页示例。说“确认”后，源码和正式 PDF 中的 x² 均变为 x³。按麦克风活动估算，从开口到新版 PDF 首页显示约 1.57 秒，从说完算约 1.28 秒。仅测了一次，耗时会随语音分帧、网络、模型负载和稿件而变化。HTTP 401 表示鉴权失败，请核对平台与密钥。安装 Playwright 1.60+ 和 Chromium 后，在仓库根目录执行 `python3 tools/record_minicpm.py --check` 可离线检查示例、编译及录屏，需已缓存示例宏包。运行 `python3 tools/record_minicpm.py --output demo.webm` 可在隔离示例里自行通话。工具在输入密钥后开始录制浏览器页面，收到真实改稿调用并确认应用后才导出无声 WebM。录制期间请勿打开私人材料。
 
+**想试试边听边改图？** [审稿人追问示例](../tools/demo/reviewer)包含三轮实测、分步提词和录制命令。用 `--scene reviewer --with-audio` 可以录下麦克风和助手声音，需要 FFmpeg。默认录屏保持静音。
+
 ## 常见问题
 
 **首次启动失败？** 检查 Python 版本和应用目录的写入权限。运行 `python3 -X utf8 run.py --setup-only` 可单独验证依赖，Windows 将 `python3` 换为 `py -3`。需要访问 npm 和 GitHub Releases，首次编译还要能下载 Tectonic 宏包。校验失败时请检查网络或代理，勿跳过校验。

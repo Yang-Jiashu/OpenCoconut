@@ -1,4 +1,4 @@
-"""Package the tracked application and a self-contained VS Code extension."""
+"""Package the tracked application, importable example and VS Code extension."""
 import argparse
 import hashlib
 import json
@@ -35,21 +35,27 @@ def package(dest, vsce, tag=None, *, marketplace=False):
         build_vsix(vsix, vsce, manifest, marketplace=True)
         return
     files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
+    build_zip(archive, ROOT, files, name + '/')
+    reviewer = dest / 'Reviewer.zip'
+    build_zip(reviewer, ROOT / 'tools/demo/reviewer', ('main.tex', 'latency.sty', 'samples.tex'))
+    build_vsix(vsix, vsce, manifest)
+    hashes = [hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name for f in (archive, vsix, reviewer)]
+    (dest/'SHA256SUMS').write_text('\n'.join(hashes)+'\n', encoding='ascii')
+
+
+def build_zip(archive, source, files, prefix=''):
     with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
         for rel in files:
             if not rel:
                 continue
-            path = ROOT / rel
+            path = source / rel
             if path.is_symlink() or not path.is_file():
                 raise ValueError('Unexpected release entry: ' + rel)
-            entry = zipfile.ZipInfo(name+'/'+rel)
+            entry = zipfile.ZipInfo(prefix + rel)
             entry.create_system = 3
             mode = 0o755 if rel.endswith(('.command','.sh')) else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             z.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-    build_vsix(vsix, vsce, manifest)
-    hashes = [hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name for f in (archive,vsix)]
-    (dest/'SHA256SUMS').write_text('\n'.join(hashes)+'\n', encoding='ascii')
 
 
 def build_vsix(vsix, vsce, manifest, *, marketplace=False):

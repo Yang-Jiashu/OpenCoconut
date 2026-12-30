@@ -1,10 +1,14 @@
-"""Check the two VSIX distributions without contacting a registry."""
+"""Check the release assets and both VSIX distributions without a registry."""
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from zipfile import ZipFile
 
+from backend import package, updates
 from tools import package_release
 
 
@@ -34,3 +38,39 @@ class ExtensionPackageTests(unittest.TestCase):
                 self.assertEqual(len(list(dest.glob('*.vsix'))), 1)
                 self.assertEqual((dest / 'SHA256SUMS').is_file(), not marketplace)
                 self.assertEqual(bool(list(dest.glob('*.zip'))), not marketplace)
+
+    @unittest.skipUnless((package_release.ROOT / '.git').exists(), 'requires a Git checkout')
+    def test_desktop_update_and_reviewer_import(self):
+        version = (package_release.ROOT / 'VERSION').read_text('ascii').strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp).resolve()
+            with patch.object(package_release, 'build_vsix', lambda path, *_: path.write_bytes(b'vsix')):
+                package_release.package(dest, 'vsce', tag='v' + version)
+            desktop = dest / f'OpenCoconut-{version}.zip'
+            reviewer = dest / 'Reviewer.zip'
+            sums = (dest / 'SHA256SUMS').read_bytes()
+            files = [desktop, dest / f'opencoconut-{version}.vsix', reviewer]
+            hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+            self.assertCountEqual(sums.decode('ascii').splitlines(),
+                                  [digest + '  ' + name for name, digest in hashes.items()])
+            url = f'https://github.com/{updates.REPO}/releases/download/v{version}/{desktop.name}'
+            quota = HTTPError(updates.API, 403, 'quota', {}, None)
+            with patch.object(updates, 'fetch', side_effect=[quota, sums]):
+                self.assertEqual(updates.latest(), (version, url, hashes[desktop.name]))
+            app = dest / 'app'
+            self.assertLessEqual(desktop.stat().st_size, updates.LIMIT)
+            updates.unpack(desktop.read_bytes(), app, version)
+            for rel in ('.agents/plugins/marketplace.json', 'plugins/opencoconut/.codex-plugin/plugin.json',
+                        'plugins/opencoconut/.mcp.json', 'plugins/opencoconut/server.py'):
+                self.assertTrue((app / rel).is_file(), rel)
+
+            names = ('main.tex', 'latency.sty', 'samples.tex')
+            with ZipFile(reviewer) as archive:
+                self.assertCountEqual(archive.namelist(), names)
+            with patch.object(package, 'projects_dir', return_value=dest / 'projects'), \
+                    patch.dict(package._import_roots), reviewer.open('rb') as stream:
+                main = package.import_zip(reviewer.name, stream, reviewer.stat().st_size)
+            self.assertEqual(main.name, 'main.tex')
+            source = package_release.ROOT / 'tools/demo/reviewer'
+            for name in names:
+                self.assertEqual((main.parent / name).read_bytes(), (source / name).read_bytes())

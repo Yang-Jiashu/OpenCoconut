@@ -1,49 +1,65 @@
 <h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
-<p align="center"><strong>Write LaTeX locally and watch the PDF update as you edit.</strong> No account or subscription required.</p>
+<p align="center"><strong>Full-Duplex Vibe Coding for LaTeX</strong><br>
+Write locally. Interrupt the assistant, review the diff and say “Confirm”. Keep talking while the PDF builds.</p>
 
 <p align="center">
-  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut"><strong>VS Code extension</strong></a> ·
-  <a href="docs/guide.en.md#codex-plugin"><strong>Codex plugin</strong></a> ·
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>Download desktop</strong></a> ·
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip">Sample paper</a> ·
+  <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut">VS Code</a> ·
+  <a href="plugins/opencoconut">Codex plugin</a> ·
   <a href="docs/guide.en.md">User guide</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/waves.png">
-  <img src="docs/waves.gif" width="100%" alt="OpenCoconut recording. Changing the frequency on line 4 from 2 to 5 to 3 updates the title, equation and plot in the PDF.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/reviewer.png">
+  <img src="docs/reviewer.gif" width="100%" alt="Lowering the threshold from 1.5 to 1 second turns 9 bars red instead of 2 after approval. Page two retains all 21 measurements.">
 </picture>
 
-<p align="center">Change one digit on line 4 to update the title, equation and plot. <a href="tools/demo/waves">View the example</a></p>
+<p align="center">Simulated voice and model, real LaTeX build. Edited for length. See timings below. <a href="tools/demo/reviewer#english">Reproduce it</a></p>
 
-## Open your first paper
+## Try interrupting the assistant
 
-Install [Python 3.9+](https://www.python.org/downloads/), then download and extract [`OpenCoconut-*.zip`](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest). The first launch and new TeX packages need internet access. The editor interface is in Simplified Chinese.
+Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip) onto the home screen. Select the lines between the two `VOICE` comments in `main.tex` and [start a voice call](docs/guide.en.md#voice-editing).
+
+> “The median is 959 ms. Can we say updates consistently take less than a second?”<br>
+> Interrupt the reply with “Wait. Lower the threshold to one second. Mark slower updates in red. Keep the median, add P95 and the count over one second, then rewrite the conclusion.”
+
+Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. After confirming, say **“Show page two”** to check the raw data. Nine of the 21 updates took more than a second.
+
+## Run locally
+
+Install [Python 3.9+](https://www.python.org/downloads/) and extract the [OpenCoconut desktop ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest). First launch and new TeX packages require internet access. The interface is in Simplified Chinese.
 
 | macOS | Windows x64 | Linux |
 | :---: | :---: | :---: |
 | Double-click `启动.command` | Double-click `start.bat` | Run `sh start.sh` |
 
-Drag an **Overleaf source ZIP** onto the home screen to work on a local copy. Starting a new paper? Browse [official templates and calls for papers for ICCV, CVPR and more](docs/guide.en.md#conference-templates).
+- **Local editing** — Import an Overleaf source ZIP. Edits save and compile automatically. Double-click the PDF to jump to the source or type `\cite{` to find references. No AI account required.
+- **Full-duplex voice** — Configure MiniCPM-o or OpenAI Realtime in the desktop editor. Microphone audio and shared content go to the selected service. Charges may apply.
+- **Plugins** — [VS Code](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) refreshes a side-by-side PDF on save. [Codex](plugins/opencoconut#english) can propose edits, compile and navigate pages in an authorized editor.
 
-**Using VS Code?** Install the [extension](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut), open your main `.tex` file and press **⌘⌥Enter** or **Ctrl+Alt+Enter**. The side-by-side PDF refreshes on save.
+## How soon does a source edit reach the PDF?
 
-## How soon can I see the updated PDF?
-
-| Automatic build after accepting an edit | Median time to the new PDF’s first page |
+| Document | Median time to display the updated first page |
 | --- | ---: |
 | [20-page test document](tools/benchmark.tex) | **389 ms** |
-| 26-page demo based on the Gemma 3 technical report | **959 ms** |
+| 26-page adaptation of the Gemma 3 technical report | **959 ms** |
 
-We measured 21 edits per document on an Apple M5 with cached packages. Timings include saving, a full build and rendering the first page. They exclude import and the first build. [Tested revision](https://github.com/Yang-Jiashu/OpenCoconut/commit/c801eef531d5aa25431d5a5560478b25ad19753b) · [Method](docs/guide.en.md#repeated-body-edits) · [Raw data](docs/benchmarks/edit-latency.csv)
+Each document ran through 21 warm edits on an Apple M5. Timing starts at a simulated source edit and includes saving, a full build and painting the first page. It excludes speech, model inference, import and the initial build. [Revision](https://github.com/Yang-Jiashu/OpenCoconut/commit/c801eef531d5aa25431d5a5560478b25ad19753b) · [Method](docs/guide.en.md#repeated-body-edits) · [Raw data](docs/benchmarks/edit-latency.csv)
 
-## Three things to try
+<details>
+<summary>Watch a local edit update the title, equation and waveform</summary>
 
-- **Jump to the source.** Double-click the PDF to return to the corresponding line. If a build fails, the last good PDF stays visible.
-- **Find a citation.** Type `\cite{` to search references or `\ref{` to find figures and equations. You can also [connect Zotero](docs/guide.en.md#zotero-desktop).
-- **Edit by voice.** Select a passage and say “Cut this by a third. Keep the equations and citations.” Review the diff and say “Confirm” to apply it. Keep talking while LaTeX builds. [Built-in duplex voice](docs/guide.en.md#voice-editing) requires a model service that may charge for usage.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/waves.png">
+  <img src="docs/waves.gif" width="100%" alt="Changing the frequency on line 4 updates the title, equation and waveform.">
+</picture>
 
-[Launch help](docs/guide.en.md#quick-start) · [Version history](docs/guide.en.md#history-and-reviews) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o notices](third_party/cpmo/README.md)
+[Waveform example](tools/demo/waves)
+</details>
+
+[Conference templates](docs/guide.en.md#conference-templates) · [History and reviews](docs/guide.en.md#history-and-reviews) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o notices](third_party/cpmo/README.md)
 
 OpenCoconut is an independent project with no affiliation to Overleaf.

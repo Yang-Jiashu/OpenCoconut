@@ -1,49 +1,65 @@
 <h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
-<p align="center"><strong>在本地写 LaTeX，边改边看 PDF。</strong>无需注册或订阅。</p>
+<p align="center"><strong>Full-Duplex Vibe Coding for LaTeX</strong><br>
+在本地写论文，随时打断 AI 改要求。核对差异后说“确认”，PDF 在后台更新，讨论可以继续。</p>
 
 <p align="center">
-  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>下载正式版</strong></a> ·
-  <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut"><strong>VS Code 插件</strong></a> ·
-  <a href="docs/guide.md#codex-插件"><strong>Codex 插件</strong></a> ·
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>下载桌面版</strong></a> ·
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip">下载示例论文</a> ·
+  <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut">VS Code</a> ·
+  <a href="plugins/opencoconut">Codex 插件</a> ·
   <a href="docs/guide.md">使用指南</a> ·
   <a href="README.en.md">English</a>
 </p>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/waves.png">
-  <img src="docs/waves.gif" width="100%" alt="OpenCoconut 实录。把第 4 行的频率从 2 改为 5，再改为 3，右侧 PDF 自动更新标题、公式和波形。">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/reviewer.png">
+  <img src="docs/reviewer.gif" width="100%" alt="把参考线从 1.5 秒降到 1 秒。核对源码差异并确认后，PDF 中的红柱从 2 根变为 9 根，第二页保留全部 21 条记录。">
 </picture>
 
-<p align="center">改第 4 行的一个数字，标题、公式和波形一起更新。<a href="tools/demo/waves">查看示例源码</a></p>
+<p align="center">语音与模型为模拟，PDF 由编辑器实际编译。动图已剪辑，耗时见下表。<a href="tools/demo/reviewer">查看示例和复现方法</a></p>
 
-## 打开第一篇论文
+## 试着打断 AI
 
-安装 [Python 3.9+](https://www.python.org/downloads/)，下载并解压 [`OpenCoconut-*.zip`](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)。首次启动和下载新宏包需要联网。
+把 [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip) 拖到主页，选中 `main.tex` 两条 `VOICE` 注释之间的内容，打开[语音](docs/guide.md#语音改稿)。
+
+> “中位数是 959 毫秒，能写稳定秒开吗？”<br>
+> 趁助手还在解释，插一句“等一下，把参考线降到一秒，超过的标红。保留中位数，补上 P95 和超线次数，再改写结论。”
+
+看完差异，单独说 **“确认”** 或 **“放弃”**。确认后说 **“翻到第二页”**，核对原始数据。图里有 9 次超过一秒，单看中位数就漏掉了这一点。
+
+## 在本地运行
+
+安装 [Python 3.9+](https://www.python.org/downloads/)，下载并解压 [OpenCoconut 桌面版 ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)。首次启动和获取新宏包需要联网。
 
 | macOS | Windows x64 | Linux |
 | :---: | :---: | :---: |
 | 双击 `启动.command` | 双击 `start.bat` | 运行 `sh start.sh` |
 
-把 Overleaf 导出的**源码 ZIP** 拖到主页，继续写本地副本。编辑器自动保存并编译。新开一篇？先看 [ICCV、CVPR 等会议的模板与征稿通知](docs/guide.md#顶会模板与-cfp)。
+- **本地编辑**　导入 Overleaf 源码 ZIP，自动保存和编译。双击 PDF 跳回源码，输入 `\cite{` 搜文献。无需 AI 账号。
+- **全双工语音**　在桌面版配置 MiniCPM-o 或 OpenAI Realtime。麦克风音频与共享内容会发往所选服务，可能产生费用。
+- **插件**　[VS Code](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) 保存后刷新并排预览。[Codex](plugins/opencoconut) 可在已授权的编辑器中提议修改、编译和翻页。
 
-**VS Code** 用户可单独安装[插件](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut)，打开主 `.tex` 文件，按 **⌘⌥Enter** 或 **Ctrl+Alt+Enter** 并排预览。以后保存就会刷新。
+## 写入源码后，多久能看到 PDF？
 
-## 改完多久能看到新版 PDF？
-
-| 确认修改后自动编译 | 新 PDF 首页显示耗时（中位数） |
+| 测试文档 | 新版 PDF 首页显示耗时中位数 |
 | --- | ---: |
 | [20 页测试稿](tools/benchmark.tex) | **389 ms** |
-| 26 页 Gemma 3 技术报告演示稿 | **959 ms** |
+| 26 页 Gemma 3 技术报告改编稿 | **959 ms** |
 
-在 Apple M5 上预热后各测 21 次，含保存、完整编译和首页绘制，不含导入和首次编译。[测试版本](https://github.com/Yang-Jiashu/OpenCoconut/commit/c801eef531d5aa25431d5a5560478b25ad19753b) · [复测方法](docs/guide.md#连续修改正文) · [逐次数据](docs/benchmarks/edit-latency.csv)
+Apple M5 预热后各测 21 次。从模拟写入到新版首页显示，含保存、完整编译和绘制，不含语音、模型响应、导入或首次编译。[测试版本](https://github.com/Yang-Jiashu/OpenCoconut/commit/c801eef531d5aa25431d5a5560478b25ad19753b) · [复测方法](docs/guide.md#连续修改正文) · [逐次数据](docs/benchmarks/edit-latency.csv)
 
-## 写论文时的三个快捷操作
+<details>
+<summary>看一次本地编辑实录 · 改一个数字，标题、公式和波形同步更新</summary>
 
-- **跳回源码**　双击 PDF 就能定位到对应行。编译出错时，上一版 PDF 仍留在右侧。
-- **补全引用**　输入 `\cite{` 搜文献，输入 `\ref{` 找图表和公式。也能[连接 Zotero](docs/guide.md#zotero-和-github)。
-- **语音改稿**　选中一段，说“缩短三分之一，保留公式和引用”。看完差异说“确认”，立即写入并后台编译，期间可继续说话。[内置双工需配置模型](docs/guide.md#语音改稿)，服务商可能收费。
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/waves.png">
+  <img src="docs/waves.gif" width="100%" alt="修改第 4 行的频率，标题、公式和波形随 PDF 刷新。">
+</picture>
 
-[启动帮助](docs/guide.md#快速启动) · [历史与回滚](docs/guide.md#历史批注与协作) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o 组件许可](third_party/cpmo/README.md)
+[波形示例源码](tools/demo/waves)
+</details>
+
+[顶会模板与征稿通知](docs/guide.md#顶会模板与-cfp) · [历史与回滚](docs/guide.md#历史批注与协作) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o 组件许可](third_party/cpmo/README.md)
 
 OpenCoconut 是独立项目，与 Overleaf 无隶属关系。

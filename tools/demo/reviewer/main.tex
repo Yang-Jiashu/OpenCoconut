@@ -1,0 +1,33 @@
+\documentclass[11pt]{article}
+\usepackage{latency}
+\input{samples.tex}
+
+\begin{document}
+\ReportTitle{How fast is a PDF update?}{01}
+
+% BEGIN VOICE
+% 26-page report, 21 edits. Median 959 ms, P95 1526 ms.
+% Plot limit in ms. Red bars exceed it.
+% \Tail = P95. Share over limit = \LateCount/21.
+\LatencyPlot{1500}
+\Metrics{Median}{\Median\,ms}
+        {Fastest}{\Fastest\,ms}
+        {Slowest}{\Slowest\,ms}
+\Finding{The median update took \Median\,ms
+across three runs of seven consecutive edits each.}
+% END VOICE
+
+\newpage
+\ReportTitle{What did we measure?}{02}
+\MeasurementTable
+
+\section*{Reading the tail}
+Sort the 21 durations from shortest to longest.
+For the nearest-rank 95th percentile, take
+the 20th value in this ordered list.
+\[
+  Q_{0.95}=t_{(\lceil 0.95 \times 21\rceil)}
+          = t_{(20)} = \Tail\,\mathrm{ms}
+\]
+\MeasurementNotes
+\end{document}
