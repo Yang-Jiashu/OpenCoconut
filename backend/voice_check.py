@@ -1,0 +1,227 @@
+"""Offline TeX validation of a proposed edit. No writes to the live build."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+
+from . import compiler, history, jobs, tex_compat, workspace
+
+_SLOT = threading.Lock()
+_REGISTRY = threading.Lock()
+_active = {}
+_ID = re.compile(r'[A-Za-z0-9._-]{1,128}')
+_SECONDS = 30
+_MAX_BYTES = 96 * 1024 * 1024
+_MAX_ITEMS = 4096
+_CHANGED = '项目已变化，请重新定位并检查建议。'
+_UNAVAILABLE = '本地试编译不可用，请检查编译器和已缓存的宏包。'
+_TOO_LARGE = '项目超过本地试编译的大小或文件数限制。'
+_LOCATION = re.compile(r'^\s*error:\s*([^:\x00-\x1f]{1,2048}):\s*(\d{1,8}):\s*(.+)$', re.I)
+_CATEGORIES = (
+    'Undefined control sequence', 'Missing $ inserted', 'Missing } inserted',
+    'Missing { inserted', 'Extra }', 'Runaway argument', 'Missing number',
+    'Double subscript', 'Double superscript', 'Misplaced alignment tab character',
+    'Missing \\begin{document}', 'No \\title given', 'Too many }',
+)
+
+
+def _issue(raw, files, target):
+    """Return a fixed error category only. Compiler messages may contain source."""
+    text = re.sub(r'\x1b\[[0-9;]*m', '', raw.decode('utf8', 'replace'))
+    result = dict(ok=False, issue=dict(line=0, message='TeX compilation failed'), sameFile=False)
+    for row in text.splitlines():
+        match = _LOCATION.match(row)
+        if not match or not int(match[2]):
+            continue
+        parts = match[1].replace('\\', '/').split('/')
+        if any(p in ('', '..') for p in parts):
+            continue
+        name = '/'.join(p for p in parts if p != '.')
+        if name not in files:
+            name += '.tex'
+        if name not in files:
+            return result
+        message = match[3].removeprefix('LaTeX Error: ').strip()
+        category = next((key for key in _CATEGORIES if message.lower().startswith(key.lower())), None)
+        if re.search(r'\bended by\s+\\end\s*\{', message, re.I):
+            category = '环境闭合不匹配'
+        if not category and re.search(r'\bfile\b.+\bnot found\b', message, re.I):
+            category = 'File not found'
+        result.update(sameFile=name == target)
+        result['issue']['line'] = int(match[2])
+        if category:
+            result['issue']['message'] = category
+        break
+    return result
+
+
+def _remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise ValueError('试编译超时，建议未写入。')
+    return seconds
+
+
+def _snapshot(root, deadline, job):
+    files, stack = {}, [root]
+    count = total = 0
+    while stack:
+        folder = stack.pop()
+        if folder.resolve() != folder or workspace.is_link(folder):
+            raise ValueError('试编译不支持链接目录。')
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                job.check()
+                _remaining(deadline)
+                count += 1
+                if count > _MAX_ITEMS:
+                    raise ValueError(_TOO_LARGE)
+                # Do not copy version history, trash or configuration.
+                if entry.name.startswith('.'):
+                    continue
+                path = Path(entry.path)
+                info = entry.stat(follow_symlinks=False)
+                if getattr(info, 'st_reparse_tag', 0) or workspace._bad_name(entry.name):
+                    raise ValueError('试编译只支持项目内的普通文件。')
+                if stat.S_ISDIR(info.st_mode):
+                    stack.append(path)
+                    continue
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError('试编译不支持链接或特殊文件。')
+                total += info.st_size
+                if total > _MAX_BYTES:
+                    raise ValueError(_TOO_LARGE)
+                files[path.relative_to(root).as_posix()] = (
+                    info.st_size, info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+    return files
+
+
+def _read(path, limit):
+    # Reuse the editor's checked, non-following file reader. Its internal
+    # history errors don't apply to this disposable build.
+    try:
+        return history._read(path, limit)
+    except (ValueError, OSError):
+        raise ValueError(_CHANGED) from None
+
+
+def _verify(target, old):
+    raw = _read(target, workspace.MAX_TEXT)
+    if raw.replace(b'\r\n', b'\n').replace(b'\r', b'\n') != old:
+        raise ValueError(_CHANGED)
+
+
+def _trial(main, target, text, files, work, deadline, job, strict):
+    source, out = work / 'source', work / 'out'
+    source.mkdir()
+    out.mkdir()
+    for name, stamp in files.items():
+        job.check()
+        _remaining(deadline)
+        dest = source / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Never symlink, hardlink or copy executable permissions into the trial.
+        data = text if name == target else _read(main.parent / name, stamp[0])
+        dest.write_bytes(data)
+    if not strict:
+        overlay, _ = tex_compat.prepare(source / main.name, {str(source / n) for n in files})
+        for name, data in overlay.items():
+            (source / name).write_bytes(data)
+
+    args = [str(compiler._ENGINE), '--untrusted', '--only-cached', '--color', 'never',
+            *compiler._hidden(main, {}), '-o', str(out), '--', main.name]
+    # Use no shell and do not search for helpers in the project or user PATH.
+    env = dict(os.environ, PATH=str(work / 'no-helpers'), NoDefaultCurrentDirectoryInExePath='1')
+    with tempfile.TemporaryFile(dir=work) as log:
+        run = job.run(args, cwd=source, timeout=_remaining(deadline), env=env,
+                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if not run.returncode and compiler._complete(out / main.with_suffix('.pdf').name):
+            return dict(ok=True)
+        log.seek(max(0, log.tell() - 16384))
+        raw = log.read(16384)
+        if run.returncode < 0 or any(token in raw.lower() for token in (
+                b'not in the cache', b'not cached', b'bundle is not available',
+                b'could not open the default bundle', b'unexpected argument')):
+            raise ValueError(_UNAVAILABLE)
+        return _issue(raw, files, target)
+
+
+def _identity(main, data, required=False):
+    if not isinstance(data, dict) or not isinstance(main, Path):
+        raise ValueError('无效的试编译请求。')
+    client, trial = data.get('client'), data.get('trial')
+    for token in (client, trial):
+        if token is None and not required and trial is None:
+            continue
+        if not isinstance(token, str) or not _ID.fullmatch(token):
+            raise ValueError('无效的试编译标识。')
+    return (main, client, trial) if trial else None
+
+
+def cancel(main: Path, data: dict):
+    """An interrupted turn must never cancel a newer trial or the full build."""
+    key = _identity(main, data, required=True)
+    with _REGISTRY:
+        job = _active.get(key)
+        return dict(cancelled=bool(job and job.cancel()))
+
+
+@contextmanager
+def _registered(main, key):
+    # Anonymous in the compiler queue so normal saves still invalidate the
+    # job, but a trial can never supersede a build with the same client id.
+    with jobs.register(main) as job:
+        if key:
+            with _REGISTRY:
+                _active[key] = job
+        try:
+            yield job
+        finally:
+            if key:
+                with _REGISTRY:
+                    _active.pop(key, None)
+        job.check()
+
+
+def check(main: Path, data: dict):
+    """Validate one CodeMirror LF snapshot without authorizing any write."""
+    key = _identity(main, data)
+    name = data.get('file')
+    if not _SLOT.acquire(blocking=False):
+        raise ValueError('正在检查另一份建议，请稍后再试。')
+    try:
+        deadline = time.monotonic() + _SECONDS
+        with _registered(main, key) as job, tempfile.TemporaryDirectory() as temp:
+            workspace.location(main, main.name)
+            target = workspace.location(main, name)
+            if any(p.suffix.lower() not in ('.tex', '.ltx') for p in (target, main)):
+                raise ValueError('仅支持 TeX 源文件。')
+            for value in (data.get('old'), data.get('text')):
+                if (not isinstance(value, str) or '\0' in value or '\r' in value
+                        or len(value.encode('utf8')) > workspace.MAX_TEXT):
+                    raise ValueError('请提供 8 MiB 以内的 LF 文本。')
+            old, text = data['old'].encode('utf8'), data['text'].encode('utf8')
+            files = _snapshot(main.parent, deadline, job)
+            if main.name not in files or name not in files:
+                raise ValueError(_CHANGED)
+            if len(text) + sum(meta[0] for key, meta in files.items() if key != name) > _MAX_BYTES:
+                raise ValueError(_TOO_LARGE)
+            _verify(target, old)
+            result = _trial(main, name, text, files, Path(temp).resolve(), deadline,
+                            job, data.get('strict') is True)
+            _verify(target, old)
+            if files != _snapshot(main.parent, deadline, job):
+                raise ValueError(_CHANGED)
+            job.check()
+            return result
+    except subprocess.TimeoutExpired:
+        raise ValueError('试编译超时，建议未写入。') from None
+    except (OSError, RuntimeError, UnicodeError):
+        raise ValueError(_UNAVAILABLE) from None
+    finally:
+        _SLOT.release()

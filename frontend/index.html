@@ -174,10 +174,12 @@
         <label><input id="voiceConfirm" type="checkbox" autocomplete="off" checked> 说“确认”后应用并编译</label>
         <small>可单独说“回退”或“重做”，无需再次确认。嘈杂环境可关闭，改用按钮。</small>
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
-        <small>可切换 .tex 文件。只共享定位到的选段。关闭时仅在本机定位，改稿前需手动共享。</small>
+        <small>可定位文件、公式和编译错误。只共享命中选段与错误类别，关闭时需手动共享新选区。</small>
       </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
       <small id="voiceWriterInfo" hidden></small>
+      <label id="voiceRetryChoice" hidden><input id="voiceRetry" type="checkbox" autocomplete="off"> 试编译失败时让文字助手再修一次</label>
+      <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
     </div>
     <div id="voiceConnected" hidden></div>
     <div id="voiceRecovery" class="row" hidden>
@@ -186,6 +188,7 @@
       <small>仅限语音改稿</small>
     </div>
     <div id="voiceBuild" role="status" hidden></div>
+    <div id="voiceWork" role="status" hidden></div>
     <div id="voiceWriting" hidden>
       <div class="row"><strong role="status">正在改稿，可继续说话</strong><i></i><button id="voiceCancelWrite">取消改稿</button></div>
       <div id="voiceTask"></div>
@@ -196,7 +199,7 @@
       <pre id="voiceExcerpt" dir="auto"></pre>
       <div class="row"><button id="voiceShare">使用当前选区或光标</button><button id="voiceInspect" hidden>预览待分享的 PDF 页</button></div>
       <form id="voiceFind" autocomplete="off">
-        <input type="search" id="voiceQuery" maxlength="120" placeholder="标题定义、摘要、关键词…" aria-label="在本地定位论文源码" required>
+        <input type="search" id="voiceQuery" maxlength="120" placeholder="公式标签、文件名、编译报错…" aria-label="在本地定位论文源码" required>
         <button type="submit">定位</button>
       </form>
       <div id="voiceMatches" hidden></div>
@@ -230,7 +233,8 @@
       <p>“打断语音回答，翻回第 1 页。”</p>
     </div>
     <div id="voiceExamples"><b>试着说</b>
-      <p>“把选中这段缩短三分之一，保留引用。”</p>
+      <p>“修复第一个编译错误。”</p>
+      <p>“把第二个公式里的平方改成立方。”</p>
       <p>“定位论文标题定义。” “删除选区。”</p>
       <p>“撤销上一步。” “重做。”</p>
       <p>“编译一下，翻到 PDF 第三页。”</p>
@@ -421,7 +425,8 @@
 <script src="integrations.js"></script><script src="workspace.js"></script>
 <script src="cpmo-core.js"></script><script src="mini-audio.js"></script><script src="minicpm.js"></script>
 <script src="desktop-bridge.js"></script>
-<script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-source.js"></script>
+<script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-targets.js"></script>
+<script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice.js"></script>
 <script src="updates.js"></script>
 </body></html>

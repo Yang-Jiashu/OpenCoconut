@@ -20,6 +20,7 @@ TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
        'history', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
+       'voice-repair', 'voice-targets', 'voice-agent',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
@@ -134,6 +135,11 @@ def action(data, displayed=None):
     if op == 'desktopBridge' and data.get('command') == 'config':
         return desktop_bridge.config()
     main = projects[data['id']]
+    if op in ('voiceCheck', 'cancelVoiceCheck'):
+        from . import voice_check
+        if op == 'cancelVoiceCheck':
+            return voice_check.cancel(main, data)
+        return voice_check.check(main, data)
     if op == 'desktopBridge':
         return desktop_bridge.editor(STATE, int(host.split(':')[1]), data)
     if op == 'integration':

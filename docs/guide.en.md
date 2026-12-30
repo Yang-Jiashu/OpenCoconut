@@ -323,6 +323,18 @@ Lookup does not expand TeX macros. It scans up to 96 `.tex` or `.ltx` files, wit
 
 **Check voice confirmation.** Run `python3 tests/browser/voice_review.py`. It uses synthetic audio and simulated model calls, builds the document and verifies the formula in the PDF. The printed duration covers local tool receipt through applying the edit and replying. It excludes speech recognition, inference, network and compilation.
 
+### Locate, edit and test a voice change
+
+In built-in CPM-o or OpenAI Realtime, enable **允许语音定位并共享本项目的选段** for project lookup before the call. For complex edits, enable **本次通话用文字助手后台改稿** and check the displayed model and endpoint. Leave cross-file sharing off to work only with the selection you shared.
+
+Try “打开 methods.tex” (open only), “把第二个公式里的平方改成立方” (change the square in the second display to a cube) or “修复第一个编译错误” (fix the first compiler error). Display order counts blocks in the current file. PDF numbers can differ. Use a label such as eq:power across files. If several candidates match, say “定位第二个” to continue with the second.
+
+When the voice model calls paper_task, the editor locates the target, tries a local correction or requests a draft, and checks it in a private project copy. Review the change before saying “确认” to apply and rebuild, or “撤销” to undo. Dictation, deletion previews and quick prose rewrites use separate tools. The voice model can mishear the request or miss the tool call. A successful build cannot verify your scientific claims.
+
+**试编译失败时让文字助手再修一次** is off by default. If enabled and the trial error points inside the proposed change, the editor can send one more request to the same writer with the original selection, instruction, failed suggestion, error category and relative line. This may cost extra. Full logs and neighboring text stay local. Failed trials leave the paper unchanged. Interrupt to cancel unfinished work.
+
+Trials use cached packages and allow 96 MiB, 4,096 entries and 30 seconds. Run a normal build first to populate the package cache. For offline checks, run `python3 tests/browser/voice_agent.py` and `python3 tests/browser/voice_tasks.py` with Playwright and Tectonic. These simulate model calls and verify real PDF output.
+
 ### Keep talking while the text assistant edits
 
 Select a passage and open the voice panel. With built-in CPM-o or OpenAI Realtime, you can enable **本次通话用文字助手后台改稿** before starting a call. Check the displayed text model and endpoint. This option starts off for each call. Configure the text assistant under **模型设置**.

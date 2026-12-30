@@ -66,14 +66,14 @@ async function api(op, args = {}, upload = null, signal = undefined) {
   return data.value
 }
 
-function status(text, error = '') {
+function status(text, error = '', compileFailure = false) {
   $('status').title = ''
   $('status').className = ''
   $('status').textContent = text
   $('status').style.color = error ? '#ac422e' : '#08775e'
   $('errors').hidden = !error
   $('errors').textContent = error
-  window.renderDiagnostics?.(error)
+  window.renderDiagnostics?.(error, compileFailure)
 }
 
 async function save() {
@@ -259,7 +259,7 @@ async function runBuild(job, resume, refresh) {
       preview.instant?.clear()
       preview.clearProof()
       if (project.strict) profileNotes()
-      status(preview.numPages || compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message)
+      status(preview.numPages || compiled >= 0 ? '失败 · 保留上次 PDF' : '编译失败', e.message, !job.rendering)
     }
   } finally {
     clearTimeout(job.timer)

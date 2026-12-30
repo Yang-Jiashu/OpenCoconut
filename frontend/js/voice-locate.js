@@ -196,7 +196,7 @@
     if (!kind && !hits.some(h => h.score >= 95) && !q.startsWith('\\')) {
       // Literal keyword lookup, never interpret a model-supplied regex.
       const structures = hits.slice(0,100)
-      const literal = q.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/ /g, '[\\s~]+')
+      const literal = q.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&').replace(/ /g, '[\\s~]+')
       const re = new RegExp(literal, 'giu')
       let m
       while (hits.length < 100 && (m = re.exec(text))) {

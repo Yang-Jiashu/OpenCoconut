@@ -8,7 +8,7 @@ from voice_recovery import CONTROLLED, PDF_TEXT, commands, local_editor
 from voice_review import speech
 
 
-def start(page, url, *, share=False):
+def start(page, url, *, share=False, configure_writer=None):
     page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(url + '/') else r.abort())
     page.add_init_script(CONTROLLED)
     page.goto(url)
@@ -23,6 +23,8 @@ def start(page, url, *, share=False):
     page.click('#voiceSave')
     if share:
         page.check('#voiceParagraphs')
+    if configure_writer is not None:
+        configure_writer(page)
     page.click('#voiceStart')
     page.wait_for_function('() => mockMini.events.length')
     page.evaluate("() => {mockMini.ready = true; mockMini.receive({type:'session.created'})}")

@@ -75,6 +75,14 @@ class Job:
                 with suppress(OSError):
                     self._process.kill()
 
+    def cancel(self):
+        """Stop only this registered job, at most once."""
+        with _lock:
+            if self not in _active or self._cancelled.is_set():
+                return False
+            self._cancel()
+            return True
+
     def check(self):
         if self._cancelled.is_set():
             raise Cancelled('已有更新的修改或编译请求，本次编译已取消。')

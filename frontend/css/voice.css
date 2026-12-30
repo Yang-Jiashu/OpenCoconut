@@ -35,8 +35,10 @@ body.is-editor.voice-open {
 #voiceNotice small { display:block; margin-top:6px; color:var(--muted) }
 #voicePrompt,#voiceBuild { color:var(--accent); font-weight:550; line-height:1.55 }
 #voicePrompt { margin-top:6px }
-#voiceBuild { padding:8px 12px; border-radius:9px; background:#e3f7ef }
+#voiceBuild { padding:8px 12px; border-radius:9px; background:#e3f7ef; white-space:pre-line }
 #voiceBuild.failed { color:#953925; background:#fff0eb }
+#voiceWork { padding:9px 12px; line-height:1.55; background:#e6f2fa; color:#214c66; border-radius:9px; white-space:pre-line }
+#voiceWork.failed { background:#fff0eb; color:#953925 }
 #voiceWriting { padding:10px 12px; background:#e3f7ef; color:#096249; border-radius:10px }
 #voiceWriting .row { flex-wrap:wrap; gap:4px }
 #voiceTask { margin-top:6px; max-height:5em; overflow:auto }

@@ -6,18 +6,21 @@
   panel.hidden = true
   panel.setAttribute('aria-label', '编译错误定位')
   log.before(panel)
-  let generation = 0, marks = []
+  let generation = 0, marks = [], failure
 
   // Tectonic reports the path as written in \input, often without ".tex".
   // A line number alone can belong to a nested input, never guess its file.
   function locations(message, files) {
     const known = new Set(files), hits = []
     const clean = message.replace(/\x1b\[[0-9;]*m/g, '')
-    for (const row of clean.split(/\r?\n/)) {
-      const match = /^error:\s*([^:]{1,2048}):(\d{1,8}):\s*(.+)$/i.exec(row)
+    for (const row of clean.split(/\r\n?|\n/)) {
+      const match = /^\s*error:\s*([^:\x00-\x1f]{1,2048}):\s*(\d{1,8}):\s*(.+)$/i.exec(row)
       if (!match || !+match[2]) continue
-      let name = match[1].replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
-      if (name.split('/').some(part => !part || part.startsWith('.'))) continue
+      // Project file names always use '/', including on Windows. Never strip
+      // an absolute prefix or resolve '..' into a plausible local match.
+      const parts = match[1].replace(/\\/g, '/').split('/')
+      if (parts.some(part => !part || (part !== '.' && part.startsWith('.'))) || parts.at(-1) === '.') continue
+      let name = parts.filter(part => part !== '.').join('/')
       if (!known.has(name)) name += '.tex'
       if (!known.has(name)) continue
       const line = +match[2]
@@ -59,9 +62,22 @@
       }
     }
   }
-  cm.on('change', clearMark)
+  cm.on('change', (_, change) => {
+    clearMark()
+    // Loading another input of the same paper does not change its revision.
+    if (change?.origin !== 'setValue') failure = null
+  })
 
-  window.renderDiagnostics = message => {
+  // Only return bounded, structured locations. A save or preview error may
+  // share the same UI and even contain compiler-like text.
+  window.currentCompileIssues = () => {
+    if (!failure || busy || log.hidden || project !== failure.owner || revision !== failure.version) return []
+    return failure.hits.filter(issue => project.files.includes(issue.name))
+      .map(issue => ({...issue, hint:hint(issue.message)}))
+  }
+
+  window.renderDiagnostics = (message, compileFailure = false) => {
+    failure = null
     if (!message && panel.hidden) return
     const id = ++generation
     clearMark()
@@ -72,6 +88,7 @@
     if (!hits.length) return
     markLines(hits)
     const owner = project, version = revision
+    if (compileFailure) failure = {owner, version, hits}
     const feedback = document.createElement('div')
     feedback.setAttribute('role', 'status')
     async function jump(issue, repair) {
