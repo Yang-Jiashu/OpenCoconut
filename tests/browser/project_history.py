@@ -45,15 +45,26 @@ def pdf(page, words, color, previous=None):
         const text = (await sheet.getTextContent()).items.map(i => i.str).join('').replace(/\s+/g,'')
         const c = $('pages').querySelector('canvas[data-state="ready"]')
         const pixels = c.getContext('2d').getImageData(0,0,c.width,c.height).data
-        let red = 0, blue = 0
-        for (let i=0; i<pixels.length; i+=4) {
-            if (pixels[i]>190 && pixels[i+2]<50) red++
-            if (pixels[i+2]>190 && pixels[i]<50) blue++
+        // Look for a solid 8x8 part of the 32pt test figure. Single colored
+        // pixels elsewhere on a Chromium canvas are not evidence of a stale image.
+        function hasBlock(channel) {
+            const heights = new Uint32Array(c.width)
+            for (let y=0; y<c.height; y++) {
+                let run = 0
+                for (let x=0; x<c.width; x++) {
+                    const i = (y*c.width+x)*4
+                    const match = pixels[i+channel]>190 && pixels[i+1]<50 && pixels[i+2-channel]<50
+                    heights[x] = match ? heights[x]+1 : 0
+                    run = heights[x] >= 8 ? run+1 : 0
+                    if (run >= 8) return true
+                }
+            }
+            return false
         }
-        return {id:c.dataset.documentId,text,red,blue}
+        return {id:c.dataset.documentId,text,red:hasBlock(0),blue:hasBlock(2)}
     }""")
     assert all(word in content['text'] for word in words), content
-    assert content[color] > 30 and content['blue' if color == 'red' else 'red'] == 0, content
+    assert content[color] and not content['blue' if color == 'red' else 'red'], content
     return content['id']
 
 

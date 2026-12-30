@@ -220,6 +220,9 @@ class SnapshotTests(unittest.TestCase):
                 self.restore(row)
             self.assertEqual(list(Path(other).iterdir()), [])
             self.image.parent.unlink()
+
+    def test_hardlinks_refused_without_symlink_privileges(self):
+        row = self.save()
         os.link(self.main, self.root/'alias.tex')
         with self.assertRaises(ValueError):
             self.save()

@@ -85,7 +85,9 @@ def _snapshot(root, deadline, job):
                 if entry.name.startswith('.'):
                     continue
                 path = Path(entry.path)
-                info = entry.stat(follow_symlinks=False)
+                # DirEntry.stat() can return zero link counts and file IDs
+                # on Windows. Both matter for isolating the trial build.
+                info = path.lstat()
                 if getattr(info, 'st_reparse_tag', 0) or workspace._bad_name(entry.name):
                     raise ValueError('试编译只支持项目内的普通文件。')
                 if stat.S_ISDIR(info.st_mode):

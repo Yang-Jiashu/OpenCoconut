@@ -108,7 +108,9 @@ def _scan(main):
                     continue
                 if len(name) > 4096 or '\\' in name or workspace._bad_name(entry.name):
                     raise ValueError(_INVALID)
-                info = entry.stat(follow_symlinks=False)
+                # Windows directory enumeration can omit link counts and IDs.
+                # Get the full metadata without following reparse points.
+                info = path.lstat()
                 if getattr(info, 'st_reparse_tag', 0):
                     raise ValueError(_INVALID)
                 if stat.S_ISDIR(info.st_mode):

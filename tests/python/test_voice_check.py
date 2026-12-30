@@ -104,6 +104,13 @@ class VoiceCheckTests(unittest.TestCase):
                 self.check()
             run.assert_not_called()
 
+    def test_hardlinked_sibling_blocks_trial(self):
+        os.link(self.main, self.root/'alias.tex')
+        with patch.object(jobs.Job, 'run') as run:
+            with self.assertRaisesRegex(ValueError, '链接'):
+                self.check()
+            run.assert_not_called()
+
     def test_reject_symlinks(self):
         link = self.root/'alias.tex'
         try:
