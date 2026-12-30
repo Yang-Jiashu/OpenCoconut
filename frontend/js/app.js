@@ -23,7 +23,9 @@ const client = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).s
 const SAVE_DELAY = 120, SAVE_LIMIT = 1200
 // These actions deliver a finished edit. Keystrokes and inline completions
 // still wait for a typing pause before starting TeX.
-const committedEdits = new Set(['undo', 'redo', 'ai', 'voice-edit', 'paste', 'citation', 'figure', 'replaceAll'])
+const origins = new Map([['voice-edit','voice'],['voice-undo','voiceUndo'],['voice-redo','voiceRedo'],['ai','ai']])
+let saveOrigin = 'manual', compiledBase = false
+const committedEdits = new Set(['undo', 'redo', ...origins.keys(), 'paste', 'citation', 'figure', 'replaceAll'])
 let autoDelay = 200, lastInput = -Infinity, unsavedSince = null, loadId = 0
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
 
@@ -83,7 +85,8 @@ async function save() {
     while (dirty) {
       unsavedSince = null
       const text = cm.getValue(old.includes('\r\n') ? '\r\n' : '\n'), version = revision
-      await api('save', {old, text})
+      await api('save', {old, text, origin:saveOrigin, compiledBase})
+      compiledBase = false
       old = text
       dirty = version !== revision
       if (!dirty) $('saved').textContent = '已保存'
@@ -335,6 +338,10 @@ async function load(next, name, voiceGuard) {
 
 cm.on('change', (_, change) => {
   if (change.origin === 'setValue') return
+  // One marker per saved base, even for a burst of typing. A proof page
+  // never updates compiled. This adds no writes to the TeX render path.
+  if (!dirty) compiledBase = compiled === revision && !busy && $('errors').hidden
+  saveOrigin = origins.get(change.origin) || 'manual'
   noteChange(true)
   editLine = change.from?.line
   dirty = true

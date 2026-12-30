@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import workspace
+from backend import history, workspace
 from backend.workspace import manage, tree, upload
 
 
@@ -26,6 +26,73 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(snapshot['files'], ['main.tex'])
         manage(self.main, dict(action='restore', trashId=snapshot['trash'][0]['id']))
         self.assertEqual((self.main.parent/'pieces/font.ttf').read_bytes(), b'font')
+
+    def revision(self, name, op='history', **kwargs):
+        return history.action(self.main, dict(op=op, file=name, **kwargs))
+
+    def test_rename_keeps_rollback_and_reviews_with_the_file(self):
+        old, new = 'a.tex', 'drafts/b.tex'
+        (self.main.parent/old).write_bytes(b'First\r\n')
+        self.revision(old, 'checkpoint', old='First\r\n', title='First')
+        key = self.revision(old)[0]['key']
+        self.revision(old, 'save', old='First\r\n', text='Second', origin='voice')
+        self.revision(old, 'restore', old='Second', key=key)
+        self.revision(old, 'comment', old='First\r\n', quote='First', start=0, body='Note')
+        rows, reviews = self.revision(old), self.revision(old, 'reviews')
+        manage(self.main, dict(action='rename', path=old, to=new))
+        self.assertEqual((self.main.parent/new).read_bytes(), b'First\r\n')
+        self.assertEqual(self.revision(new), rows)
+        self.assertEqual(self.revision(new, 'reviews'), reviews)
+        self.assertTrue(rows[0]['canUndo'])
+        self.assertEqual(self.revision(new, 'undoVersion', old='First\r\n', key=rows[0]['key']), 'Second')
+        manage(self.main, dict(action='create', path=old))
+        self.assertEqual(self.revision(old), [])
+        self.assertEqual(self.revision(old, 'reviews'), [])
+
+    def test_rename_directory_is_scoped_to_live_children(self):
+        root = self.main.parent
+        for name in ('part/a.tex', 'part/nested/b.tex', 'part/removed.tex', 'part-2/a.tex'):
+            manage(self.main, dict(action='create', path=name))
+            self.revision(name, 'checkpoint', old='', title=name)
+            self.revision(name, 'comment', old='', quote='', start=0, body=name)
+        archive = root/history.FOLDER/'snapshots-test'/'index.json'
+        archive.parent.mkdir()
+        archive.write_bytes(b'{"path":"part/a.tex"}')
+        manage(self.main, dict(action='trash', path='part/removed.tex'))
+        manage(self.main, dict(action='rename', path='part', to='draft/part'))
+        self.assertEqual(archive.read_bytes(), b'{"path":"part/a.tex"}')
+        manage(self.main, dict(action='restore', trashId=tree(self.main)['trash'][0]['id']))
+        for name in ('draft/part/a.tex', 'draft/part/nested/b.tex', 'part/removed.tex', 'part-2/a.tex'):
+            self.assertEqual(self.revision(name)[0]['title'], name.removeprefix('draft/'))
+            self.assertEqual(self.revision(name, 'reviews')[0]['body'], name.removeprefix('draft/'))
+
+    def test_rename_does_not_mix_histories_when_target_is_in_trash(self):
+        for name in ('previous/a.tex','current/a.tex'):
+            manage(self.main, dict(action='create', path=name))
+        self.revision('previous/a.tex', 'comment', old='', quote='', start=0, body='Private')
+        manage(self.main, dict(action='trash', path='previous'))
+        for old, new in [('current/a.tex', 'previous/a.tex'), ('current', 'previous')]:
+            with self.assertRaisesRegex(ValueError, '历史版本或批注'):
+                manage(self.main, dict(action='rename', path=old, to=new))
+        self.assertEqual(self.revision('current/a.tex', 'reviews'), [])
+        manage(self.main, dict(action='restore', trashId=tree(self.main)['trash'][0]['id']))
+        self.assertEqual(self.revision('previous/a.tex', 'reviews')[0]['body'], 'Private')
+
+    def test_failed_rename_leaves_source_and_history_intact(self):
+        root = self.main.parent
+        (root/'a.tex').write_bytes(b'First')
+        self.revision('a.tex', 'save', old='First', text='Saved')
+        rows = self.revision('a.tex')
+        index = root/history.FOLDER/'index.json'
+        original = index.read_bytes()
+        for fault in [patch.object(history, '_write', side_effect=OSError('disk full')),
+                      patch.object(Path, 'rename', side_effect=OSError('rename failed'))]:
+            with fault, self.assertRaises(OSError):
+                manage(self.main, dict(action='rename', path='a.tex', to='b.tex'))
+            self.assertEqual((root/'a.tex').read_bytes(), b'Saved')
+            self.assertFalse((root/'b.tex').exists())
+            self.assertEqual(index.read_bytes(), original)
+            self.assertEqual(self.revision('a.tex'), rows)
 
     def test_author_bibliography_is_editable(self):
         text = br'\begin{thebibliography}{1}\end{thebibliography}'

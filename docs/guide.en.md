@@ -226,7 +226,11 @@ The estimate skips the preamble, comments, math, verbatim blocks, labels and cit
 
 ### History and reviews
 
-**历史版本与回滚** lists snapshots of the current file. Enter a name and click **保存版本** to keep a checkpoint. Select a version and use **对比** to compare it with another version or the current file. Green marks additions and red marks deletions. **回滚到此版本** restores that file and records a new version. Automatic snapshots rotate. Back up the hidden `.opencoconut/` folder separately to keep history and review notes outside the ZIP export.
+Open **项目工具 → 历史版本与回滚**. Under **当前文件**, filter by name, author or edit source. Keep a named revision, rename it or release it for rotation. View the full text or compare the selected version with another revision or the current file. Green marks additions and red marks deletions. **回滚到此版本** saves the previous file before restoring and rebuilding. **撤销上次回滚** works across restarts while the backup is available and the file has no later edits.
+
+Under **项目快照**, save a project checkpoint before major changes. It includes sources, references and figures, skipping hidden files and the generated main PDF. Review the affected paths. Later additions are kept unless you opt to remove them. Stop sharing before restoring a project. Restoration creates a backup, ends the voice session and rebuilds. Choose **查看回滚前快照** to review and restore that backup.
+
+File history and reviews follow renames in the file tree. Project snapshots preserve the original paths. File history holds up to 320 entries per project, including 80 pinned entries, and 96 MiB compressed. Project snapshots have separate limits of 40 named checkpoints, 10 rolling backups, 4,096 files per snapshot, 256 MiB per file and 512 MiB of deduplicated named content. Back up the hidden `.opencoconut/` directory separately when moving a project. ZIP exports and built-in GitHub sync omit this directory.
 
 Select a passage or place the cursor on a line and open **批注与修订**. Enter a display name in **署名**, choose **添加批注** for a comment or **提出修订** for a replacement, then click **提交**. Names are self-reported. The owner can mark comments resolved (**标为已解决**) and accept (**接受**) or reject (**拒绝**) suggestions. A suggestion changes the source only when accepted.
 
@@ -318,6 +322,8 @@ Enable **允许语音定位并共享本项目的选段** before a call to switch
 - “Remove the title text” keeps `\title{}`. Deleting the entire definition can break templates that use `\maketitle`. Check the deletion preview and say “确认” separately.
 - With spoken confirmation enabled, say “undo” or “redo” to restore an edit and rebuild. Undo while reviewing only discards the pending suggestion. The panel also provides undo and redo buttons.
 - The editor retains up to 32 consecutive voice edits in the current file. After typing, switching files, closing the panel or starting a new call, use **查看历史版本** to review previous revisions.
+- With voice confirmation enabled, ask to save a named version, restore that version, restore the previous file or undo the last rollback. Check the local diff before confirming in a separate turn. Only the current file changes. History text and diffs stay out of voice tool replies.
+- “回到上次编译通过的版本” selects the latest recorded successful build for the file. The next save after a full PDF build marks the prior file contents. Restoring one file cannot guarantee a successful build if other inputs changed.
 
 Lookup does not expand TeX macros. It scans up to 96 `.tex` or `.ltx` files, with limits of 1.25 million characters per file and 3 million total. An incomplete scan requires an explicit choice. The local lookup box also accepts command names, labels and literal keywords.
 

@@ -106,3 +106,65 @@
   .oc-columns, .oc-revisions, .oc-notes { grid-template-columns:minmax(0,1fr) }
   #ocHistory #ocVersions { height:140px }
 }
+
+/* The dialog can be narrower than the viewport when UI zoom is increased. */
+.oc-file-history { container-type:inline-size; min-width:0 }
+.oc-file-history .oc-revisions {
+  grid-template-columns:minmax(210px,29%) minmax(0,1fr);
+  font-size:13px;
+}
+.oc-file-history .oc-revisions>* { min-width:0 }
+.oc-file-timeline { display:flex; flex-direction:column; gap:8px }
+#ocHistory .oc-file-timeline, #ocHistory .oc-file-history .oc-detail {
+  height:clamp(340px,calc(53vh / var(--scale)),560px);
+}
+#ocHistory .oc-file-history #ocVersions { flex:1; height:auto; min-height:0; position:relative }
+#ocHistory :is(#ocVersionTitle,#ocVersionSearch) { width:100%; min-width:0 }
+#ocHistory #ocVersionTitle { flex:1; min-width:min(130px,100%) }
+#ocVersionFilter { max-width:100%; padding:4px 8px }
+#ocVersions button[aria-current] { box-shadow:inset 3px 0 var(--accent) }
+#ocVersions small { margin-top:3px; font-variant-numeric:tabular-nums }
+.oc-version-heading { display:flex; gap:4px; flex-wrap:wrap; align-items:center }
+.oc-version-heading b { margin-right:auto; min-width:0 }
+.oc-version-badge,.oc-version-source {
+  padding:2px 5px;
+  border-radius:4px;
+  font-size:11px;
+  font-weight:550;
+  line-height:1.35;
+  background:#edf1fc;
+  color:#3b5596;
+}
+.oc-version-source { background:#edf2f8; color:#405774; margin-right:5px }
+.oc-version-badge.oc-current { background:#c8ecdf; color:#005843 }
+.oc-version-tools select, .oc-file-history button { font-size:13px }
+.oc-file-history #ocDiff { min-height:120px; background:#fbfcfd }
+.oc-file-history #ocDiff:focus-visible { outline:2px solid var(--accent) }
+#ocHistory #ocSourcePreview {
+  min-height:120px;
+  margin:0;
+  flex:1;
+  resize:none;
+  background:#f8fafb;
+}
+#ocVersionActions { gap:4px }
+#ocVersionActions button { padding:3px 6px; color:var(--accent); border:0 }
+#ocRestoreTarget { flex:1 1 130px; min-width:0 }
+#ocRestore:disabled { color:white }
+#ocUndoRestore { color:var(--accent); border-color:#a7d4c5 }
+@container (max-width:650px) {
+  .oc-file-history .oc-revisions { grid-template-columns:minmax(0,1fr) }
+  #ocHistory .oc-file-timeline {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-rows:auto minmax(0,1fr);
+    height:200px;
+  }
+  #ocHistory .oc-file-history #ocVersions { grid-column:1/-1 }
+  #ocHistory .oc-file-history .oc-detail { height:auto }
+  #ocHistory :is(#ocSourcePreview,#ocDiff) { flex:none; height:clamp(150px,32vh,300px) }
+}
+@container (max-width:330px) {
+  #ocHistory .oc-file-timeline { display:flex; height:230px }
+  #ocHistory .oc-file-history .oc-detail label { flex-basis:100% }
+}

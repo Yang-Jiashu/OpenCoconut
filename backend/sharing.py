@@ -73,6 +73,8 @@ class Guest(BaseHTTPRequestHandler):
                     value = history.action(room.main, dict(op='watch', file=room.file))['text']
                 elif data.get('op') in _ALLOWED:
                     data['file'] = room.file
+                    data['origin'] = 'manual'
+                    data.pop('compiledBase', None)
                     data['author'] = '访客 · ' + str(data.get('author') or '协作者')[:26]
                     value = edit(room.main, data)
                 else:
@@ -120,10 +122,15 @@ class Room(ThreadingHTTPServer):
             self.server_close()
 
 
+def active(main):
+    """Caller holds the file lock so a room cannot open mid-restore."""
+    return bool(_ROOM and _ROOM.main == main and _ROOM.valid())
+
+
 def edit(main, data):
     """Caller holds file_lock, including over the atomic replace and stamp update."""
     room = _ROOM
-    renew = (data['op'] in ('save', 'restore', 'accept') and room and
+    renew = (data['op'] in ('save', 'restore', 'undoVersion', 'accept') and room and
              room.main == main and room.file == data['file'] and room.valid())
     value = history.action(main, data)
     if renew:

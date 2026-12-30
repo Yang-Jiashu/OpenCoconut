@@ -59,6 +59,9 @@
   const history = tool('history_edit', '用户单独要求撤销、回退或重做时直接传口令。编辑器处理历史，无需再次确认。', {
     phrase:{type:'string',maxLength:24}
   })
+  const version = tool('file_version', '仅限当前文件。保存命名版本用 save，预览恢复命名版本用 restore，title 填用户指定的完整名称。上一版用 previous，上次编译通过用 compiled，撤销回滚用 undo_restore，这三项 title 填空字符串。恢复需另一次确认。', {
+    action:{type:'string',enum:['save','restore','previous','compiled','undo_restore']}, title:{type:'string',maxLength:80}
+  })
   function protocol(delegate, {microphone = false, confirm = false, paragraphs = false} = {}) {
     const enabled = [...(delegate ? writingTools : tools)]
     const rules = [instructions]
@@ -80,7 +83,8 @@
         '去掉标题文字用“标题内容”，整条标题定义用“标题定义”。多处匹配请用户选编号，找不到时询问关键词，不要改旧选区。')
     }
     if (microphone && confirm) {
-      enabled.push(review, history)
+      enabled.push(review, history, version)
+      rules.push('用户明确说保存或恢复文件版本用 file_version。“恢复到上一版”用 previous，“回到上次编译通过的版本”用 compiled，“撤销回滚”用 undo_restore。这三种均传空 title。恢复前核对差异，不能用改写工具替代。')
       rules.push('用户说“撤销”“回退”“重做”直接用 history_edit，勿生成反向改稿或再问确认。' +
         '有待审建议时撤销只放弃建议。忘记建议编号先用 get_status 查，绝不猜编号。')
       rules.push('建议显示后请用户核对，等待新的独立口令。只有用户随后单独说“确认”或“放弃”才直接调用 review_edit，' +
@@ -130,6 +134,13 @@
           return {error:'请提供不超过 600 字符的改写要求。'}
         return actions.rewrite(args.instruction.trim())
       case 'cancel_rewrite': return actions.cancelRewrite()
+      case 'file_version': {
+        const {action,title} = args
+        if (typeof title !== 'string' || title.length > 80 || /[\x00-\x1f]/.test(title) ||
+            !['save','restore','previous','compiled','undo_restore'].includes(action) ||
+            ['save','restore'].includes(action) !== !!title.trim()) return {error:'请核对版本操作和完整的版本名。'}
+        return actions.version(action,title.trim())
+      }
       case 'paper_task': {
         const {target,instruction} = args
         if (typeof target !== 'string' || !target.trim() || target.length > 120 || /[\x00-\x1f]/.test(target) ||
@@ -139,6 +150,9 @@
       }
       case 'history_edit': {
         const verb = phrase.replace(/^(?:帮我|请帮我|请)/, '')
+        if (/^(?:回到|恢复到?|回退到?|回滚到?)(?:上次|上一个|最近一次)编译(?:成功|通过)的?版本$/.test(verb)) return actions.version('compiled','')
+        if (/^(?:回到|恢复到?|回退到?|回滚到?)上一版(?:本)?$/.test(verb)) return actions.version('previous','')
+        if (/^撤销(?:上次|这次)?回滚$/.test(verb)) return actions.version('undo_restore','')
         if (/^(?:撤销|撤回|回退|回滚|退回|回撤)(?:一下|到?上一步|一步|上一条|刚才的修改|上次修改|这次修改|上一次修改)?$|^undo$/.test(verb))
           return actions.history('undo')
         if (/^重做(?:一下|一步|上一步|刚才的修改)?$|^redo$/.test(verb)) return actions.history('redo')

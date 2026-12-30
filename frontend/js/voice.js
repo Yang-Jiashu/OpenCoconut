@@ -427,7 +427,7 @@
   $('voiceShare').onclick = share
   $('voiceVersions').onclick = () => window.workspaceTools.history()
   cm.on('change', (_,change) => {
-    if (change.origin !== 'voice-edit') history.clear()
+    if (!['voice-edit','voice-undo','voice-redo'].includes(change.origin)) history.clear()
     // A guarded cross-file lookup itself triggers setValue. Its result is
     // rechecked against the entire loaded document before any selection.
     if (change.origin !== 'setValue') source.invalidate(file)
@@ -436,7 +436,7 @@
     buildStatus.hidden = true
     unshare()
     clearPage()
-    if (!inProject() || !target) return
+    if (!inProject() || (!target && !pending?.fileRestore)) return
     displayTarget(null)
     message('源码已变动，请重新指定选区或光标。')
   })
@@ -482,6 +482,7 @@
   $('voiceDiscard').onclick = discardProposal
   $('voiceApply').onclick = () => applyProposal(false)
   function applyProposal(spoken) {
+    if (pending?.fileRestore) return applyVersion(pending.fileRestore)
     if (!pending || pending !== target || !valid() || !inProject()) {
       displayTarget(null)
       message('改稿位置已失效，请重新选择。')
@@ -509,9 +510,9 @@
     }
     message(target ? '已应用，可撤销。' : '已应用。继续改稿前，请重新指定选区。')
   }
-  function replaceRange(start, from, to, value) {
+  function replaceRange(start, from, to, value, origin = 'voice-edit') {
     cm.operation(() => {
-      cm.replaceRange(value, from, to, 'voice-edit')
+      cm.replaceRange(value, from, to, origin)
       cm.setSelection(cm.posFromIndex(start), cm.posFromIndex(start + value.length))
     })
     cm.scrollIntoView(from, 48)
@@ -529,7 +530,7 @@
       return pending ? discardProposal() : actions.cancelRewrite()
     }
     if (!history.can(direction, documentKey()))
-      return {error:'没有可恢复的语音改稿。手动编辑或切换文件后，请用编辑器撤销或查看历史。'}
+      return {error:'没有可恢复的语音改稿。可说“恢复到上一版”或“撤销回滚”预览文件历史。'}
     const edit = history.peek(direction, {...documentKey(),text:cm.getValue()})
     if (!edit) {
       history.clear()
@@ -539,7 +540,7 @@
     const {start,end,replacement:value} = edit
     const sameRange = valid() && cm.indexFromPos(target.from) === start && cm.indexFromPos(target.to) === end
     displayTarget(null)
-    replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value)
+    replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value,'voice-'+direction)
     history.commit(direction)
     historyBaseline = call?.lastAudioId || 0
     // Only restore a range already shared during this call.
@@ -589,10 +590,59 @@
   }
   function reviewEdit(id, apply) {
     if (!review || review.id !== id || review.session !== call ||
-        review.baseline >= lastCommand || !pending || pending !== target || !valid() ||
+        review.baseline >= lastCommand || !pending || (!pending.fileRestore && (pending !== target || !valid())) ||
         pending.fromCodex || replacement.value !== pending.suggestion || proposal.hidden)
       return {error:'未修改。请用户核对当前建议后重新说一次口令，或使用面板按钮。'}
     return apply ? applyProposal(true) : discardProposal()
+  }
+
+  async function fileVersion(action,title) {
+    if (!handsFree || pending || writing || codex || locating || cm.getOption('readOnly'))
+      return {error:'请先完成当前任务或断开 Codex，再操作文件版本。'}
+    const session = call, utterance = lastCommand, epoch = taskEpoch
+    const active = () => session === call && call?.ready && !muted && !pending && !writing &&
+      !codex && inProject() && !document.querySelector('dialog[open]') &&
+      session.lastAudioId === utterance && taskEpoch === epoch
+    try {
+      const result = await window.VoiceVersions.prepare(action,title,active)
+      if (!active()) return stale
+      if (result.saved) {
+        message('已保存当前文件版本「'+title+'」。')
+        return {status:'已保存当前文件的命名版本。'}
+      }
+      source.reset()
+      displayTarget(null)
+      pending = {fileRestore:result,suggestion:''}
+      review = {id:++serial,session,baseline:session.lastAudioId}
+      window.VoiceVersions.render(result)
+      controls()
+      message('即将恢复整个文件。红色为移除，绿色为恢复后的内容。')
+      return {status:'已在本机展示整个文件的版本差异，请核对后另说“确认”或“放弃”。',proposal_id:review.id}
+    } catch (error) {
+      if (active()) message(error.message)
+      return {error:'未操作文件版本，请按本机面板提示核对。'}
+    }
+  }
+
+  async function applyVersion(version) {
+    const session = call
+    if (!inProject() || !version.live() || !session?.ready || session !== review?.session) {
+      displayTarget(null)
+      message('文件已变化，请重新预览版本。')
+      return stale
+    }
+    displayTarget(null)
+    try {
+      const label = await window.workspaceTools.restoreVersion(version.item,!!version.undo,true)
+      if (session === call && inProject()) {
+        message(label+'，正在重新编译。')
+        compileApplied(label)
+      } else build()
+      return {status:label+'，正在后台编译。'}
+    } catch (error) {
+      if (session === call) message(error.message)
+      return {error:'恢复未完成，请重新核对磁盘文件及历史版本。'}
+    }
   }
   function shareParagraph(line, direction) {
     if (!paragraphAccess || codex) return {error:'请用户明确指定本次要共享的段落。'}
@@ -1089,13 +1139,13 @@
         // Spend at most one sensitive command per utterance, including
         // rejected attempts. The provider cannot retry with different words.
         const sensitive = ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
-          'locate_source','propose_delete','history_edit','paper_task'].includes(name)
+          'locate_source','propose_delete','history_edit','file_version','paper_task'].includes(name)
         if (sensitive && !takeSpeech(meta)) {
           const error = '未执行，请等提示出现后，单独再说一次指令。'
           message(error)
           return {error}
         }
-        if ((writing?.checked || pending?.checked) && ['propose_edit','rewrite_selection'].includes(name))
+        if ((writing?.checked || pending?.checked || pending?.fileRestore) && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
           propose:text => !useDesktop && valid() && target.preflight && !pending
@@ -1105,7 +1155,7 @@
             task:taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
             review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
-          history:direction => restore(direction,true), task:paperTask,
+          history:direction => restore(direction,true), task:paperTask, version:fileVersion,
           locate:(query, remove) => {
             const next = followUp
             if (!remove && next?.session === session && next.version === revision &&
@@ -1137,6 +1187,7 @@
         clearPage()
         unshare()
         resetWriter()
+        if (pending?.fileRestore) clearProposal()
         review = null
         handsFree = paragraphAccess = paragraphs.checked = false
         buildStatus.hidden = true

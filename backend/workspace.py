@@ -194,9 +194,11 @@ def manage(main, data):
         if not path.exists() or path.samefile(main):
             raise ValueError('文件不存在或为当前主文件')
         if action == 'rename':
-            if path in location(main, data['to']).parents:
+            from . import history
+            destination = location(main, data['to'])
+            if path in destination.parents:
                 raise ValueError('不能将目录移入自身')
-            path.rename(new_path(main, data['to']))
+            history.rename(main, path, destination)
         elif action == 'trash':
             entry = bin_dir / secrets.token_hex(16)
             entry.mkdir(parents=True, mode=0o700)

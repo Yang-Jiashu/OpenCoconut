@@ -45,6 +45,9 @@ jobs:
           python tests/browser/layout.py
           python tests/browser/writing.py
           python tests/browser/workspace.py
+          python tests/browser/file_history.py
+          python tests/browser/project_history.py
+          python tests/browser/voice_versions.py
           python tests/browser/ai_settings.py
           python tests/browser/voice.py
           python tests/browser/voice_loopback.py

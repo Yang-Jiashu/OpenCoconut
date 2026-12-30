@@ -18,11 +18,11 @@ from .package import import_zip, export_zip, add_bundle
 BASE = paths.BASE
 TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
-       'history', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
+       'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
-_CSS = ('style', 'ai-settings', 'history', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
+_CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
 assets.update({name + '.js': paths.FRONTEND / 'js' / (name + '.js') for name in _JS})
 assets.update({name + '.css': paths.FRONTEND / 'css' / (name + '.css') for name in _CSS})
@@ -149,6 +149,12 @@ def action(data, displayed=None):
     if op in history.OPS:
         with file_lock:
             return sharing.edit(main, data)
+    if op in ('projectHistory', 'projectCheckpoint', 'projectPreview', 'projectRestore', 'projectDelete'):
+        from . import snapshots
+        with file_lock:
+            if op == 'projectRestore' and sharing.active(main):
+                raise ValueError('项目正在共享。请先停止共享，再恢复整个项目。')
+            return snapshots.action(main, data)
     if op == 'sync':
         return compiler.sync_map(main, data.get('token'))
     if op == 'tree':

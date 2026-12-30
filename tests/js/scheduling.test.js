@@ -91,6 +91,22 @@ function editor() {
   }
 }
 
+test('only a previously compiled base gets marked, even across an unsaved burst', async () => {
+  const e = editor()
+  e.auto(false)
+  e.enter()
+  await e.tick()
+  e.builds[0].finish('good')
+  await e.tick()
+  e.edit('a')
+  e.edit('ab')
+  await e.tick(130)
+  e.edit('abc')
+  await e.tick(130)
+  assert.deepEqual(e.saves().map(s => s.compiledBase),[true,false])
+  assert.equal(e.builds.length,1)
+})
+
 test('a joined build follows the current revision through saving and PDF loading without double compiling', async () => {
   const e = editor()
   e.enter()

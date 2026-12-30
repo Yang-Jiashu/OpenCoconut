@@ -101,6 +101,7 @@
     return current
   }
   const visible = ticket => dialog.open && view === ticket && matches(ticket)
+  dialog.oncancel = event => { if (operation) event.preventDefault() }
   $('ocClose').onclick = () => dialog.close()
   dialog.onclose = () => {
     view = null
@@ -114,15 +115,16 @@
     b.onclick = async () => {
       if (operation || !matches(view)) return
       operation = true
+      $('ocClose').disabled = true
       b.disabled = true
       message('')
       try { await fn() } catch (e) { message(e.message) }
-      finally { b.disabled = false; operation = false }
+      finally { b.disabled = false; operation = false; $('ocClose').disabled = false }
     }
     return b
   }
 
-  function replaceSource(value, label) {
+  function replaceSource(value, label, compile = true) {
     const cursor = cm.getCursor(), scroll = cm.getScrollInfo()
     old = value
     dirty = false
@@ -134,7 +136,7 @@
     cm.setCursor(cursor)
     cm.scrollTo(scroll.left, scroll.top)
     $('saved').textContent = label
-    if ($('auto').checked) build({automatic:true})
+    if (compile && $('auto').checked) build({automatic:true})
     else status(label)
   }
 
@@ -183,7 +185,7 @@
       latest()
       const value = $('ocMerged').value.replace(/\n/g, separator())
       try {
-        await api('save', {old:incoming.text, text:value})
+        await api('save', {old:incoming.text, text:value, origin:'merge'})
       } catch (error) {
         const fresh = await api('watch')
         latest()
@@ -242,7 +244,7 @@
   window.addEventListener('focus', poll)
   document.addEventListener('visibilitychange', poll)
 
-  async function open(mode) {
+  async function open(mode, selectedKey) {
     if (!project || !file || cm.getOption('readOnly')) return
     if (remote && dirty) return merge()
     const ticket = frame(mode === 'review' ? '批注与修订' : '历史版本', mode)
@@ -250,7 +252,7 @@
       await save()
       if (!visible(ticket) || dirty) return
       if (mode === 'review') await review(ticket)
-      else await versions(ticket)
+      else await versions(ticket, selectedKey)
     } catch (error) {
       if (!visible(ticket)) return
       if (dirty) {
@@ -263,62 +265,89 @@
     }
   }
 
-  async function versions(ticket) {
-    const rows = await api('history')
-    if (!visible(ticket)) return
-    body.innerHTML = `<div class="oc-row"><input id="ocName" placeholder="为当前文件保存命名版本" maxlength="80" aria-label="版本名称"></div>
-      <div class="oc-revisions"><div id="ocVersions"></div><div class="oc-detail">
-      <div class="oc-row"><label>对比 <select id="ocCompare"></select></label></div>
-      <div id="ocDiff"></div></div></div><small>仅记录当前文件。绿色为新增，红色为删除。空间有限，较早的自动版本会轮换。</small>`
-    const name = $('ocName')
-    name.parentElement.append(button('保存版本', async () => {
-      if (!name.value.trim()) throw Error('请填写一个版本名称。')
-      await api('checkpoint', {old, title:name.value.trim()})
-      if (visible(ticket)) await versions(ticket)
-    }, 'primary'))
-    const list = $('ocVersions'), output = $('ocDiff'), compare = $('ocCompare')
-    if (!rows.length) {
-      list.textContent = '暂无历史版本'
-      output.textContent = '首次保存修改后会自动保留原版。'
-      compare.parentElement.hidden = true
+  // Only show quick recovery for the exact version just written. Switching
+  // files or typing invalidates it, but the durable backup remains available.
+  let recovery
+  function notice(label, action, run) {
+    if (!recovery) {
+      recovery = element('div','','oc-recovery')
+      recovery.id = 'ocRecovery'
+      recovery.setAttribute('role','status')
+      $('editor').before(recovery)
+      cm.on('change', () => { recovery.hidden = true })
+    }
+    const go = element('button',action)
+    go.onclick = async () => {
+      go.disabled = true
+      try { await run() } catch (error) {
+        recovery.firstChild.textContent = error.message
+      } finally { go.disabled = false }
+    }
+    const close = element('button','×')
+    close.setAttribute('aria-label','关闭恢复提示')
+    close.onclick = () => { recovery.hidden = true }
+    recovery.replaceChildren(element('span',label),go,close)
+    recovery.hidden = false
+  }
+
+  async function restoreFile(item, undo = false, spoken = false) {
+    if (dirty || saving || !project || !file || cm.getOption('readOnly') || guest)
+      throw Error('文件正在变化，请保存后重新核对版本。')
+    const ticket = {project,file,loadId}, base = old, version = revision
+    cm.setOption('readOnly',true)
+    try {
+      const result = await api(undo ? 'undoVersion' : 'restore', {
+        key:item.key, old:base, details:true, ...(spoken ? {origin:'voiceRestore'} : {})
+      })
+      if (!matches(ticket) || revision !== version || old !== base || dirty)
+        throw Error('编辑位置已切换，请刷新后核对磁盘版本。')
+      if (!result.key) throw Error('与当前内容一致，无需回滚。')
+      const label = undo ? '已撤销上次回滚' : '已回滚文件'
+      replaceSource(result.text,label,false)
+      if (undo) notice(label,'查看历史',() => open('history'))
+      else notice('已保留回滚前的文件','撤销回滚',() => restoreFile(result,true))
+      if (!spoken) build()
+      return label
+    } finally {
+      if (matches(ticket)) cm.setOption('readOnly',false)
+    }
+  }
+
+  async function versions(ticket, selectedKey) {
+    const tabs = element('div','','oc-version-tabs')
+    const root = element('div')
+    const valid = () => visible(ticket)
+    for (const [mode,label] of [['history','当前文件'],['project','项目快照']]) {
+      const tab = button(label,() => open(mode))
+      tab.setAttribute('aria-pressed',String(ticket.mode === mode))
+      tab.id = mode === 'project' ? 'ocProjectTab' : 'ocFileTab'
+      tabs.append(tab)
+    }
+    body.replaceChildren(tabs,root)
+    const options = {root,valid,diff,button,element,when,message,selectedKey}
+    if (ticket.mode === 'project') {
+      await window.ProjectVersions.mount({...options, restored:async backup => {
+        if (!valid()) return
+        // Reload even when only an included source or an image was changed.
+        window.closeVoice?.()
+        await refreshFiles()
+        if (!valid()) return
+        const name = project.files.includes(file) ? file : project.main
+        noteChange()
+        await load(project,name)
+        if (project !== ticket.project || file !== name) return
+        dialog.close()
+        notice('项目已恢复，原稿已自动备份','查看回滚前快照',() => open('project',backup.key))
+        build({force:true})
+      }})
       return
     }
-    let chosen, turn = 0, previous
-    const restore = button('回滚到此版本', async () => {
-      const result = await api('restore', {old, key:chosen.key})
-      if (!visible(ticket)) return
-      replaceSource(result, '已回滚')
-      dialog.close()
-    }, 'primary')
-    compare.parentElement.parentElement.append(restore)
-    compare.add(new Option('当前文件',''))
-    rows.forEach(v => compare.add(new Option(v.title + ' · ' + when(v.at), v.key)))
-    async function render(item, entry) {
-      chosen = item
-      const id = ++turn
-      previous?.removeAttribute('aria-current')
-      previous = entry
-      entry.setAttribute('aria-current', 'true')
-      restore.disabled = true
-      output.textContent = '读取版本…'
-      const get = key => key ? api('version', {key}) : Promise.resolve(old)
-      const [a,b] = await Promise.all([get(item.key), get(compare.value)])
-      if (id !== turn || !visible(ticket)) return
-      const lines = diff(a,b)
-      output.replaceChildren(...lines.map(r => element('div', r.kind + ' ' + r.number + '   ' + r.text,
-        r.kind === '+' ? 'oc-insert' : r.kind === '-' ? 'oc-delete' : '')))
-      if (!lines.length) output.textContent = '内容一致'
-      restore.disabled = a === old
+    async function restore(item, undo) {
+      if (!valid()) return
+      await restoreFile(item,undo)
+      if (valid()) dialog.close()
     }
-    compare.onchange = () => render(chosen, previous).catch(e => message(e.message))
-    const buttons = rows.map(item => {
-      const entry = button('', () => render(item, entry))
-      entry.append(element('b', item.title), element('small', when(item.at) + ' · ' + item.author))
-      list.append(entry)
-      return entry
-    })
-    const i = rows.length > 1 ? 1 : 0
-    await render(rows[i], buttons[i])
+    await window.FileVersions.mount({...options,restore:item => restore(item,false),undo:item => restore(item,true)})
   }
 
   async function review(ticket) {
@@ -407,5 +436,9 @@
   }
 
   tools.review = () => open('review')
-  if (!guest) tools.history = () => open('history')
+  if (!guest) {
+    tools.history = () => open('history')
+    tools.restoreVersion = restoreFile
+    tools.versionDiff = diff
+  }
 })()

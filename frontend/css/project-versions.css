@@ -1,0 +1,26 @@
+.oc-version-tabs { display:flex; gap:6px; border-bottom:1px solid var(--line); margin-bottom:14px; padding-bottom:10px }
+.oc-version-tabs button { font-weight:600; border-color:transparent; color:var(--muted) }
+.oc-version-tabs button[aria-pressed=true], #ocSnapshots button[aria-current] { background:#def4eb; color:#075844 }
+#ocHistory #ocSnapshotName { width:auto; min-width:110px; flex:1 }
+#ocSnapshots { overflow:auto; max-height:clamp(220px,calc(50vh / var(--scale)),520px); scrollbar-gutter:stable }
+#ocSnapshots button { display:block; width:100%; border:none; text-align:left; padding:10px; margin-bottom:3px; white-space:normal; overflow-wrap:anywhere }
+#ocSnapshotDetail { display:flex; flex-direction:column; gap:12px; padding:14px; border-radius:10px; border:1px solid var(--line); overflow-wrap:anywhere; min-width:0 }
+#ocSnapshotDetail strong { font-size:15px }
+#ocSnapshotDetail label { display:flex; align-items:center; gap:6px; cursor:pointer }
+#ocHistory #ocPrune { width:auto }
+#ocDeleteSnapshot,.oc-danger { color:#953925 }
+.oc-snapshot-files { overflow:auto; max-height:calc(29vh / var(--scale)); min-height:75px; flex:1 1 auto }
+.oc-snapshot-files>div { display:flex; gap:10px; align-items:start; padding:6px 0; border-top:1px solid #ecf1f4; font-size:13px }
+.oc-snapshot-files span { flex-shrink:0; font-size:12px; padding:1px 7px; border-radius:5px; background:#edf2f6; color:#445568 }
+.oc-snapshot-files .restore { color:#135946; background:#e3f7ef }
+.oc-snapshot-files .modify { color:#914f14; background:#fff3d8 }
+.oc-snapshot-files .remove { color:#973327; background:#ffe6e4 }
+.oc-snapshot-confirm { border-radius:8px; padding:12px; background:#fff6de; font-size:13px }
+.oc-snapshot-confirm button { margin:10px 6px 0 0 }
+.oc-recovery { display:flex; align-items:center; flex-wrap:wrap; background:#e2f6ee; color:#095441; gap:8px; padding:6px 10px; font-size:13px; overflow-wrap:anywhere }
+.oc-recovery span { flex:1; min-width:80px }
+.oc-recovery button { padding:3px 8px }
+@media(max-width:760px) {
+  #ocSnapshots { max-height:130px }
+  .oc-project-history .oc-revisions { grid-template-columns:minmax(0,1fr) }
+}

@@ -15,15 +15,24 @@ from pathlib import Path
 from . import jobs, workspace
 
 QUERY = frozenset(('watch', 'history', 'version', 'reviews'))
-MUTATE = frozenset(('save', 'checkpoint', 'restore', 'comment', 'suggest',
-                    'resolve', 'accept', 'reject'))
+MUTATE = frozenset(('save', 'checkpoint', 'restore', 'undoVersion', 'nameVersion',
+                    'unpinVersion', 'comment', 'suggest', 'resolve', 'accept', 'reject'))
 OPS = QUERY | MUTATE
 FOLDER = '.opencoconut'
 _MAX_INDEX = 4 * 1024 * 1024
 _MAX_PACKED = workspace.MAX_TEXT + 65536
 _MAX_STORAGE = 96 * 1024 * 1024
 _MAX_VERSIONS = 320
+_MAX_NAMED = 80
 _MAX_REVIEWS = 400
+_SAVE_TITLES = {
+    'manual': '自动保存', 'ai': 'AI 改稿', 'merge': '合并修改',
+    'voice': '语音改稿', 'voiceUndo': '语音撤销', 'voiceRedo': '语音重做',
+    'voiceRestore': '语音恢复版本',
+}
+_RESTORES = {'restore', 'voiceRestore'}
+_CHECKPOINTS = {'checkpoint', 'voiceCheckpoint'}
+_ORIGINS = set(_SAVE_TITLES) | _RESTORES | _CHECKPOINTS | {'before', 'accept', 'beforeRestore', 'undoVersion'}
 _MUTEX = threading.Lock()
 _PEERS = {}
 _CONFLICT = '磁盘文件已变化，已暂停保存。请对比并合并两份内容。'
@@ -174,6 +183,13 @@ def _author(data):
     return author
 
 
+def _title(data):
+    title = _text(data.get('title'), 80).strip()
+    if any(ord(c) < 32 for c in title):
+        raise ValueError('版本名称不能包含控制字符')
+    return title
+
+
 def _manifest(path):
     if not _stamp(path):
         return {'versions': [], 'reviews': []}
@@ -194,6 +210,12 @@ def _manifest(path):
                             or type(record['named']) is not bool):
                         raise ValueError(_INVALID)
                     _text(record['title'], 120)
+                    # Older manifests had no source labels or undo pointers.
+                    record.setdefault('origin', 'checkpoint' if record['named'] else 'manual')
+                    if record['origin'] not in _ORIGINS:
+                        raise ValueError(_INVALID)
+                    if record['origin'] in _RESTORES and not re.fullmatch('[a-f0-9]{32}', record['backup']):
+                        raise ValueError(_INVALID)
                 else:
                     _text(record['quote'], 8000, True)
                     _text(record['body'], 8000, True)
@@ -218,27 +240,39 @@ def _encoded(doc):
 
 
 def _snapshot(folder, item):
-    raw = _read(folder / (item['digest'] + '.z'), _MAX_PACKED)
     try:
+        raw = _read(folder / (item['digest'] + '.z'), _MAX_PACKED)
         decoder = zlib.decompressobj()
         text = decoder.decompress(raw, workspace.MAX_TEXT + 1)
         if (len(text) > workspace.MAX_TEXT or not decoder.eof or decoder.unused_data
                 or _digest(text) != item['digest']):
             raise ValueError(_INVALID)
         return text.decode('utf8')
-    except (zlib.error, UnicodeError) as exc:
+    except (FileNotFoundError, zlib.error, UnicodeError) as exc:
         raise ValueError(_INVALID) from exc
 
 
-def _add(versions, pending, name, text, author, title, *, named=False):
+def _add(versions, pending, name, text, author, title, origin, *, named=False):
     raw = text.encode('utf8')
     if len(raw) > workspace.MAX_TEXT:
         raise ValueError('单个文本文件不能超过 8 MiB')
     digest = _digest(raw)
     packed = zlib.compress(raw, 1)
     pending[digest] = packed
-    versions.insert(0, dict(file=name, key=secrets.token_hex(16), at=time.time_ns() // 1_000_000,
-                            digest=digest, size=len(packed), author=author, title=title, named=named))
+    row = dict(file=name, key=secrets.token_hex(16), at=time.time_ns() // 1_000_000,
+               digest=digest, size=len(packed), author=author, title=title, named=named, origin=origin)
+    versions.insert(0, row)
+    return row
+
+
+def _check_pins(versions):
+    # Even with a full set of pinned drafts, reserve space for both sides
+    # of a restore. Multiple names for identical source share one blob.
+    pins = [v for v in versions if v['named']]
+    if len(pins) > _MAX_NAMED:
+        raise ValueError('此项目的命名版本已达 80 个，请先取消固定部分版本。')
+    if sum({v['digest']: v['size'] for v in pins}.values()) > _MAX_STORAGE - 2 * _MAX_PACKED:
+        raise ValueError('命名版本占用空间过多，请先取消固定部分版本。')
 
 
 def _trim(versions):
@@ -246,8 +280,6 @@ def _trim(versions):
     removed = set()
     sizes = {item['digest']: item['size'] for item in versions}
     used = sum(sizes.values())
-    if sum(bool(item.get('named')) for item in versions) > 80:
-        raise ValueError('此项目的命名版本已达 80 个。')
     for index in range(len(versions)-1, 1, -1):
         if len(versions) <= _MAX_VERSIONS and used <= _MAX_STORAGE:
             break
@@ -259,9 +291,19 @@ def _trim(versions):
             used -= sizes[token]
     if len(versions) > _MAX_VERSIONS or used > _MAX_STORAGE:
         raise ValueError('项目历史空间已满，请先备份项目和 .opencoconut 目录。')
-    if used > _MAX_STORAGE - 2 * _MAX_PACKED and versions[0].get('named'):
-        raise ValueError('命名版本占用空间过多，请导出 ZIP 另行保存。')
     return removed
+
+
+def _undo_pair(versions, digest):
+    """Only a live rollback and its own preceding backup may be undone."""
+    edits = (v for v in versions if v['origin'] not in _CHECKPOINTS)
+    latest = next(edits, None)
+    if not latest or latest['origin'] not in _RESTORES or latest['digest'] != digest:
+        return None, None
+    backup = next(edits, None)
+    if not backup or backup['origin'] != 'beforeRestore' or backup['key'] != latest['backup']:
+        return None, None
+    return latest, backup
 
 
 def _find(items, data):
@@ -331,7 +373,7 @@ def _watch(path, index, name, data):
         result['text'] = _read(path, workspace.MAX_TEXT).decode('utf8')
     if changed or signal != data.get('signal'):
         doc = _manifest(index)
-        latest = next((v for v in doc['versions'] if v['file'] == name and not v.get('named')), None)
+        latest = next((v for v in doc['versions'] if v['file'] == name and v['origin'] not in _CHECKPOINTS), None)
         if changed and latest and latest['digest'] == _digest(result['text'].encode()):
             result['author'] = latest['author']
         result['open'] = sum(r['file'] == name and r['status'] == 'open' for r in doc['reviews'])
@@ -359,27 +401,56 @@ def action(main, data):
             return [{k: r[k] for k in ('key', 'kind', 'at', 'author', 'line', 'quote', 'body',
                                        'status', 'by', 'closed') if k in r} for r in reviews]
         if op == 'history':
-            return [{k: v[k] for k in ('key', 'at', 'author', 'title', 'named')} for v in versions]
+            digest = _digest(_read(path, workspace.MAX_TEXT))
+            undo, _ = _undo_pair(versions, digest)
+            return [dict(key=v['key'], at=v['at'], author=v['author'], title=v['title'],
+                         named=v['named'], origin=v['origin'], current=v['digest'] == digest,
+                         compiled=v.get('compiled') is True, canUndo=v is undo) for v in versions]
         if op == 'version':
             return _snapshot(folder, _find(versions, data))
 
         author = _author(data)
         current = _read(path, workspace.MAX_TEXT).decode('utf8')
-        if op not in ('resolve', 'reject') and current != data.get('old'):
+        naming = op in ('nameVersion', 'unpinVersion')
+        if op not in ('resolve', 'reject') and (not naming or 'old' in data) and current != data.get('old'):
             raise ValueError(_CONFLICT)
+        if naming:
+            item = _find(versions, data)
+            item['named'] = op == 'nameVersion'
+            if item['named']:
+                item['title'] = _title(data)
+                _check_pins(doc['versions'])
+                _snapshot(folder, item)
+            _write(index, _encoded(doc))
+            return True
         pending = {}
-        new, title = current, '自动保存'
+        new, origin = current, op
         if op == 'save':
+            origin = data.get('origin', 'manual')
+            if not isinstance(origin, str) or origin not in _SAVE_TITLES:
+                raise ValueError('未知保存来源')
+            title = _SAVE_TITLES[origin]
             new = _text(data.get('text'), workspace.MAX_TEXT, blank=True)
             if new == current:
                 return True
         elif op == 'checkpoint':
-            title = _text(data.get('title'), 80).strip()
-            _add(doc['versions'], pending, name, current, author, title, named=True)
+            if data.get('origin') == 'voice':
+                origin = 'voiceCheckpoint'
+            _add(doc['versions'], pending, name, current, author, _title(data), origin, named=True)
+            _check_pins(doc['versions'])
         elif op == 'restore':
             item = _find(versions, data)
             new = _snapshot(folder, item)
-            title = '回滚 · ' + item['title'][:94]
+            if data.get('origin') == 'voiceRestore':
+                origin = 'voiceRestore'
+            prefix = '语音恢复版本' if origin == 'voiceRestore' else '回滚'
+            title = prefix + ' · ' + re.sub(r'^(?:(?:回滚|语音恢复版本) · )+', '', item['title'])[:94]
+        elif op == 'undoVersion':
+            latest, backup = _undo_pair(versions, _digest(current.encode()))
+            if not latest or latest['key'] != data.get('key'):
+                raise ValueError('只能撤销当前文件最近一次回滚。请重新核对历史版本。')
+            new = _snapshot(folder, backup)
+            title = '撤销回滚'
         elif op in ('comment', 'suggest'):
             notes = doc['reviews']
             if len(notes) >= _MAX_REVIEWS:
@@ -399,9 +470,18 @@ def action(main, data):
                         by=author, closed=time.time_ns() // 1_000_000)
 
         if new != current:
-            if not versions or versions[0]['digest'] != _digest(current.encode()):
-                _add(doc['versions'], pending, name, current, '原文件', '修改前')
-            _add(doc['versions'], pending, name, new, author, title)
+            entries = doc['versions']
+            if origin in _RESTORES:
+                backup = _add(entries, pending, name, current, author, '回滚前', 'beforeRestore')
+                row = _add(entries, pending, name, new, author, title, origin)
+                row['backup'] = backup['key']
+            else:
+                previous = versions[0] if versions else None
+                if not previous or previous['digest'] != _digest(current.encode()):
+                    previous = _add(entries, pending, name, current, '原文件', '修改前', 'before')
+                if op == 'save' and data.get('compiledBase') is True:
+                    previous['compiled'] = True
+                _add(entries, pending, name, new, author, title, origin)
         removed = _trim(doc['versions']) if pending else set()
         metadata = _encoded(doc)
         _publish(index, metadata, pending, path, current, new)
@@ -410,4 +490,54 @@ def action(main, data):
         for digest in removed:
             with suppress(OSError):
                 (folder / (digest + '.z')).unlink(missing_ok=True)
-        return new if op in ('accept', 'restore') else True
+        if data.get('details') is True and op in ('restore', 'undoVersion'):
+            return dict(text=new, key=doc['versions'][0]['key'] if new != current else None)
+        return new if op in ('accept', 'restore', 'undoVersion') else True
+
+
+def rename(main, source, destination):
+    """Move the live entries only. Trash and project snapshots retain their own paths."""
+    root = main.parent
+    old, new = (path.relative_to(root).as_posix() for path in (source, destination))
+    folder = root / FOLDER
+    index = folder / 'index.json'
+    with _MUTEX, _locked(folder):
+        _check_path(source)
+        _check_path(destination)
+        if source.samefile(main) or source in destination.parents:
+            raise ValueError('不能移动主文件或将目录移入自身')
+        if destination.exists():
+            raise ValueError(f'{new} 已存在，请换一个名称')
+        stamp = _stamp(index)
+        doc = _manifest(index)
+        records = doc['versions'] + doc['reviews']
+        moves = {old: new}
+        if records and source.is_dir():
+            # A deleted child may still have a timeline under this prefix.
+            # Its trash entry will restore it under the original name.
+            moves = {name: new + name[len(old):] for name in workspace.tree(main)['files']
+                     if name.startswith(old + '/')}
+        occupied = {row['file'] for row in records}.intersection(moves.values())
+        if occupied:
+            raise ValueError(f'{min(occupied)} 已有历史版本或批注，请换一个名称。')
+        changed = False
+        for row in records:
+            if row['file'] in moves:
+                row['file'] = _text(moves[row['file']], 4096)
+                changed = True
+        metadata = _encoded(doc) if changed else None
+        original = source.lstat()
+        source.rename(workspace.new_path(main, new))
+        if changed:
+            try:
+                _write(index, metadata, expected=stamp)
+            except Exception:
+                # _write atomically publishes the new index. If it failed,
+                # reverse the move without overwriting another author's file.
+                _check_path(source)
+                _check_path(destination)
+                if source.exists() or not os.path.samestat(original, destination.lstat()):
+                    raise ValueError('路径在重命名期间发生变化，历史仍保留在原路径，请检查两个文件。')
+                destination.rename(source)
+                raise
+        jobs.invalidate(main)

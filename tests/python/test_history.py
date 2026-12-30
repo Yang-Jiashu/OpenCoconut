@@ -75,6 +75,122 @@ except ValueError as exc:
         self.assertIn(self.main.read_text(), ('Alice', 'Bob'))
         self.assertEqual(len(self.act('history')), 2)
 
+    def test_labeled_saves_named_management_and_legacy_manifest(self):
+        old = 'First\r\n'
+        for origin in ('voice', 'voiceUndo', 'voiceRedo', 'ai', 'merge', 'manual'):
+            self.act('save', old=old, text=origin, origin=origin)
+            latest, last = self.act('history')[:2]
+            self.assertEqual(latest['origin'], origin)
+            self.assertTrue(latest['current'])
+            self.assertFalse(last['current'])
+            old = origin
+        index = self.folder/'index.json'
+        doc = json.loads(index.read_bytes())
+        del doc['versions'][0]['origin']
+        index.write_bytes(json.dumps(doc).encode())
+        self.assertEqual(self.act('history')[0]['origin'], 'manual')
+        voice_key = self.act('history')[-2]['key']
+        stamp = history._stamp(self.main)
+        self.act('nameVersion', key=voice_key, title='Draft')
+        self.act('nameVersion', key=voice_key, title='Camera-ready', old=old)
+        pinned = self.act('history')[-2]
+        self.assertEqual((pinned['title'], pinned['origin'], pinned['named']), ('Camera-ready', 'voice', True))
+        self.assertEqual(self.act('version', key=voice_key), 'voice')
+        self.act('unpinVersion', key=voice_key)
+        self.assertEqual(self.act('history')[-2], {**pinned, 'named':False})
+        self.assertEqual(history._stamp(self.main), stamp)
+        for invalid in ('', ' ', 'bad\ntitle', 'x'*81):
+            with self.assertRaises(ValueError):
+                self.act('nameVersion', key=voice_key, title=invalid)
+        with self.assertRaisesRegex(ValueError, '磁盘文件已变化'):
+            self.act('nameVersion', key=voice_key, title='Draft', old='stale')
+        for origin in ('restore', 'checkpoint', 'beforeRestore', 'undoVersion', '<script>', []):
+            with self.assertRaises(ValueError):
+                self.act('save', old=old, text='spoofed', origin=origin)
+        self.assertEqual(history._stamp(self.main), stamp)
+
+    def test_undo_exact_restore_survives_reopen_rename_and_checkpoint(self):
+        self.act('save', old='First\r\n', text='Latest', origin='voice')
+        original = self.act('history')[-1]
+        restored = self.act('restore', old='Latest', key=original['key'], origin='voiceRestore', details=True)
+        head, backup, prior, _ = self.act('history')
+        self.assertEqual(restored, {'text':'First\r\n', 'key':head['key']})
+        self.assertEqual(head['origin'], 'voiceRestore')
+        self.assertTrue(head['canUndo'])
+        self.assertEqual((backup['origin'], backup['title']), ('beforeRestore','回滚前'))
+        self.assertNotEqual(backup['key'], prior['key'])
+        self.assertEqual(self.act('version', key=backup['key']), 'Latest')
+        self.assertEqual(len(list(self.folder.glob('*.z'))), 2)
+        self.act('nameVersion', key=head['key'], title='Restored')
+        self.act('checkpoint', old='First\r\n', title='Voiced', origin='voice')
+        self.assertEqual(self.act('history')[0]['origin'], 'voiceCheckpoint')
+        self.assertTrue(self.act('history')[1]['canUndo'])
+        with self.assertRaises(ValueError):
+            self.act('undoVersion', old='First\r\n', key=backup['key'])
+        # No process-local undo stack or selected editor range is required.
+        code = '''
+import json,sys
+from pathlib import Path
+from backend import history
+result = history.action(Path(sys.argv[1]), dict(op='undoVersion', file='main.tex',
+                        old='First\\r\\n', key=sys.argv[2], details=True))
+print(json.dumps(result))
+'''
+        reply = subprocess.check_output([sys.executable,'-B','-X','utf8','-c',code,
+                                         str(self.main),head['key']], cwd=paths.BASE, timeout=15)
+        rows = self.act('history')
+        self.assertEqual(json.loads(reply), {'text':'Latest','key':rows[0]['key']})
+        self.assertFalse(any(r['canUndo'] for r in rows))
+        self.assertEqual(rows[0]['origin'], 'undoVersion')
+        self.assertEqual(self.main.read_bytes(), b'Latest')
+        with self.assertRaises(ValueError):
+            self.act('undoVersion', old='Latest', key=head['key'])
+        self.assertEqual(self.act('restore', key=prior['key'], old='Latest', details=True),
+                         {'text':'Latest', 'key':None})
+        self.assertEqual(self.act('history'), rows)
+
+    def test_undo_rejects_stale_external_replacement_and_later_edits(self):
+        self.act('save', old='First\r\n', text='Second')
+        self.act('restore', old='Second', key=self.act('history')[-1]['key'])
+        key = self.act('history')[0]['key']
+        self.main.write_bytes(b'External')
+        self.assertFalse(any(r['canUndo'] for r in self.act('history')))
+        for old in ('First\r\n','External'):
+            with self.assertRaises(ValueError):
+                self.act('undoVersion', old=old, key=key)
+        self.assertEqual(self.main.read_bytes(), b'External')
+        self.act('save', old='External', text='First\r\n')
+        with self.assertRaises(ValueError):
+            self.act('undoVersion', old='First\r\n', key=key)
+        # Restoring a previous rollback must not accumulate nested prefixes.
+        self.act('save', old='First\r\n', text='Second')
+        self.act('restore', old='Second', key=key, origin='voiceRestore')
+        self.assertEqual(self.act('history')[0]['title'], '语音恢复版本 · 修改前')
+
+    def test_restore_capacity_and_corrupt_backup_do_not_lose_current_source(self):
+        self.act('checkpoint', old='First\r\n', title='Keep')
+        key = self.act('history')[0]['key']
+        self.act('save', old='First\r\n', text='Second')
+        rows = self.act('history')
+        with patch.object(history, '_MAX_NAMED', 1), self.assertRaises(ValueError):
+            self.act('nameVersion', key=rows[0]['key'], title='Overflow')
+        with patch.object(history, '_MAX_VERSIONS', 2), self.assertRaises(ValueError):
+            self.act('restore', old='Second', key=key)
+        with patch.object(history, '_MAX_STORAGE', 1), self.assertRaises(ValueError):
+            self.act('restore', old='Second', key=key)
+        self.assertEqual(self.act('history'), rows)
+        self.assertEqual(self.main.read_bytes(), b'Second')
+        with patch.object(history, '_MAX_VERSIONS', 3):
+            self.act('restore', old='Second', key=key)
+            head, backup, pin = self.act('history')
+            self.assertEqual(pin['key'], key)
+            self.assertEqual(self.act('version', key=backup['key']), 'Second')
+            blob = self.folder/(history._digest(b'Second') + '.z')
+            blob.write_bytes(b'corrupt')
+            with self.assertRaises(ValueError):
+                self.act('undoVersion', old='First\r\n', key=head['key'])
+            self.assertEqual(self.main.read_bytes(), b'First\r\n')
+
     def test_metadata_and_source_failures_leave_previous_history_intact(self):
         self.act('checkpoint', title='First draft', old='First\r\n')
         previous = self.act('history')
@@ -120,7 +236,8 @@ except ValueError as exc:
         self.assertEqual(self.act('reviews'), [])
         self.assertEqual(self.act('history'), [])
         self.assertEqual(self.act('watch')['open'], 0)
-        for op, query in [('version','history'), ('restore','history'), ('resolve','reviews')]:
+        for op, query in [('version','history'), ('restore','history'), ('resolve','reviews'),
+                          ('nameVersion','history'), ('unpinVersion','history'), ('undoVersion','history')]:
             key = self.act(query, file='other.tex')[0]['key']
             with self.assertRaises(ValueError):
                 self.act(op, old='First\r\n', key=key)

@@ -56,7 +56,9 @@ class GuestTests(unittest.TestCase):
                         {'Host':'example.com'}]:
             self.request({'op':'read'}, headers=headers, status=403)
         for op in ('ai', 'aiSettings', 'build', 'history', 'restore', 'accept', 'reject', 'resolve', 'share',
-                   'version', 'manage', 'integration', 'tree', 'projects', 'export'):
+                   'version', 'manage', 'integration', 'tree', 'projects', 'export', 'checkpoint',
+                   'nameVersion', 'unpinVersion', 'undoVersion', 'projectHistory', 'projectPreview',
+                   'projectRestore', 'projectCheckpoint', 'projectDelete'):
             self.request(dict(op=op), status=403)
         for name in ('private.tex', '../another.tex', '.opencoconut/index.json'):
             self.request(dict(op='watch', file=name), status=403)
@@ -68,7 +70,11 @@ class GuestTests(unittest.TestCase):
         self.request(dict(op='comment', author='A', body='Note', quote='First', start=0, old=base['text']))
         review = self.request(dict(op='reviews'))['value'][0]
         self.assertEqual(review['author'], '访客 · A')
-        self.assertTrue(self.request(dict(op='save', old=base['text'], text='Second'))['value'])
+        self.assertTrue(self.request(dict(op='save', old=base['text'], text='Second',
+                                          origin='voiceRestore', compiledBase=True))['value'])
+        rows = sharing.edit(self.main, dict(op='history', file='main.tex'))
+        self.assertEqual(rows[0]['origin'], 'manual')
+        self.assertFalse(any(r['compiled'] or r['canUndo'] for r in rows))
         self.assertIn('error', self.request(dict(op='save', old=base['text'], text='Stale')))
         self.assertEqual(self.main.read_bytes(), b'Second')
         sharing.edit(self.main, dict(op='save', file='main.tex', old='Second', text='Third'))
@@ -76,6 +82,19 @@ class GuestTests(unittest.TestCase):
         self.assertEqual(changed['text'], 'Third')
         self.assertEqual(changed['open'], 1)
         self.assertNotIn('text', self.request(dict(op='watch', stamp=changed['stamp']))['value'])
+
+    def test_owners_file_restore_and_undo_keep_a_valid_invitation(self):
+        self.assertTrue(sharing.active(self.main))
+        self.assertFalse(sharing.active(self.root/'private.tex'))
+        def edit(op, **args):
+            return sharing.edit(self.main,dict(op=op,file='main.tex',**args))
+
+        edit('save',old='First\r\n',text='Second')
+        before = edit('history')[-1]
+        result = edit('restore',key=before['key'],old='Second',details=True)
+        self.assertEqual(self.request(dict(op='read'))['value'], 'First\r\n')
+        edit('undoVersion',key=result['key'],old='First\r\n')
+        self.assertEqual(self.request(dict(op='read'))['value'], 'Second')
 
     def test_new_file_at_reused_path_does_not_inherit_invitation(self):
         self.main.rename(self.root/'old.tex')
