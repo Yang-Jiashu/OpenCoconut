@@ -22,6 +22,10 @@ jobs:
           python3 -m unittest tests.python.test_updates tests.python.test_extension_package
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/vsce" @vscode/vsce@4.1.1
           python3 tools/package_release.py --tag "$GITHUB_REF_NAME" --vsce "$RUNNER_TEMP/vsce/node_modules/.bin/vsce"
+          notes=".github/releases/$GITHUB_REF_NAME.md"
+          if [ -s "$notes" ]; then
+            cp "$notes" dist/RELEASE.md
+          fi
           cd dist
           sha256sum --check SHA256SUMS
           for archive in ./*.zip ./*.vsix; do
@@ -48,7 +52,10 @@ jobs:
         run: |
           cd dist
           sha256sum --check SHA256SUMS
+          if [ ! -s RELEASE.md ]; then
+            echo "下载 OpenCoconut-*.zip 或 VS Code 的 .vsix 文件。[使用指南](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide.md)" > RELEASE.md
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "OpenCoconut $GITHUB_REF_NAME" \
-            --notes "桌面版请下载 OpenCoconut-*.zip，解压后按 README 启动。VS Code 用户请下载 .vsix，选择「从 VSIX 安装」。两种方式均需 Python 3.9+，首次启动和编译需联网。更新入口在主页底部或 VS Code 命令面板。 [使用指南](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide.md)" \
+            --notes-file RELEASE.md \
             ./*.zip ./*.vsix SHA256SUMS

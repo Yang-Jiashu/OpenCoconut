@@ -6,7 +6,7 @@ Ask for several edits at once. Interrupt anytime, review each diff and say “Co
 
 <p align="center">
   <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>Download desktop</strong></a> ·
-  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip">Sample paper</a> ·
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip">Voice demo</a> ·
   <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut">VS Code</a> ·
   <a href="plugins/opencoconut">Codex plugin</a> ·
   <a href="docs/guide.en.md">User guide</a> ·
@@ -24,13 +24,13 @@ Ask for several edits at once. Interrupt anytime, review each diff and say “Co
 
 > “Change the square in equation eq:power to a cube. Update the paragraph containing ‘quadratic penalty’ to say ‘cubic penalty’, keeping the equation reference and citation. Then shorten the abstract, mention the cubic penalty and keep the numbers.”
 
-The [main branch](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip) supports **2–8 edits per plan**, including edits across files. Each step gets a trial build in a copy, a separate approval and a full build before the next step starts. Pause to revise a step or cancel to keep only the changes already applied.
+The desktop app supports **2–8 edits per plan**, including edits across files. Each step gets a trial build in a copy, a separate approval and a full build before the next step starts. Pause to revise a step or cancel to keep only the changes already applied.
 
-Drag the [two-file example](tools/demo/plan) onto the home screen. Enable voice confirmation and project passage sharing before the call. For complex rewrites, enable the text assistant too. [Setup and tests](docs/guide.en.md#multi-step-voice-editing) · Plans are not included in the v0.2.0 download.
+Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen. Enable voice confirmation and project passage sharing before the call. For complex rewrites, enable the text assistant too. [Setup and tests](docs/guide.en.md#multi-step-voice-editing) · [Example source](tools/demo/plan)
 
 ## Try interrupting the assistant
 
-Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip) onto the home screen. Select the lines between the two `VOICE` comments in `main.tex` and [start a voice call](docs/guide.en.md#voice-editing).
+Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/Reviewer.zip) onto the home screen. Select the lines between the two `VOICE` comments in `main.tex` and [start a voice call](docs/guide.en.md#voice-editing).
 
 > “The median is 959 ms. Can we say updates consistently take less than a second?”<br>
 > Interrupt the reply with “Wait. Lower the threshold to one second. Mark slower updates in red. Keep the median, add P95 and the count over one second, then rewrite the conclusion.”

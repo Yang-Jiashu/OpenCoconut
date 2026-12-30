@@ -40,7 +40,7 @@ class ExtensionPackageTests(unittest.TestCase):
                 self.assertEqual(bool(list(dest.glob('*.zip'))), not marketplace)
 
     @unittest.skipUnless((package_release.ROOT / '.git').exists(), 'requires a Git checkout')
-    def test_desktop_update_and_reviewer_import(self):
+    def test_desktop_update_and_example_imports(self):
         version = (package_release.ROOT / 'VERSION').read_text('ascii').strip()
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp).resolve()
@@ -48,8 +48,9 @@ class ExtensionPackageTests(unittest.TestCase):
                 package_release.package(dest, 'vsce', tag='v' + version)
             desktop = dest / f'OpenCoconut-{version}.zip'
             reviewer = dest / 'Reviewer.zip'
+            plan = dest / 'VoicePlan.zip'
             sums = (dest / 'SHA256SUMS').read_bytes()
-            files = [desktop, dest / f'opencoconut-{version}.vsix', reviewer]
+            files = [desktop, dest / f'opencoconut-{version}.vsix', reviewer, plan]
             hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
             self.assertCountEqual(sums.decode('ascii').splitlines(),
                                   [digest + '  ' + name for name, digest in hashes.items()])
@@ -61,16 +62,20 @@ class ExtensionPackageTests(unittest.TestCase):
             self.assertLessEqual(desktop.stat().st_size, updates.LIMIT)
             updates.unpack(desktop.read_bytes(), app, version)
             for rel in ('.agents/plugins/marketplace.json', 'plugins/opencoconut/.codex-plugin/plugin.json',
-                        'plugins/opencoconut/.mcp.json', 'plugins/opencoconut/server.py'):
+                        'plugins/opencoconut/.mcp.json', 'plugins/opencoconut/server.py',
+                        'frontend/js/voice-plan.js', 'backend/voice_check.py', 'backend/snapshots.py'):
                 self.assertTrue((app / rel).is_file(), rel)
 
-            names = ('main.tex', 'latency.sty', 'samples.tex')
-            with ZipFile(reviewer) as archive:
-                self.assertCountEqual(archive.namelist(), names)
-            with patch.object(package, 'projects_dir', return_value=dest / 'projects'), \
-                    patch.dict(package._import_roots), reviewer.open('rb') as stream:
-                main = package.import_zip(reviewer.name, stream, reviewer.stat().st_size)
-            self.assertEqual(main.name, 'main.tex')
-            source = package_release.ROOT / 'tools/demo/reviewer'
-            for name in names:
-                self.assertEqual((main.parent / name).read_bytes(), (source / name).read_bytes())
+            for example, folder, names in (
+                    (reviewer, 'reviewer', ('main.tex', 'latency.sty', 'samples.tex')),
+                    (plan, 'plan', ('main.tex', 'equations.tex'))):
+                with self.subTest(example=example.name):
+                    with ZipFile(example) as archive:
+                        self.assertCountEqual(archive.namelist(), names)
+                    with patch.object(package, 'projects_dir', return_value=dest / 'projects'), \
+                            patch.dict(package._import_roots), example.open('rb') as stream:
+                        main = package.import_zip(example.name, stream, example.stat().st_size)
+                    self.assertEqual(main.name, 'main.tex')
+                    for name in names:
+                        actual = (main.parent / name).read_bytes()
+                        self.assertEqual(actual, (app / 'tools/demo' / folder / name).read_bytes())

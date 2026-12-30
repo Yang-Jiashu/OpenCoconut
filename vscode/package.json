@@ -2,7 +2,7 @@
   "name": "opencoconut",
   "displayName": "OpenCoconut – LaTeX & PDF Preview",
   "publisher": "Yang-Jiashu",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Compile LaTeX locally on save, preview the PDF side by side and jump to errors. 本地编译 LaTeX，保存后刷新 PDF，点击定位报错。",
   "license": "MIT",
   "engines": { "vscode": "^1.96.0" },

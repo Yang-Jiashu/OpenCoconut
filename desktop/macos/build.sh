@@ -15,6 +15,7 @@ app="$work/OpenCoconut.app"
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp -X "$here/Info.plist" "$bundle/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(cat "$root/VERSION")" "$bundle/Info.plist"
 icon="$root/frontend/assets/OpenCoconut.icns"
 if [ -f "$icon" ]; then
     cp -X "$icon" "$bundle/Resources/"

@@ -330,7 +330,7 @@ codex plugin add opencoconut@opencoconut-local
 
 ### 多步骤语音改稿
 
-从[主分支源码](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip)启动，把解压目录中的 [tools/demo/plan](../tools/demo/plan) 文件夹拖入主页，等首次编译成功。示例中数字和文献仅用于演示。
+启动桌面版 v0.3.0 或更高版本。把 [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) 拖入主页，等首次编译成功。示例源码在 [tools/demo/plan](../tools/demo/plan)。示例中数字和文献仅用于演示。
 
 1. 在内置 MiniCPM-o 或 OpenAI Realtime 通话前，勾选「说“确认”后应用并编译」和「允许语音定位并共享本项目的选段」。复杂改写建议再勾选「本次通话用文字助手后台改稿」，核对服务和费用。
 2. 一次说完“先把公式 eq:power 的平方改成立方，再把含 quadratic penalty 的段落改成三次惩罚并保留引用，最后精简摘要，写明用了三次惩罚，保留数字”。打开「查看全部步骤」，核对目标和顺序。

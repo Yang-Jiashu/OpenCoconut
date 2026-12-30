@@ -6,7 +6,7 @@ OpenCoconut 是一款开源的全双工 LaTeX 论文写作助手。<br>
 
 <p align="center">
   <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/latest"><strong>下载桌面版</strong></a> ·
-  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip">下载示例论文</a> ·
+  <a href="https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip">下载语音示例</a> ·
   <a href="https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut">VS Code</a> ·
   <a href="plugins/opencoconut">Codex 插件</a> ·
   <a href="docs/guide.md">使用指南</a> ·
@@ -24,13 +24,13 @@ OpenCoconut 是一款开源的全双工 LaTeX 论文写作助手。<br>
 
 > “先把公式 eq:power 里的平方改成立方。再把含有 quadratic penalty 的那段改成三次惩罚，保留公式和文献引用。最后精简摘要，写明用了三次惩罚，保留实验数字。”
 
-[主分支源码](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip)支持一次安排 **2–8 处修改**，可跨文件。每一步先在副本试编译，等你确认后才写入。正式编译通过，再处理下一处。说“暂停”可以改口，取消计划会保留已确认的改动。
+桌面版支持一次安排 **2–8 处修改**，可跨文件。每一步先在副本试编译，等你确认后才写入。正式编译通过，再处理下一处。说“暂停”可以改口，取消计划会保留已确认的改动。
 
-把[两文件示例](tools/demo/plan)拖到主页。通话前开启 **语音确认** 和 **定位并共享项目选段**。复杂改写建议再开启文字助手。[配置与复测](docs/guide.md#多步骤语音改稿) · v0.2.0 下载包尚未包含多步计划。
+把 [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) 拖到主页。通话前开启 **语音确认** 和 **定位并共享项目选段**。复杂改写建议再开启文字助手。[配置与复测](docs/guide.md#多步骤语音改稿) · [示例源码](tools/demo/plan)
 
 ## 试着打断 AI
 
-把 [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip) 拖到主页，选中 `main.tex` 两条 `VOICE` 注释之间的内容，打开[语音](docs/guide.md#语音改稿)。
+把 [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/Reviewer.zip) 拖到主页，选中 `main.tex` 两条 `VOICE` 注释之间的内容，打开[语音](docs/guide.md#语音改稿)。
 
 > “中位数是 959 毫秒，能写稳定秒开吗？”<br>
 > 趁助手还在解释，插一句“等一下，把参考线降到一秒，超过的标红。保留中位数，补上 P95 和超线次数，再改写结论。”

@@ -4,7 +4,7 @@
 
 ## 直接试用
 
-下载 [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip)，拖到 OpenCoconut 主页。也可将本目录中的 `main.tex`、`latency.sty` 和 `samples.tex` 打包导入。选中主文件两条 VOICE 注释之间的内容，打开「语音」，使用内置双工，开启语音确认。原始样本和第二页留在选区外。
+下载 [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/Reviewer.zip)，拖到 OpenCoconut 主页。也可将本目录中的 `main.tex`、`latency.sty` 和 `samples.tex` 打包导入。选中主文件两条 VOICE 注释之间的内容，打开「语音」，使用内置双工，开启语音确认。原始样本和第二页留在选区外。
 
 | 时机 | 你说的话 |
 | --- | --- |
@@ -41,4 +41,4 @@ python3 tools/record_minicpm.py --scene reviewer --with-audio --output reviewer.
 
 ## English
 
-Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.2.0/Reviewer.zip) onto the home screen. Select the block between the two `VOICE` comments in `main.tex` and [start a voice call](../../../docs/guide.en.md#voice-editing). Ask why the median alone cannot establish consistent sub-second previews. Interrupt the reply and ask for a 1000 ms limit, red bars over the limit, the median, P95 and the count over the limit out of 21. Request a one-sentence conclusion. Review the diff and say “Confirm”, then “Show page two” and “End call”. To try a revision, say “Discard” after the first proposal, then ask for the same chart and statistics with the count before the median in the conclusion. Confirm only after reviewing the new diff. The PDF uses 21 prior measurements. Its chart and counts are calculated by LaTeX. The recording prompts are in Chinese.
+Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/Reviewer.zip) onto the home screen. Select the block between the two `VOICE` comments in `main.tex` and [start a voice call](../../../docs/guide.en.md#voice-editing). Ask why the median alone cannot establish consistent sub-second previews. Interrupt the reply and ask for a 1000 ms limit, red bars over the limit, the median, P95 and the count over the limit out of 21. Request a one-sentence conclusion. Review the diff and say “Confirm”, then “Show page two” and “End call”. To try a revision, say “Discard” after the first proposal, then ask for the same chart and statistics with the count before the median in the conclusion. Confirm only after reviewing the new diff. The PDF uses 21 prior measurements. Its chart and counts are calculated by LaTeX. The recording prompts are in Chinese.

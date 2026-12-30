@@ -1,4 +1,4 @@
-"""Package the tracked application, importable example and VS Code extension."""
+"""Package the tracked application, importable examples and VS Code extension."""
 import argparse
 import hashlib
 import json
@@ -38,8 +38,10 @@ def package(dest, vsce, tag=None, *, marketplace=False):
     build_zip(archive, ROOT, files, name + '/')
     reviewer = dest / 'Reviewer.zip'
     build_zip(reviewer, ROOT / 'tools/demo/reviewer', ('main.tex', 'latency.sty', 'samples.tex'))
+    plan = dest / 'VoicePlan.zip'
+    build_zip(plan, ROOT / 'tools/demo/plan', ('main.tex', 'equations.tex'))
     build_vsix(vsix, vsce, manifest)
-    hashes = [hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name for f in (archive, vsix, reviewer)]
+    hashes = [hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name for f in (archive, vsix, reviewer, plan)]
     (dest/'SHA256SUMS').write_text('\n'.join(hashes)+'\n', encoding='ascii')
 
 

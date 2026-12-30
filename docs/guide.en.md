@@ -343,7 +343,7 @@ Trials use cached packages and allow 96 MiB, 4,096 entries and 30 seconds. Run a
 
 ### Multi-step voice editing
 
-Start from the [main branch](https://github.com/Yang-Jiashu/OpenCoconut/archive/refs/heads/main.zip). Drag the [tools/demo/plan](../tools/demo/plan) folder into the home screen and let the first build finish. The numbers and citation are fictional.
+Start desktop v0.3.0 or later. Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen and let the first build finish. The sample files are in [tools/demo/plan](../tools/demo/plan). The numbers and citation are fictional.
 
 1. Before a built-in MiniCPM-o or OpenAI Realtime call, enable voice confirmation and project passage sharing. For rewrites, enable the text assistant and check the provider and billing.
 2. Ask to cube the expression in eq:power, update the paragraph containing “quadratic penalty” while keeping both references, then shorten the abstract and mention the cubic penalty while keeping the numbers. Expand the list to check the order and targets.
