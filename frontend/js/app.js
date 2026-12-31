@@ -276,7 +276,7 @@ async function runBuild(job, resume, refresh) {
 }
 
 async function load(next, name, voiceGuard) {
-  // Only an in-project voice lookup can preserve the active microphone.
+  // Only guarded navigation within the same project may keep a live microphone.
   const locating = typeof voiceGuard === 'function' && next === project
   if (locating && !voiceGuard()) return
   const origin = project, ticket = ++loadId

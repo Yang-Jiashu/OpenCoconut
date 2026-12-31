@@ -63,7 +63,8 @@ class ExtensionPackageTests(unittest.TestCase):
             updates.unpack(desktop.read_bytes(), app, version)
             for rel in ('.agents/plugins/marketplace.json', 'plugins/opencoconut/.codex-plugin/plugin.json',
                         'plugins/opencoconut/.mcp.json', 'plugins/opencoconut/server.py',
-                        'frontend/js/voice-plan.js', 'backend/voice_check.py', 'backend/snapshots.py'):
+                        'frontend/js/voice-plan.js', 'frontend/js/paper-search.js',
+                        'backend/voice_check.py', 'backend/snapshots.py'):
                 self.assertTrue((app / rel).is_file(), rel)
 
             for example, folder, names in (

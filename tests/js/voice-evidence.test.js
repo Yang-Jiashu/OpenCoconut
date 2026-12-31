@@ -172,6 +172,29 @@ test('a heading can retrieve a child block that omits the name from its body',as
   assert.equal(result.sources[0].path,'training.tex')
 })
 
+test('local search includes literal appendices but never expands the reader or follows end-of-document inputs',async () => {
+  const files = {
+    'main.tex':'\\begin{document}A control group.\\bibliography{refs}\\appendix\\input{details}\\end{document}\\input{draft}',
+    'details.tex':'\\section{Extra} A sentinel cohort.\n\nDifferent measurements.',
+    'draft.tex':'Another sentinel cohort.'
+  }
+  const options = {question:'sentinel'}
+  assert.ok((await read(files,options)).error)
+  const result = await read(files,{...options,search:true})
+  assert.deepEqual(result.sources.map(s=>s.path),['details.tex'])
+  assert.equal(body(result),'A sentinel cohort.')
+})
+
+test('the local match list can find a title, a common heading and an acronym without unrelated neighbours',async () => {
+  const files = {'main.tex':'\\title{Deep dive}\\begin{document}\\section{Introduction}One cohort.'+
+    '\\section{Results}We measured X.\n\nControl group.\\end{document}'}
+  const matches = async question=>body(await read(files,{search:true,question}))
+  assert.equal(await matches('deep dive'),'Deep dive')
+  assert.equal(await matches('Results'),'We measured X.\nControl group.')
+  assert.equal(await matches('X'),'We measured X.')
+  assert.equal(await matches('neverhere'),'')
+})
+
 test('a targeted question beats role quotas and followups cannot cross a changed anchor', async () => {
   const files = {'main.tex':String.raw`\title{Pilot}
 \abstract{A short abstract.}\begin{document}

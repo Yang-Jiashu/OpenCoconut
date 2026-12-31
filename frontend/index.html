@@ -39,6 +39,9 @@
   <div id="uiZoom"></div>
   <a id="community" target="_blank" rel="noopener noreferrer" href="https://github.com/Yang-Jiashu/OpenCoconut">GitHub ↗</a>
   <div id="editorActions" hidden>
+    <button id="paperSearchOpen" title="搜索论文正文、图号和页码" aria-label="搜论文" aria-haspopup="dialog" data-shortcut="Shift+F">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜论文</span>
+    </button>
     <button id="projectTools" aria-expanded="false" aria-controls="toolList" aria-haspopup="menu" title="历史、协作、文献、同步与导出">项目工具 <span aria-hidden="true">⌄</span></button>
     <button id="ai" title="使用写作 Skills">✦ AI 助手</button>
     <button id="voiceOpen" aria-controls="voicePanel" aria-expanded="false" title="语音改稿" aria-label="语音改稿">
@@ -367,10 +370,21 @@
     <div class="row"><small>保存不会开启麦克风。</small><i></i><button class="primary" id="voiceSave" disabled>保存语音设置</button></div>
   </form>
 </dialog>
+<dialog id="paperSearch" aria-labelledby="paperSearchTitle">
+  <nav><strong id="paperSearchTitle">搜论文</strong><small>仅在本机搜索</small><i></i><button data-close aria-label="关闭论文搜索">×</button></nav>
+  <input type="search" id="paperQuery" role="combobox" aria-label="搜索论文" aria-autocomplete="list" aria-expanded="false" aria-controls="paperResults" placeholder="关键词、图号、章节、文件名或 PDF 页码" maxlength="160" autocomplete="off" spellcheck="false" autofocus>
+  <div id="paperExamples" aria-label="搜索示例">
+    <button>图 1</button><button>第 1 节</button><button id="paperLine"></button><button title="跳到 PDF 第 1 页">#1</button>
+  </div>
+  <small id="paperFeedback" role="status"></small>
+  <div id="paperResults" role="listbox" aria-label="搜索结果"></div>
+  <small id="paperHint">↑ ↓ 选择　↵ 跳转　Esc 关闭</small>
+</dialog>
 <main hidden>
   <aside id="sidebar" hidden></aside>
   <section id="sourcePane">
     <nav>
+      <button id="paperBack" hidden aria-label="返回搜索前的写作位置">↩<span> 返回</span></button>
       <select aria-label="切换源文件" id="files"></select>
       <i></i><small id="saved"></small>
       <button id="figures" title="插入 PDF、PNG 或 JPEG，也可直接拖入">＋ 插图</button>
@@ -521,6 +535,6 @@
 <script src="voice-pdf.js"></script><script src="voice-visual.js"></script>
 <script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
-<script src="voice-plan.js"></script><script src="voice.js"></script>
+<script src="voice-plan.js"></script><script src="paper-search.js"></script><script src="voice.js"></script>
 <script src="updates.js"></script>
 </body></html>

@@ -129,6 +129,7 @@
   const documents = window.VoiceDocuments.create({
     editor:() => cm.getValue(),
     read:(doc,name,signal) => api('read',{id:doc.id,file:name},null,signal),
+    batch:(doc,files,signal) => api('voiceSourceBatch',{id:doc.id,files},null,signal),
     stamps:(doc,files,signal) => api('voiceSourceStamps',{id:doc.id,files},null,signal)
   })
   const reading = window.VoiceReading.create({
@@ -582,7 +583,7 @@
     // A guarded cross-file lookup itself triggers setValue. Its result is
     // rechecked against the entire loaded document before any selection.
     if (change.origin !== 'setValue') source.invalidate(file)
-    else documents.invalidate(file)
+    else documents.invalidate(project ? file : null)
     recoveryControls()
     if (!inProject()) return
     buildStatus.hidden = true
@@ -1667,6 +1668,17 @@
     window.refreshLayout()
   }
   $('voiceClose').onclick = window.closeVoice
+  window.PaperSearch.setup({
+    documents,find:source.findPaper,page:n=>actions.page(n),
+    blocked:()=>!!(pending || writing || locating || plan.state || codex || (call && useDesktop)),
+    move() {
+      if (!inProject()) return
+      source.reset()
+      displayTarget(null)
+      clearPage()
+      unshare()
+    }
+  })
   $('voiceOpen').onclick = () => panel.hidden ? window.openVoice() : window.closeVoice()
   window.addEventListener('pagehide', window.closeVoice)
 })()

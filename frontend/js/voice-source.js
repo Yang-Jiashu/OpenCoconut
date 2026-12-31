@@ -23,7 +23,7 @@
       reset()
     }
 
-    async function find(query, signal, issue, allowFigure) {
+    async function find(query, signal, issue, allowFigure, paperOnly = false) {
       const doc = project, current = file
       // Explicit local navigation only. Never expand a deletion, a repair
       // request or a generic phrase into an entire figure environment.
@@ -51,11 +51,20 @@
       }
       const pathHits = issue ? [{path:issue.name,line:issue.line}] : paths(doc.files,query)
       const scope = !pathHits && scoped(doc.files,query)
-      const files = pathHits ? pathHits.map(h => h.path) : scope ? scope.files : isOrdinal(query) ? [current] :
+      let files = pathHits ? pathHits.map(h => h.path) : scope ? scope.files : isOrdinal(query) ? [current] :
         [...new Set([current, doc.main, ...doc.files])].filter(f => /\.(tex|ltx)$/i.test(f))
       const hits = []
       const get = documents.open(doc,current,signal,files)
-      let size = 0, next = 0, incomplete = files.length > 96
+      let size = 0, next = 0, incomplete = false
+      // The paper palette follows the same includes as figure lookup. Opening
+      // a file by its exact name remains possible even for independent drafts.
+      if (paperOnly && !pathHits) {
+        const index = await window.VoiceFigures.collect({main:doc.main,files:doc.files,get,signal})
+        if (index.error) return {error:index.error}
+        files = index.paths
+        incomplete = index.partial
+      }
+      incomplete ||= files.length > 96
       // Bound fan-out and memory on archives containing many independent papers.
       async function scan() {
         while (!signal.aborted && next < Math.min(96, files.length)) {
@@ -96,7 +105,8 @@
       }
       await Promise.all(Array.from({length:3}, scan))
       hits.sort((a,b) => b.score - a.score || a.order - b.order || a.start - b.start)
-      return {hits:hits.filter(h => h.score === hits[0].score).slice(0,limit), incomplete}
+      return {hits:hits.filter(h => h.score === hits[0].score).slice(0,limit), incomplete,
+        verify:() => get.verify(true)}
     }
 
     async function run(query, remove = false, spoken = false, live = () => true, issue = null, citation = null) {
@@ -173,7 +183,8 @@
         run(q,false,false,() => true,issue).then(report)
       }
     }
-    return {run, reset, cancel, invalidate}
+    const findPaper = (query,signal) => find(query,signal,null,false,true)
+    return {run, findPaper, reset, cancel, invalidate}
   }
   window.VoiceSource = {create}
 })()

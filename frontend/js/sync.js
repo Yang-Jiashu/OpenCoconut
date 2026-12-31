@@ -39,6 +39,7 @@
 
   // Reuse the current build's line map for read-only figure lookups too.
   window.sourceMapForBuild = index
+  window.navigationHint = notify
 
   function nearest(map, point, line) {
     let best, distance = Infinity

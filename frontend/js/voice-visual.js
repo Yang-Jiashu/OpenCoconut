@@ -237,10 +237,7 @@
         $('voicePassages').append(button)
       }
       add(source,'插图定义',source.caption)
-      // Only substitute a printed number when every reference in the
-      // paragraph names this figure, never an equation or a different float.
-      for (const ref of source.refs.slice(0,3)) add(ref,'正文引用',
-        printed && ref.single ? ref.text.replace(/\\(?:[Aa]uto|[cCvV]|[Ff]ig)?ref\b/g,printed) : ref.text)
+      for (const ref of source.refs.slice(0,3)) add(ref,'正文引用',lookup.referenceText(ref,printed))
       let response
       if (ask === 'asset') response = assets ? '图片路径为 '+assets : '没有找到明确的图片文件路径。'
       else if (ask === 'references') response = source.refs.length ?

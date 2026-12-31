@@ -1,4 +1,29 @@
 #projectTools span { font-size:14px; padding-left:3px }
+#paperSearchOpen {display:flex;align-items:center;gap:6px}
+header.tight #paperSearchOpen span {display:none}
+#paperBack {color:var(--accent);padding-inline:8px}
+@container (width < 430px) {#paperBack span {display:none}}
+#paperSearch[open] {
+  display:flex;flex-direction:column;width:660px;margin:min(10vh,75px) auto auto;
+  max-height:calc(84vh / var(--ui-scale));padding:16px 18px;
+}
+#paperSearch nav {flex:none;padding:0 0 12px}
+#paperSearch #paperQuery {margin:0;padding:10px 12px;flex:none;font-size:15px}
+#paperQuery:focus {outline:2px solid var(--accent);outline-offset:-2px}
+#paperExamples {display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+#paperExamples button {color:var(--accent);padding:3px 8px;max-width:100%;text-overflow:ellipsis;overflow:hidden}
+#paperSearch small {font-size:13px}
+#paperFeedback {margin:12px 0 6px}
+#paperResults {overflow:auto;overscroll-behavior:contain;min-height:0}
+#paperResults button {
+  display:block;width:100%;white-space:normal;text-align:left;border:0;
+  padding:10px 12px;overflow-wrap:anywhere;line-height:1.55
+}
+#paperResults button[aria-selected=true] {background:#e4f6ef;box-shadow:inset 3px 0 var(--accent)}
+#paperResults strong {display:block;color:#08634f;font-size:13px;margin-bottom:3px}
+#paperResults mark {background:#ffe59a;color:inherit}
+.paper-hit {background:#ffe59a;color:#173b43}
+#paperHint {border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
 #toolList {
   position:fixed; z-index:40; width:max-content; max-width:calc(100vw - 16px);
   background:white; border:1px solid var(--line); padding:6px; border-radius:12px;

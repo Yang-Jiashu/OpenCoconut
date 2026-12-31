@@ -204,6 +204,10 @@
     const root = main?.slice(0,main.lastIndexOf('/')+1) || ''
     const seen = new Set(), figures = [], mentions = new Map(), labels = new Set(), duplicates = new Set()
     let size = 0, partial = false, count = 0
+    function childPath(arg) {
+      const name = arg.replace(/^\.\//,'')
+      return safe(name) ? root+name+(/\.(tex|ltx)$/i.test(name) ? '' : '.tex') : null
+    }
     async function visit(path) {
       if (signal?.aborted) return
       if (!project.has(path) || seen.has(path) || seen.size >= 96 || size >= 2400000) { partial = true; return }
@@ -217,12 +221,17 @@
       }
       const index = entry.figureIndex ||= parse(entry.text)
       partial ||= index.partial
+      if (get.prime) {
+        const children = index.events.filter(e=>e.input != null).map(e=>childPath(e.input))
+          .filter(name=>project.has(name) && !seen.has(name))
+        if (children.length > 1) await get.prime(children.slice(0,96-seen.size))
+      }
       for (const event of index.events) {
         if (signal?.aborted) return
         if (++count > 8192 || figures.length >= 1024) { partial = true; return }
         if (event.input != null) {
-          const name = event.input.replace(/^\.\//,'')
-          if (safe(name)) await visit(root+name+(/\.(tex|ltx)$/i.test(name) ? '' : '.tex'))
+          const name = childPath(event.input)
+          if (name) await visit(name)
           else partial = true
           continue
         }
@@ -252,7 +261,7 @@
       if (duplicates.has(item.label)) { item.label = ''; partial = true }
       else item.refs = mentions.get(item.label) || []
     }
-    return {figures,partial}
+    return {figures,partial,paths:[...seen]}
   }
 
   if (typeof module !== 'undefined') module.exports = {collect}

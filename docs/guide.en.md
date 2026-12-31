@@ -328,6 +328,10 @@ Enabling this mode permits sharing up to 6,000 source characters per request wit
 
 ### Finding passages in long papers
 
+**Search locally** with **搜论文** or `Cmd + Shift + F` (`Ctrl + Shift + F` on Windows and Linux). Try a keyword, `Section 3.2 paragraph 2`, `eq:power` or `main.tex:35`. Choose with ↑ ↓ and press Enter. Select **↩ 返回** beside the filename to resume writing where you left off. `Cmd / Ctrl + F` still searches the current file.
+
+**Find figures and pages.** Enter `Figure 2` for a compiled number or `第二张图` for the second figure in sequence. Check its caption, references and verified PDF location when available. Enter `#78` for physical page 78 of the current PDF. Search requires no microphone, API key or manuscript upload.
+
 | Ask | Check the evidence |
 | --- | --- |
 | “Explain section 3.2 paragraph 2.” | The editor counts numbered sections and paragraphs in source order. Click S1 under **讲解依据** to select the original passage. |

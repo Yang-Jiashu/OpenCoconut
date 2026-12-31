@@ -11,10 +11,15 @@ def prepare(page):
     page.evaluate("""() => {
         const original = api
         window.reads = []
+        window.batches = []
         window.stamps = []
         window.api = async (op,args,...rest) => {
             if (op==='voiceAsrStatus') return {available:true}
             if (op==='read') reads.push(args.file)
+            if (op==='voiceSourceBatch') {
+                batches.push(args.files)
+                reads.push(...args.files)
+            }
             if (op==='voiceSourceStamps') stamps.push(args.files)
             if (op==='ai') throw Error('unexpected provider')
             return original(op,args,...rest)
@@ -50,6 +55,7 @@ def exercise(page,url,sample):
     assert 'block17.tex' in page.text_content('#voiceSources')
     assert 'unrelated' not in page.text_content('#voiceSources')
     assert page.evaluate('reads.length===24 && !reads.includes("orphan.tex")'),page.evaluate('reads')
+    assert page.evaluate('batches.length===1 && batches[0].length===24'),page.evaluate('batches')
     page.evaluate('reads.length=0')
     answer = ask('那有什么限制？')
     assert 'only' in answer and '91' not in answer,answer

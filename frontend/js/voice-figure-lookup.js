@@ -104,7 +104,10 @@
     return {...found,verify:() => get.verify(true)}
   }
 
-  const lib = {match,physical,read}
+  // Never substitute a number in a paragraph citing more than one object.
+  const referenceText = (ref,printed) => printed && ref.single ?
+    ref.text.replace(/\\(?:[Aa]uto|[cCvV]|[Ff]ig)?ref\b/g,printed) : ref.text
+  const lib = {match,physical,read,referenceText}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceFigureLookup = lib
 })()

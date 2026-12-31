@@ -39,6 +39,8 @@ Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. 
 
 Enable [source-based answers](docs/guide.en.md#finding-passages-in-long-papers) before the call. Ask “Explain section 3.2 paragraph 2” or “Where is Figure 2?” Say “Open the source of Figure 2” to select its LaTeX definition. Images stay local by default. To identify icons or logos, [choose a vision model](docs/guide.en.md#ask-about-a-figure).
 
+Select **搜论文** or press `Cmd / Ctrl + Shift + F`. Try a keyword, `Figure 2`, `Section 3` or `#78`. Press Enter to open the source or PDF. Search runs locally without a microphone or API key.
+
 ## Run locally
 
 Install [Python 3.9+](https://www.python.org/downloads/) and extract the [OpenCoconut desktop ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest). First launch and new TeX packages require internet access. The interface is in Simplified Chinese.

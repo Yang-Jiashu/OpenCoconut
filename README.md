@@ -39,6 +39,8 @@ OpenCoconut 是一款开源的全双工 LaTeX 论文写作助手。<br>
 
 通话前开启[依据原文问答](docs/guide.md#长文档定位与追问)，问“第 3.2 节第二段讲了什么？”或“图 2 在哪一页？”。说“定位到图 2 的源码”可选中插图定义。优先查 LaTeX，默认不发图。识别画面中的图标需选择 [PDF 看图模型](docs/guide.md#pdf-看图)。
 
+点 **搜论文** 或按 `⌘ / Ctrl + Shift + F`，输入关键词、`图 2`、`第 3 节` 或 `#78`。按回车跳转到源码或 PDF。全程在本机检索，无需麦克风和密钥。
+
 ## 在本地运行
 
 安装 [Python 3.9+](https://www.python.org/downloads/)，下载并解压 [OpenCoconut 桌面版 ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)。首次启动和获取新宏包需要联网。

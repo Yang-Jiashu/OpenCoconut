@@ -25,6 +25,7 @@ _MAX_STORAGE = 96 * 1024 * 1024
 _MAX_VERSIONS = 320
 _MAX_NAMED = 80
 _MAX_REVIEWS = 400
+_SOURCE_BATCH_BYTES = 1024 * 1024
 _SAVE_TITLES = {
     'manual': '自动保存', 'ai': 'AI 改稿', 'merge': '合并修改',
     'voice': '语音改稿', 'voiceUndo': '语音撤销', 'voiceRedo': '语音重做',
@@ -170,24 +171,53 @@ def _metadata_stamp(st):
     return hashlib.sha256(str(tag).encode()).hexdigest()[:32]
 
 
-def source_stamps(main, files):
-    """Validate just the named TeX dependencies, without walking or reading the project."""
-    if not isinstance(files, list) or len(files) > 96 or any(
+def _source_names(files, limit):
+    if not isinstance(files, list) or len(files) > limit or any(
             not isinstance(name, str) or len(name) > 4096 for name in files):
-        raise ValueError('一次最多核对 96 个项目内的 TeX 文件')
-    stamps = dict.fromkeys(files)
-    for name in stamps:
+        raise ValueError(f'一次最多核对 {limit} 个项目内的 TeX 文件')
+    return dict.fromkeys(files)
+
+
+def _source_files(main, names):
+    """Only named, readable, project-local TeX files. Never enumerate a directory."""
+    for name in names:
         try:
             path = workspace.location(main, name)
             if path.suffix.lower() not in ('.tex', '.ltx'):
                 continue
             st = path.lstat()
             if st.st_size <= workspace.MAX_TEXT and os.access(path, os.R_OK):
-                stamps[name] = _metadata_stamp(st)
+                yield name, path, st.st_size, _metadata_stamp(st)
         except (OSError, RuntimeError, ValueError):
             # A vanished or unsafe path invalidates its own entry only.
             continue
+
+
+def source_stamps(main, files):
+    """Validate just the named TeX dependencies without reading their contents."""
+    stamps = _source_names(files, 96)
+    for name, _, _, stamp in _source_files(main, stamps):
+        stamps[name] = stamp
     return stamps
+
+
+def source_batch(main, files):
+    """Read a bounded batch of explicit includes. Omitted entries can be retried singly."""
+    remaining = _SOURCE_BATCH_BYTES
+    entries = {}
+    for name, path, size, stamp in _source_files(main, _source_names(files, 32)):
+        if size > remaining:
+            continue
+        # Charge failed reads and decoding errors too. Preserve all line endings
+        # just like the single-file read so source offsets stay consistent.
+        remaining -= size
+        try:
+            text = _read(path, size).decode('utf8')
+            if _stamp(path) == stamp:
+                entries[name] = dict(text=text, stamp=stamp)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return dict(entries=entries)
 
 
 def _digest(raw):

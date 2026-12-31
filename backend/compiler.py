@@ -23,6 +23,7 @@ _LOCK = threading.Lock()
 _PROOF_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
 _SYNC_LOCK = threading.Lock()
+_LABEL_LOCK = threading.Lock()
 _AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm', '.brf')
 _CACHE_LIMIT = 8 * 1024 * 1024
 _cache = BuildCache()
@@ -50,7 +51,8 @@ class _LastBuild(NamedTuple):
 
 
 def sync_map(main: Path, token):
-    return _build_map(main, token, lambda entry, path: synctex.mapping(entry.metadata.sync, path))
+    return _build_map(main, token, lambda entry, path: synctex.mapping(entry.metadata.sync, path),
+                      lock=_SYNC_LOCK)
 
 
 def figure_labels(main: Path, token):
@@ -63,10 +65,10 @@ def figure_labels(main: Path, token):
             entry.figure_labels = voice_figure_labels.read(entry.seed, path.with_suffix('.aux').name)
         return entry.figure_labels
 
-    return _build_map(main, token, resolve, stale={'stale': True})
+    return _build_map(main, token, resolve, lock=_LABEL_LOCK, stale={'stale': True})
 
 
-def _build_map(main: Path, token, resolve, *, stale=None):
+def _build_map(main: Path, token, resolve, *, lock, stale=None):
     """Resolve the current project's opaque build token, independently of PDF bytes."""
     if not isinstance(token, str) or len(token) != 32:
         return {}
@@ -74,8 +76,9 @@ def _build_map(main: Path, token, resolve, *, stale=None):
         main = main.resolve(strict=True)
     except (OSError, RuntimeError):
         return {}
-    # Avoid concurrent large inflates. Never hold the build lock while parsing.
-    with _SYNC_LOCK:
+    # Serialize large SyncTeX inflates separately from small .aux lookups.
+    # Both retain the same file and build identity checks after parsing.
+    with lock:
         with _CACHE_LOCK:
             entry = _cache.lookup(main)
         index = entry and entry.metadata.sync

@@ -1,6 +1,8 @@
 """The voice reader only sees figure records of the current full build."""
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -109,6 +111,24 @@ class FigureActionTests(unittest.TestCase):
         token = self.install({Path('paper.aux'): _SIMPLE})
         with patch.object(voice_figure_labels, 'read', side_effect=lambda *_: self.install({})):
             self.assertEqual(self.query(token), {'stale': True})
+
+    def test_figure_labels_do_not_wait_for_background_synctex(self):
+        token = self.install({Path('paper.aux'): _SIMPLE})
+        started, release = threading.Event(), threading.Event()
+
+        def delayed_map(*_):
+            started.set()
+            release.wait(5)
+            return {}
+
+        with patch.object(synctex, 'mapping', delayed_map), ThreadPoolExecutor(max_workers=2) as pool:
+            mapping = pool.submit(compiler.sync_map, self.main, token)
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertEqual(pool.submit(self.query, token).result(timeout=2), {'figures': [_FIRST]})
+                self.assertFalse(mapping.done())
+            finally:
+                release.set()
 
     @unittest.skipUnless(compiler._ENGINE.is_file(), 'Install Tectonic or run the launcher first')
     def test_real_latex_numbering_and_printed_page(self):

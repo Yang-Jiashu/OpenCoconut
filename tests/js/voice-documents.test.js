@@ -149,3 +149,109 @@ test('large archives split metadata into bounded batches while loading only requ
   assert.ok(calls.every(batch => batch.length<=96 && batch.every(path => paths.includes(path))))
   assert.deepEqual(reads,[paths[0],paths[95],paths[199]])
 })
+
+function batchFixture(respond) {
+  const f = fixture(), groups = []
+  const cache = create({...f.io,batch:async (doc,paths,signal) => {
+    groups.push(paths)
+    const entries = Object.fromEntries(paths.map(name => [name,{text:f.disk[name],stamp:f.versions[name]}]))
+    return respond ? respond(entries,signal) : {entries}
+  }})
+  return {...f,groups,cache,open:signal => cache.open(f.doc,'main.tex',signal)}
+}
+
+test('prime groups only requested cold TeX files, capped at 32 per request and 96 per query', async () => {
+  const {open,groups,doc,disk,versions,calls,reads} = batchFixture()
+  const warm = await open()('draft.tex')
+  calls.length = 0
+  const paths = Array.from({length:99},(_,i)=>'section/'+i+'.tex')
+  for (const name of paths) {
+    doc.files.push(name)
+    disk[name] = name
+    versions[name] = 'v1'
+  }
+  const get = open()
+  await get.prime(['main.tex','draft.tex','style.sty','../other.tex','a.tex','a.tex'])
+  assert.deepEqual(groups,[]) // one eligible cold path is cheaper to read directly
+  const requested = ['a.tex','b.ltx',...paths]
+  await get.prime(['main.tex','draft.tex','style.sty','../other.tex','a.tex',...requested])
+  await get.prime(paths)
+  assert.deepEqual(groups.map(g=>g.length),[32,32,32])
+  assert.deepEqual(groups.flat(),requested.slice(0,96))
+  assert.equal((await get('main.tex')).text,'Unsaved')
+  assert.equal((await get('a.tex')).text,'Alpha\nBeta')
+  assert.equal((await get('b.ltx')).text,'Gamma')
+  assert.deepEqual(calls,[])
+  assert.equal(await get.verify(),true)
+  assert.deepEqual(calls,[['a.tex','b.ltx']])
+  const next = open()
+  await next.prime(['a.tex','b.ltx','draft.tex',paths[0],paths[1]])
+  assert.deepEqual(groups.at(-1),paths.slice(0,2)) // unused entries stay query-local
+  assert.strictEqual(await next('draft.tex'),warm)
+  assert.deepEqual(reads,['draft.tex'])
+})
+
+test('omitted or invalid entries and unavailable batch APIs fall back to stamped reads', async () => {
+  for (const failed of [false,true]) {
+    const {open,reads} = batchFixture(entries => {
+      if (failed) throw Error('unsupported operation')
+      delete entries['b.ltx']
+      entries['draft.tex'].stamp = ''
+      entries['main.tex'] = {stamp:'v1',text:'Unexpected'}
+      return {entries}
+    })
+    const get = open()
+    await get.prime(['a.tex','b.ltx','draft.tex'])
+    assert.equal((await get('main.tex')).text,'Unsaved')
+    assert.equal((await get('a.tex')).text,'Alpha\nBeta')
+    assert.equal((await get('b.ltx')).text,'Gamma')
+    assert.equal((await get('draft.tex')).text,'Unrelated')
+    assert.equal(await get.verify(),true)
+    assert.deepEqual(reads,failed ? ['a.tex','b.ltx','draft.tex'] : ['b.ltx','draft.tex'])
+  }
+})
+
+test('prefetch cannot override a newer snapshot or pass verification after an external edit', async () => {
+  const {open,versions,disk,reads,groups} = batchFixture()
+  const get = open()
+  await get.prime(['a.tex','b.ltx'])
+  await get.prime(['b.ltx','a.tex'])
+  assert.equal(groups.length,1)
+  const b = await get('b.ltx')
+  versions['a.tex'] = 'v2'
+  disk['a.tex'] = 'Updated'
+  await get('draft.tex') // captures a metadata snapshot that supersedes the prefetched stamp
+  assert.equal((await get('a.tex')).text,'Updated')
+  assert.deepEqual(reads,['draft.tex','a.tex'])
+  versions['b.ltx'] = 'v2'
+  disk['b.ltx'] = 'Updated too'
+  assert.equal(await get.verify(),false)
+  const fresh = await open()('b.ltx')
+  assert.notStrictEqual(fresh,b)
+  assert.equal(fresh.text,'Updated too')
+})
+
+test('aborting a pending batch stops later groups and never installs stale data', async () => {
+  for (const fail of [false,true]) {
+    let release, signal
+    const {open,doc,groups,reads} = batchFixture((entries,s) => {
+      signal = s
+      return new Promise((resolve,reject) => {
+        release = () => fail ? reject(Error('aborted')) : resolve({entries})
+      })
+    })
+    const extra = Array.from({length:32},(_,i)=>i+'.tex')
+    doc.files.push(...extra)
+    const controller = new AbortController()
+    const get = open(controller.signal)
+    const pending = get.prime(['a.tex','b.ltx',...extra])
+    assert.strictEqual(signal,controller.signal)
+    controller.abort()
+    release()
+    await assert.rejects(pending)
+    await assert.rejects(get('a.tex'))
+    assert.equal(groups.length,1)
+    assert.equal((await open()('a.tex')).text,'Alpha\nBeta')
+    assert.deepEqual(reads,['a.tex'])
+  }
+})

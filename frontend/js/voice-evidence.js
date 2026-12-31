@@ -107,18 +107,23 @@
   }
 
   async function collect({scope,question = '',main,files,path,start = 0,end = start,read,get,signal,
-                          coordinate,follow}) {
+                          coordinate,follow,search = false}) {
     const paper = scope === 'paper', root = paper || coordinate ? main : path
+    const stops = new Set(search && !coordinate ? ['end'] : ['end','bibliography','printbibliography','appendix'])
     const project = new Set(files.filter(safe)), seen = new Set()
     const folder = main?.slice(0,main.lastIndexOf('/')+1) || ''
     let size = 0, partial = false, stop = false, boundary, heading = '', segment = 0
     let matched = !coordinate, paragraph = 0, lastPara
     const numbers = [0,0,0]
     const candidates = []
-    async function include(path) {
+    function childPath(path) {
       const ref = path?.replace(/^\.\//,'') || ''
       const child = /\.(tex|ltx)$/i.test(ref) ? ref : ref+'.tex'
-      if (safe(child)) await visit(folder+child)
+      return safe(child) ? folder+child : null
+    }
+    async function include(path) {
+      const child = childPath(path)
+      if (child) await visit(child)
       else partial = true
     }
     async function abstract(doc,e) {
@@ -177,6 +182,17 @@
       }
       const doc = entry.evidence ||= {...parse(raw),raw,path:name,blocks:[],ranges:new Map()}
       const {text,events,body} = doc
+      if (paper && get?.prime) {
+        const inputs = []
+        for (const e of events) {
+          if (e.start < body) continue
+          if (stops.has(e.kind)) break
+          if (e.kind !== 'input') continue
+          const child = childPath(e.path)
+          if (project.has(child) && !seen.has(child)) inputs.push(child)
+        }
+        if (inputs.length > 1) await get.prime(inputs.slice(0,96-seen.size))
+      }
       let cursor = body
       if (!paper && !coordinate && name === root) {
         if (start < 0 || end < start || end > text.length) return
@@ -224,7 +240,8 @@
         if (e.start < cursor) continue
         add(doc,cursor,e.start)
         cursor = e.end
-        if (['end','bibliography','printbibliography','appendix'].includes(e.kind)) return
+        if (stops.has(e.kind)) return
+        if (e.kind === 'appendix') { segment++; heading = '附录' }
         if (e.kind === 'section') {
           const depth = levels.indexOf(e.cmd)
           if (!paper && matched && (depth <= boundary || coordinate?.paragraph)) { stop = true; return }
@@ -252,7 +269,7 @@
     if (coordinate && (partial || !matched || !candidates.length ||
         coordinate.parts.some(n=>n<1) || coordinate.paragraph === 0))
       return {error:'没有确认该节或段落的源码位置。请指定章节标题或文件与行号。'}
-    if (!candidates.some(c => c.role !== '标题')) return {error:missing}
+    if (!search && !candidates.some(c => c.role !== '标题')) return {error:missing}
     let pool = candidates, anchor
     if (follow) {
       anchor = candidates.find(c => c.doc.path === follow.path && c.block.at === follow.at &&
@@ -280,6 +297,21 @@
       const headings = new Map(rank.create(names.map(text=>({text}))).search(question)
         .map(hit=>[names[hit.index],hit.score]))
       for (const c of pool) c.score += .5*(headings.get(c.heading) || 0)
+    }
+    // Only local navigation lists matches. Keep neighbours and the tighter
+    // excerpt limits below for the reader. Literal searches can also find
+    // a title, short identifier or stop word that has no ranking tokens.
+    const source = ({doc,block,role,heading},i) =>
+      ({path:doc.path,line:lineAt(doc,block.at),at:block.at,end:block.until,
+        excerpt:{id:'S'+(i+1),role, ...(heading ? {heading} : {}),text:block.text}})
+    if (search) {
+      const key = question.toLowerCase()
+      const hits = coordinate ? pool : pool.filter(c => {
+        if (c.block.text.toLowerCase().includes(key)) c.score += 1000
+        else if (c.heading.toLowerCase().includes(key) || c.role === key) c.score += 100
+        return c.score > 0
+      }).sort((a,b)=>b.score-a.score)
+      return {sources:hits.slice(0,12).map(source),partial,more:hits.length > 12}
     }
     const best = pool.filter(c => c.role !== '标题' && c.score > 0).sort((a,b)=>b.score-a.score)
     const targeted = best.length > 0 || !!anchor
@@ -312,9 +344,7 @@
       for (const c of pool) pick(c)
     }
     const ordered = targeted ? [...picked] : pool.filter(c => picked.has(c))
-    const sources = ordered.map(({doc,block,role,heading},i) =>
-      ({path:doc.path,line:lineAt(doc,block.at),at:block.at,end:block.until,
-        excerpt:{id:'S'+(i+1),role, ...(heading ? {heading} : {}),text:block.text}}))
+    const sources = ordered.map(source)
     return {scope,sources,partial:partial || picked.size < candidates.length,files:seen.size,
       anchor:primary && {path:primary.doc.path,at:primary.block.at,heading:primary.heading,text:primary.block.text}}
   }
