@@ -1,5 +1,8 @@
 'use strict'
 
+const meterSamples = Math.round(sampleRate / 10)
+const dbfs = power => power > 1e-10 ? Math.min(0, 10 * Math.log10(power)) : -100
+
 // Input 0 is capture only. Only input 1 (the assistant) can reach the output.
 // Keep ducking on the audio thread, independent of PDF rendering and unit ACKs.
 class MiniCapture extends AudioWorkletProcessor {
@@ -15,10 +18,13 @@ class MiniCapture extends AudioWorkletProcessor {
     this.resetDetector()
     this.port.onmessage = ({data}) => {
       if (data.type === 'ack') this.pending = false
+      if (data.type === 'duck') this.duck = !!data.enabled
       if (data.type === 'begin' || data.type === 'mute') {
         this.active = this.active || data.type === 'begin'
         this.muted = data.muted
         this.duck = data.duck !== false
+        this.meter = data.meter === true
+        this.micPower = this.outputPower = this.meterCount = 0
         this.resetDetector()
         this.epoch = data.epoch
         // Discard any partial speech when the mute state changes. Keep
@@ -31,6 +37,7 @@ class MiniCapture extends AudioWorkletProcessor {
 
   resetDetector() {
     this.energy = this.dc = this.loud = this.hold = 0
+    this.previous = this.change = this.steady = 0
     this.remaining = 160
   }
 
@@ -39,12 +46,33 @@ class MiniCapture extends AudioWorkletProcessor {
   detect(sample) {
     this.dc += sample
     this.energy += sample * sample
+    const delta = sample - this.previous
+    this.change += delta * delta
+    this.previous = sample
     if (--this.remaining) return
-    const power = this.energy / 160 - (this.dc / 160) ** 2
-    this.energy = this.dc = 0
+    const power = Math.max(0, this.energy / 160 - (this.dc / 160) ** 2)
+    // Adjacent samples of broadband hiss are weakly correlated. Require
+    // some coherence as well as the existing energy and duration gates.
+    const coherent = this.change / 160 < 1.5 * power
+    this.energy = this.dc = this.change = 0
     this.remaining = 160
-    const loud = power > Math.max(.00016, this.noise * 8)
-    if (!loud) this.noise += (power - this.noise) * (power < this.noise ? .15 : .02)
+    // A fan that starts above the threshold used to hold ducking forever:
+    // its energy was never eligible for the noise estimate. Learn only
+    // stationary levels (within ~4 dB for half a second) during a burst.
+    if (!this.steady || power > this.low * 2.5 || power * 2.5 < this.high) {
+      this.low = this.high = power
+      this.steady = 1
+    } else {
+      this.low = Math.min(this.low, power)
+      this.high = Math.max(this.high, power)
+      if (++this.steady === 50) {
+        this.noise = Math.max(this.noise, this.low)
+        this.steady = 0
+      }
+    }
+    const above = power > Math.max(.00016, this.noise * 8)
+    if (!above) this.noise += (power - this.noise) * (power < this.noise ? .15 : .02)
+    const loud = above && coherent
     this.loud = loud ? Math.min(4, this.loud + 1) : 0
     if (this.loud === 4) {
       if (!this.hold) this.port.postMessage({type:'speech', epoch:this.epoch})
@@ -62,8 +90,18 @@ class MiniCapture extends AudioWorkletProcessor {
     for (let i = 0; i < count; i++) {
       if (this.duck && this.hold) this.gain = Math.max(.1, this.gain - this.attack)
       else if (this.gain < 1) this.gain = Math.min(1, this.gain + this.release)
-      if (playback) out[i] = playback[i] * this.gain
+      out[i] = playback ? playback[i] * this.gain : 0
       const value = this.muted || !input ? 0 : input[i]
+      if (this.meter) {
+        this.micPower += value * value
+        this.outputPower += out[i] * out[i]
+        if (++this.meterCount === meterSamples) {
+          this.port.postMessage({type:'meter',epoch:this.epoch,db:dbfs(this.micPower / meterSamples),
+            noise:this.muted ? -100 : dbfs(this.noise),ducked:this.gain < 1,
+            outputDb:dbfs(this.outputPower / meterSamples)})
+          this.micPower = this.outputPower = this.meterCount = 0
+        }
+      }
       // Each input sample spans 16,000 ticks, and each output sample spans
       // sampleRate ticks. Area averaging handles 44.1 kHz and 48 kHz without
       // resetting fractional positions at a render quantum boundary.

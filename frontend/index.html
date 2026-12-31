@@ -186,6 +186,21 @@
       <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
     </div>
     <div id="voiceConnected" hidden></div>
+    <section id="voiceHealth" hidden aria-label="通话诊断">
+      <div class="row"><span id="voiceHealthState"></span><i></i>
+        <button id="voiceResume" hidden>恢复音频</button>
+        <button id="voiceReconnect" hidden title="结束旧连接并开始新通话，可能产生费用">重连</button>
+      </div>
+      <div class="voiceMeters">
+        收音 <meter id="voiceInputLevel" min="-75" max="0" value="-75"></meter>
+        播放 <meter id="voiceOutputLevel" min="-75" max="0" value="-75"></meter>
+      </div>
+      <details><summary id="voiceCounts">通话详情</summary>
+        <div id="voiceTiming"></div>
+        <label><input id="voiceLiveDuck" type="checkbox"> 插话时压低助手音量</label>
+        <small>重连会清空模型的对话上下文，可能产生费用。不会重发之前的语音。</small>
+      </details>
+    </section>
     <section id="voicePlan" aria-label="本次改稿计划" hidden>
       <div class="row"><strong id="voicePlanState" role="status"></strong><i></i>
         <button id="voicePlanToggle">暂停</button><button id="voicePlanCancel">取消计划</button>

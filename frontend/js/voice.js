@@ -1285,7 +1285,44 @@
     $('codexConnect').focus({preventScroll:true})
   }
 
-  $('voiceStart').onclick = () => {
+  // Only numbers and fixed status labels are displayed. No recording,
+  // diagnostic uploads, or automatic reconnects to a paid provider.
+  let healthTimer, reconnecting = false
+  function canReconnect() {
+    return useMini && call?.ready && !muted && !codex && !plan.state && !writing &&
+      !pending && !locating && !document.querySelector('dialog[open]') && canStart()
+  }
+  function showHealth(session) {
+    if (call !== session || !session.ready) return
+    const h = session.health()
+    $('voiceHealth').hidden = false
+    $('voiceHealth').classList.toggle('warning',h.warning)
+    $('voiceHealthState').textContent = h.status + (h.waiting >= 4 ? ' · '+h.waiting+' 包待处理' : '')
+    $('voiceInputLevel').value = h.mic
+    $('voiceOutputLevel').value = h.output
+    $('voiceResume').hidden = !h.suspended
+    $('voiceReconnect').hidden = !(h.warning || h.status === '尚未收到回复') || h.suspended
+    $('voiceReconnect').disabled = !canReconnect()
+    $('voiceCounts').textContent = '已发 '+h.sent+' · 回执 '+h.committed+' · 音频 '+h.audio+' · 工具 '+h.tools
+    $('voiceTiming').textContent = '发送间隔 '+(h.interval || '—')+' ms · 最近回执耗时 '+
+      (h.delay == null ? '—' : (h.delay/1000).toFixed(1))+' s · 本机待发 '+Math.round(h.buffered/1024)+' KB'
+  }
+  $('voiceResume').onclick = () => { if (useMini) call?.audio?.resume() }
+  $('voiceLiveDuck').onchange = () => {
+    if (!useMini || !call?.ready) return
+    duck = $('voiceLiveDuck').checked
+    call.audio.setDucking(duck)
+  }
+  $('voiceReconnect').onclick = () => {
+    if (!canReconnect()) return
+    reconnecting = true
+    try {
+      call.stop()
+      startVoice()
+    } finally { reconnecting = false }
+  }
+  $('voiceStart').onclick = startVoice
+  function startVoice() {
     if (!inProject() || call || $('voiceStart').disabled || !canStart()) return
     message('')
     $('voiceReply').textContent = ''
@@ -1294,8 +1331,10 @@
     handsFree = !useDesktop && $('voiceConfirm').checked
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
     versionTurn = lastCommand = historyBaseline = 0
-    autoChecked = -1
-    history.clear()
+    if (!reconnecting) {
+      autoChecked = -1
+      history.clear()
+    }
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
       microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess
@@ -1420,6 +1459,8 @@
       },
       onEnd:error => {
         if (session !== call) return
+        clearInterval(healthTimer)
+        $('voiceHealth').hidden = true
         plan.stop()
         taskEpoch++
         locating = null
@@ -1428,10 +1469,10 @@
         source.invalidate()
         clearPage()
         unshare()
-        resetWriter()
+        if (!reconnecting) resetWriter()
         if (pending?.fileRestore || pending?.localRepair) clearProposal()
         review = null
-        handsFree = paragraphAccess = paragraphs.checked = false
+        if (!reconnecting) handsFree = paragraphAccess = paragraphs.checked = false
         buildStatus.hidden = true
         $('voiceConnected').textContent = connectionLabel
         call = state = null
@@ -1441,6 +1482,10 @@
       }
     })
     call = session
+    if (useMini && !useDesktop) {
+      $('voiceLiveDuck').checked = duck
+      healthTimer = setInterval(() => showHealth(session),250)
+    }
     session.start()
   }
   $('voiceStop').onclick = () => call?.stop()

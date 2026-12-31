@@ -299,6 +299,10 @@ def exercise(driver, url):
     assert page.evaluate('mockMini.frames().length === 0 && !mockMini.tracks[0].enabled')
     page.evaluate("() => {mockMini.ready=true; mockMini.receive({type:'session.created'})}")
     page.wait_for_function("() => mockMini.frames().some(e=>!e.silent)")
+    page.wait_for_function("() => $('voiceInputLevel').value > -50 && $('voiceCounts').textContent.includes('回执 1')")
+    page.click('#voiceCounts')
+    page.uncheck('#voiceLiveDuck')
+    assert page.is_hidden('#voiceReconnect')
     page.click('#voiceMute')
     page.wait_for_function("() => mockMini.frames().some(e=>e.silent)")
     assert page.evaluate('!mockMini.tracks[0].enabled && !mockMini.invalid.length')
@@ -321,7 +325,38 @@ def exercise(driver, url):
     page.click('#voiceApply')
     assert editor.evaluate('el => el.CodeMirror.getLine(2)') == 'Reviewed'
     assert page.evaluate("mockMini.results('tc_1').length === 1")
+    # A slow provider must not cause the client to serialize cloud audio,
+    # re-submit the user's request or open another paid connection by itself.
+    page.evaluate("""() => {
+        const m = mockMini
+        m.autoAck = false
+        m.old = {socket:m.socket, track:m.tracks[0], context:m.context, count:m.frames().length}
+    }""")
+    page.locator('#voiceReconnect:enabled').wait_for(timeout=15000)
+    assert '等待服务处理' in page.inner_text('#voiceHealthState')
+    assert page.evaluate('mockMini.frames().length - mockMini.old.count >= 6')
+    assert page.evaluate("mockMini.events.filter(e=>e.type==='session.init').length") == 1
+    page.evaluate("mockMini.tool('hold','propose_edit',{replacement:'Do not lose this review'})")
+    page.locator('#voiceProposal').wait_for()
+    page.wait_for_function("() => $('voiceReconnect').disabled")
+    page.click('#voiceDiscard')
+    page.click('#voiceReconnect')
+    page.wait_for_function("""() => mockMini.events.filter(e=>e.type==='session.init').length === 2 &&
+        mockMini.old.track.readyState === 'ended' && mockMini.old.socket.readyState === 3""")
+    page.evaluate("""() => {
+        mockMini.old.context.close()
+        mockMini.autoAck = true
+        mockMini.receive({type:'session.created'})
+    }""")
+    page.locator('#voiceHealth').wait_for()
+    assert not page.is_checked('#voiceLiveDuck')
+    page.check('#voiceLiveDuck')
+    page.wait_for_function("() => $('voiceCounts').textContent.includes('回执 1')")
+    assert page.is_hidden('#voiceReconnect')
+    assert editor.evaluate('el => el.CodeMirror.getLine(2)') == 'Reviewed'
+    assert page.is_enabled('#voiceUndo')
     page.click('#voiceStop')
+    assert page.is_hidden('#voiceHealth')
     page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended'")
     assert page.evaluate("mockMini.events.some(e=>e.type==='session.close')")
     assert page.evaluate("!mockMini.invalid.length")

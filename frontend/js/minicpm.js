@@ -30,6 +30,11 @@
       this.queue = options.server ? new AckQueue({fcDuplexEnabled:true}) : null
       this.epoch = this.turn = 0
       this.sent = this.events = this.pageVersion = 0
+      this.stats = {sent:0, committed:0, audio:0, text:0, yields:0, dropped:0, tools:0}
+      this.frames = new Map()
+      this.units = new Map()
+      this.unmatched = new Set()
+      this.ignoreThrough = -1
       this.transcript = ''
       this.supportsPage = !!options.omni
     }
@@ -52,7 +57,8 @@
       if (o.server && !validServer(o.server)) return this.finish('双工服务地址无效。')
       if (!o.server && !validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
       this.audio = new window.MiniAudio({
-        duck:o.duck,
+        duck:o.duck, bufferMs:70,
+        onMeter:data => { this.stats.meter = data; this.stats.meterAt = Date.now() },
         onSpeech:active => {
           if (!this.ready || this.muted) return
           if (active) {
@@ -156,21 +162,93 @@
       }
       if (this.forceListen) {
         input.force_listen = true
+        this.interruptId = unit.input_id
         this.forceListen = false
       }
       if (this.ackTimer == null)
         this.ackTimer = setTimeout(() => this.finish('双工服务未确认音频，已停止采集。'), 30000)
       // Keep turn metadata local. A queued mic frame cannot authorize a
       // response before it is sent. Dropped onsets don't carry to silence.
-      if (this.send(unit) && !this.muted && unit.epoch === this.epoch && unit.speechId)
-        this.sentSpeechId = unit.speechId
+      if (this.send(unit)) {
+        this.stats.sent++
+        if (!this.muted && unit.epoch === this.epoch && unit.speechId) this.sentSpeechId = unit.speechId
+        const now = Date.now()
+        this.stats.interval = now - (this.stats.sentAt ?? now)
+        this.stats.sentAt = now
+        // Keep identity and time only. No mic or page data is retained.
+        this.frames.set(unit.input_id,{at:now,seq:this.stats.sent,speechId:this.sentSpeechId,epoch:this.epoch})
+        if (this.frames.size > 96) this.frames.delete(this.frames.keys().next().value)
+      }
+    }
+    trackUnit(event, index) {
+      const started = event.type === 'response.unit.started'
+      const frame = event.input_id ? this.frames.get(event.input_id) : this.units.get(index)
+      if (frame && index != null && !this.units.has(index)) {
+        frame.index = index
+        this.units.set(index,frame)
+        if (this.units.size > 96) this.units.delete(this.units.keys().next().value)
+      }
+      if (started) return
+      if (frame && !frame.committed) {
+        frame.committed = true
+        this.stats.committed++
+        this.stats.delay = Date.now() - frame.at
+        this.stats.processed = Math.max(this.stats.processed || 0,frame.seq)
+      } else if (!frame && !event.input_id && (index == null || !this.unmatched.has(index))) {
+        if (index != null) {
+          this.unmatched.add(index)
+          if (this.unmatched.size > 96) this.unmatched.delete(this.unmatched.values().next().value)
+        }
+        this.stats.committed++
+      }
+      // An interrupted thinking turn can end without spoken.end. A commit
+      // of our force_listen frame is also an explicit boundary. Older indexed
+      // audio and tool messages must never leak across it.
+      if (this.interruptId && (event.input_id === this.interruptId ||
+          (frame && frame === this.frames.get(this.interruptId)))) {
+        this.interruptId = null
+        this.skipping = false
+        this.ignoreThrough = Math.max(this.ignoreThrough,index ?? frame?.index ?? -1)
+      }
+    }
+    health() {
+      const {sent,committed,processed,readyAt,sentAt,interval,meterAt,meter,delay,audio,tools,replyAt} = this.stats
+      const now = Date.now()
+      const ctx = this.audio?.ctx
+      const age = now - (sentAt ?? readyAt ?? now)
+      const suspended = !!ctx?.state && ctx.state !== 'running'
+      const waiting = Math.max(0,sent-Math.max(processed || 0,committed)) + (this.queue?.queuedCount || 0)
+      const buffered = this.ws?.bufferedAmount || 0
+      const stalled = age > 2500 && (!this.queue || this.queue.isIdle)
+      const track = this.audio?.stream?.getAudioTracks()[0]
+      const late = waiting >= 6 || (waiting >= 4 && delay >= 5000)
+      const silent = now - (meterAt ?? readyAt ?? now) > 2200 || track?.muted
+      const stuck = this.skipping && now - this.interruptedAt > 4000
+      const status = this.muted ? '已静音' : suspended ? '音频已暂停' :
+        silent || stalled ? '麦克风输入中断' : buffered > 190000 ? '本机发送积压' :
+        late ? '等待服务处理' : stuck ? '等待打断回执' : this.skipping ? '正在打断' :
+        this.speaking && meter?.ducked ? '插话降音中' : this.speaking ? '正在播放' :
+        this.hearing ? '检测到说话声' : this.speechEndedAt && now-this.speechEndedAt > 6000 &&
+        (replyAt ?? 0) < this.speechEndedAt ? '尚未收到回复' : '正在听'
+      return {status,sent,committed,waiting,delay,interval,audio,tools,buffered,suspended,
+        mic:this.muted ? -100 : meter?.db ?? -100, output:meter?.outputDb ?? -100,
+        warning:!this.muted && (late || suspended || stalled || !!silent || !!stuck || buffered > 190000)}
     }
     receive(raw) {
       if (this.closed) return
+      const index = Number.isSafeInteger(raw.unit_index) && raw.unit_index >= 0 ? raw.unit_index : null
+      if (index != null && index <= this.ignoreThrough &&
+          /^response\.(spoken|think|non_spoken|tool_call)\./.test(raw.type)) {
+        if (raw.tool_call_id) this.mark(raw.tool_call_id,'aborted')
+        this.stats.dropped++
+        return
+      }
+      const frame = this.units.get(index)
+      const speechId = frame ? (frame.epoch === this.epoch ? frame.speechId : 0) : this.sentSpeechId
       // The codec consumes begin events. Remember partial requests so a late
       // done after an interruption cannot start a second, possibly paid model.
       if (this.ready && (raw.type === 'response.tool_call.begin' || raw.type === 'response.tool_call.delta') &&
-          !this.calls.has(raw.tool_call_id)) this.mark(raw.tool_call_id, this.skipping ? 'aborted' : 'collecting')
+          !this.calls.has(raw.tool_call_id)) this.mark(raw.tool_call_id, this.skipping ? 'aborted' : 'collecting',speechId)
       const {events,lifecycle} = this.codec.decode(raw)
       if (lifecycle?.type === 'session.closed')
         return this.finish('双工会话结束，请检查模型权限和输入格式。')
@@ -187,6 +265,7 @@
         if (this.closed) return
         clearTimeout(this.timer)
         this.ready = true
+        this.stats.readyAt = Date.now()
         this.options.onProgress?.('')
         this.audio.mute(!!this.muted)
         this.state()
@@ -194,9 +273,13 @@
         this.resolve(true)
         return
       }
-      for (const event of events) if (this.ready) this.handle(event, raw.sample_rate)
+      for (const event of events) if (this.ready) {
+        if (event.type === 'response.unit.started' || event.type === 'response.unit.committed')
+          this.trackUnit(event,index)
+        this.handle(event,raw.sample_rate,speechId)
+      }
     }
-    handle(e, sampleRate) {
+    handle(e, sampleRate, speechId) {
       switch (e.type) {
         case 'response.unit.started':
           this.queue?.noteStarted(e)
@@ -222,7 +305,9 @@
           this.state()
           break
         case 'response.tool_call.done':
-          this.invoke(e)
+          this.stats.tools++
+          this.stats.replyAt = Date.now()
+          this.invoke(e,speechId)
           break
         case 'response.think.begin':
         case 'response.tool_call.delta':
@@ -235,19 +320,30 @@
           this.state()
           break
         case 'response.spoken.delta':
-          if (this.skipping) break
+          if (this.skipping) { this.stats.dropped++; break }
+          if (!this.inReply) this.replySpeech = this.lastAudioId
           this.inReply = true
+          this.stats.replyAt = Date.now()
           if (typeof e.text === 'string' && e.text) {
+            this.stats.text++
             this.transcript = (this.transcript + e.text).slice(-6000)
             this.options.onTranscript(this.transcript)
           }
-          if (e.audio) this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
+          if (e.audio) {
+            this.stats.audio++
+            this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
+          }
           break
         case 'response.spoken.end':
           // "listen" yields to the user. A normal turn end lets queued audio
           // finish playing. slot_eos and tts_pad are not turn boundaries.
           if (e.reason === 'listen' || e.reason === 'turn_eos') {
-            if (e.reason === 'listen' && this.inReply) this.invalidateTurn('listen')
+            // A normal switch to listening can coincide with a pending tool
+            // result or buffered speech. Neither should be discarded.
+            if (e.reason === 'listen' && this.inReply) {
+              this.stats.yields++
+              if (this.hearing || this.lastAudioId !== this.replySpeech) this.invalidateTurn('listen')
+            }
             if (!this.skipping && e.reason === 'turn_eos' && typeof e.full_text === 'string' && e.full_text)
               this.options.onTranscript(e.full_text.slice(0,6000))
             this.transcript = ''
@@ -256,11 +352,11 @@
           break
       }
     }
-    mark(id, status) {
+    mark(id, status, speechId = this.sentSpeechId) {
       if (typeof id !== 'string' || !id.trim() || id.length > 512) return false
       this.calls.set(id, status)
       if (status === 'collecting') this.callSpeech.set(id, {
-        speechId:this.sentSpeechId, scope:this.options.toolScope?.()
+        speechId, scope:this.options.toolScope?.()
       })
       else this.callSpeech.delete(id)
       if (this.calls.size > 256) {
@@ -270,13 +366,13 @@
       }
       return true
     }
-    async invoke(e) {
+    async invoke(e, frameSpeechId) {
       const {tool_call_id:id, name, args_raw:raw} = e
       const turn = this.turn
       if (this.calls.has(id) && this.calls.get(id) !== 'collecting') return
       if (this.skipping) return this.mark(id, 'aborted')
       const started = this.callSpeech.get(id)
-      const speechId = started?.speechId ?? this.sentSpeechId
+      const speechId = started?.speechId ?? frameSpeechId ?? this.sentSpeechId
       if (!this.mark(id, 'running')) return
       let result
       try {
@@ -358,6 +454,7 @@
       // behind the in-flight unit without discarding any subsequent speech.
       if (this.queue?.queuedCount > 1) this.queue.enqueue(this.latestQueued, {maxQueued:1})
       this.forceListen = true
+      this.interruptedAt = Date.now()
       // A spoken delta can arrive after the user cuts off a thinking turn.
       this.skipping = this.skipping || !!this.inReply || !!this.thinking
       this.invalidateTurn()
@@ -374,6 +471,9 @@
       this.latestQueued = null
       this.calls.clear()
       this.callSpeech.clear()
+      this.frames.clear()
+      this.units.clear()
+      this.unmatched.clear()
       this.audio?.close()
       this.clearPage()
       const ws = this.ws

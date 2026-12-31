@@ -6,7 +6,7 @@ const vm = require('node:vm')
 const path = require('node:path')
 const script = name => fs.readFileSync(path.join(__dirname, '../../frontend/js/' + name + '.js'), 'utf8')
 
-function setup(sampleRate = 48000, permission, missingWorklet = false) {
+function setup(sampleRate = 48000, permission, missingWorklet = false, options = {}) {
   const spoken = [], chunks = [], errors = [], buffers = []
   const track = {enabled:true, stop() { this.stopped = true }}
   const stream = {getAudioTracks:() => [track], getTracks:() => [track]}
@@ -58,6 +58,7 @@ function setup(sampleRate = 48000, permission, missingWorklet = false) {
   const window = {}
   vm.runInNewContext(script('mini-audio'), {window, navigator:{mediaDevices}, AudioContext, AudioWorkletNode, atob, btoa})
   const client = new window.MiniAudio({
+    ...options,
     onChunk:data => chunks.push(Buffer.from(data,'base64')),
     onError:msg => errors.push(msg),
     onSpeaking:state => spoken.push(state)
@@ -73,6 +74,39 @@ function setup(sampleRate = 48000, permission, missingWorklet = false) {
   }
   return {client, feed, spoken, chunks, errors, buffers, track, context:() => ctx, node:() => node}
 }
+
+test('a small playback lead absorbs jitter without accumulating or delaying interrupt', async () => {
+  const {client,context,buffers} = setup(48000,undefined,false,{bufferMs:70})
+  await client.open()
+  client.begin()
+  const pcm = Buffer.alloc(2400 * 4).toString('base64')
+  client.play(pcm)
+  assert.equal(buffers[0].startTime,3.07)
+  context().currentTime = 3.14
+  client.play(pcm)
+  assert.ok(Math.abs(buffers[1].startTime - 3.17) < .00001)
+  client.interrupt()
+  assert.ok(buffers.every(b => b.stopped))
+  client.close()
+})
+
+test('meter epochs and live duck toggles never alter the current capture frame', async () => {
+  const levels = []
+  const {client,feed,node,chunks} = setup(16000,undefined,false,{onMeter:m => levels.push(m)})
+  await client.open()
+  client.begin()
+  feed(8000,.25)
+  client.setDucking(false)
+  feed(8000,.3)
+  assert.equal(chunks.length,1)
+  assert.equal(chunks[0].readFloatLE(0),.25)
+  assert.equal(levels.length,10)
+  const prev = levels[0]
+  client.mute(true)
+  node().port.onmessage({data:prev})
+  assert.equal(levels.length,10)
+  client.close()
+})
 
 test('mic onsets require sustained audio, ignore clicks and stale muted packets even with ducking off', async () => {
   const {client, feed, node} = setup(16000)

@@ -22,12 +22,14 @@
   }
 
   window.MiniAudio = class MiniAudio {
-    constructor({onChunk, onSpeech, onSpeaking, onError, duck = true}) {
+    constructor({onChunk, onSpeech, onSpeaking, onError, onMeter, duck = true, bufferMs = 0}) {
       this.duck = duck
+      this.lead = Math.min(120,Math.max(0,bufferMs)) / 1000
       this.onSpeech = onSpeech
       this.onChunk = onChunk
       this.onSpeaking = onSpeaking
       this.onError = onError
+      this.onMeter = onMeter
       this.sources = new Set()
       this.next = this.epoch = 0
       this.muted = this.active = this.closed = false
@@ -63,6 +65,10 @@
         node.onprocessorerror = () => this.fail('音频处理失败，请重新连接。')
         node.port.onmessage = ({data}) => {
           if (!this.active || this.closed) return
+          if (data.type === 'meter') {
+            if (data.epoch === this.epoch) this.onMeter?.(data)
+            return
+          }
           if (data.type === 'speech' || data.type === 'quiet') {
             if (!this.muted && data.epoch === this.epoch) this.onSpeech?.(data.type === 'speech')
             return
@@ -89,6 +95,17 @@
       return true
     }
 
+    resume() {
+      if (!this.closed && this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().catch(() => {})
+      }
+    }
+
+    setDucking(enabled) {
+      this.duck = !!enabled
+      this.node?.port.postMessage({type:'duck',enabled:this.duck})
+    }
+
     mute(muted) {
       this.muted = !!muted
       if (this.active) this.capture('mute')
@@ -96,7 +113,7 @@
 
     capture(type) {
       for (const track of this.stream.getAudioTracks()) track.enabled = !this.muted
-      this.node.port.postMessage({type, muted:this.muted, epoch:++this.epoch, duck:this.duck})
+      this.node.port.postMessage({type, muted:this.muted, epoch:++this.epoch, duck:this.duck, meter:!!this.onMeter})
     }
 
     play(base64, sampleRate = 24000) {
@@ -110,7 +127,9 @@
         if (!raw.length || raw.length % 4) throw Error()
         const count = raw.length / 4
         const ctx = this.ctx
-        const start = Math.max(ctx.currentTime, this.next)
+        // Give a new burst a small lead, then schedule every piece directly
+        // against its predecessor. Never accumulate a delay per chunk.
+        const start = this.next > ctx.currentTime ? this.next : ctx.currentTime + this.lead
         if (start + count / sampleRate - ctx.currentTime > 8 || this.sources.size >= 128)
           return this.fail('待播放语音过长，已结束本次通话。')
         const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)

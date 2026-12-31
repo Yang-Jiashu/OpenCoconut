@@ -84,7 +84,7 @@ test('queued units never re-share an old page or audio muted while stalled', asy
   assert.equal(sent.at(-1).content, '新选区')
 })
 
-test('audio-only interruption suppresses the rest of the turn and yields once', async t => {
+test('manual interruption silences the old reply but a passive listen keeps the buffered tail', async t => {
   const {client, connect, receive, sent, played} = setup(t)
   await connect()
   const speak = audio => receive('response.spoken.delta', {audio})
@@ -101,7 +101,7 @@ test('audio-only interruption suppresses the rest of the turn and yields once', 
   end('listen')
   speak('three')
   end('listen')
-  assert.deepEqual(played, [['one',24000],'stop',['two',24000],['three',24000],'stop'])
+  assert.deepEqual(played, [['one',24000],'stop',['two',24000],['three',24000]])
 })
 
 test('late, duplicate and aborted tool replies cannot overwrite the next turn', async t => {
@@ -160,7 +160,20 @@ test('manual interruption before first audio suppresses a delayed answer', async
   assert.deepEqual(played, ['stop', ['new', 24000]])
 })
 
-test('a server yield during speech retires both partial calls and late results', async t => {
+test('a return to listening without a new voice keeps the queued reply and in-flight tool result', async t => {
+  const {connect,receive,played,sent} = setup(t,{
+    onTool:async () => { await next(); return {status:'ok'} }
+  })
+  await connect()
+  receive('response.spoken.delta',{audio:'reply'})
+  receive('response.tool_call.done',{tool_call_id:'inflight',call:{name:'read_selection',arguments:{}}})
+  receive('response.spoken.end',{reason:'listen'})
+  await next()
+  assert.deepEqual(played,[['reply',24000]])
+  assert.equal(sent.at(-1).tool_call_id,'inflight')
+})
+
+test('a server yield after a new mic onset stops playback and retires partial calls and late results', async t => {
   let interrupted = 0, calls = 0
   const {client, connect, receive, sent, played} = setup(t, {
     onInterrupt:() => interrupted++,
@@ -173,6 +186,9 @@ test('a server yield during speech retires both partial calls and late results',
   receive('response.spoken.delta', {audio:'speech'})
   receive('response.tool_call.begin', {tool_call_id:'partial'})
   done('running')
+  // A short interruption can finish before the server yields the floor.
+  client.audio.opts.onSpeech(true)
+  client.audio.opts.onSpeech(false)
   receive('response.spoken.end', {reason:'listen'})
   receive('response.spoken.end', {reason:'listen'})
   done('partial')
@@ -183,6 +199,90 @@ test('a server yield during speech retires both partial calls and late results',
   assert.equal(played.at(-1), 'stop')
   assert.equal(calls, 2)
   assert.deepEqual(sent.filter(e => e.type === 'input.tool_result').map(e => e.tool_call_id), ['new'])
+})
+
+test('only the matching forced-listen commit releases an interrupted silent thinking turn', async t => {
+  const calls = []
+  const {client,connect,receive,sent,played} = setup(t, {
+    server:'',apiKey:'fake',onTool:(_,args) => calls.push(args.id)
+  })
+  await connect()
+  const start = index => {
+    client.chunk(unit)
+    const input = sent.at(-1).input
+    receive('response.unit.started', {unit_index:index,input_id:input.input_id})
+    return input
+  }
+  const done = (id,index) => receive('response.tool_call.done', {
+    tool_call_id:id,unit_index:index,call:{name:'read_selection',arguments:{id}}
+  })
+  const old = start(41)
+  receive('response.think.begin', {unit_index:41})
+  client.interrupt()
+  receive('response.think.end', {unit_index:41})
+  receive('response.non_spoken.end', {unit_index:41,reason:'eos'})
+  const forced = start(42)
+  assert.equal(forced.force_listen,true)
+  receive('response.unit.committed', {unit_index:41,input_id:old.input_id})
+  receive('response.unit.committed', {unit_index:42,input_id:'unrelated'})
+  receive('response.spoken.delta', {audio:'late',unit_index:41})
+  assert.deepEqual(played,['stop'])
+  assert.equal(client.skipping,true)
+  // Workers may omit input_id, and their unit index can start anywhere.
+  // Recover the association from the start even after the unrelated ACK.
+  receive('response.unit.committed', {unit_index:42})
+  assert.equal(client.skipping,false)
+  start(43)
+  receive('response.spoken.delta', {audio:'old',unit_index:41})
+  done('stale',41)
+  done('boundary',42)
+  receive('response.spoken.delta', {audio:'new',unit_index:43})
+  done('current',43)
+  assert.deepEqual(played,['stop',['new',24000]])
+  assert.deepEqual(calls,['current'])
+})
+
+test('a forced-listen commit with only input_id fences off the unit index from its start', async t => {
+  const {client,connect,receive,sent,played} = setup(t)
+  await connect()
+  receive('response.think.begin', {})
+  client.interrupt()
+  client.chunk(unit)
+  const {input_id} = sent.at(-1).input
+  receive('response.unit.started', {unit_index:71,input_id})
+  receive('response.unit.committed', {input_id})
+  receive('response.spoken.delta', {audio:'stale',unit_index:70})
+  receive('response.spoken.delta', {audio:'fresh',unit_index:72})
+  assert.deepEqual(played,['stop',['fresh',24000]])
+})
+
+test('a late indexed tool completion cannot borrow a more recent microphone turn', async t => {
+  const markers = []
+  const {client,connect,receive,sent} = setup(t, {
+    server:'',apiKey:'fake',tools:[{name:'review_edit'}],
+    onTool:(_,args,meta) => markers.push([meta.speechId,meta.lastAudioId])
+  })
+  await connect()
+  for (const index of [105,106]) {
+    client.audio.opts.onSpeech(true)
+    client.chunk(unit)
+    client.audio.opts.onSpeech(false)
+    const input_id = sent.at(-1).input.input_id
+    // Only the commit arrived for 105. For 106 the start carried the id.
+    if (index === 105) receive('response.unit.committed',{unit_index:index,input_id})
+    else {
+      receive('response.unit.started',{unit_index:index,input_id})
+      receive('response.unit.committed',{unit_index:index})
+    }
+  }
+  for (const index of [105,106]) receive('response.tool_call.done',{
+    tool_call_id:'approval'+index,unit_index:index,
+    call:{name:'review_edit',arguments:{phrase:'确认',proposal_id:1}}
+  })
+  assert.equal(markers.length,2)
+  assert.ok([0,1].includes(markers[0][0]))
+  assert.equal(markers[0][1],2)
+  assert.deepEqual(markers[1],[2,2])
 })
 
 test('bounded backpressure and ACK timeout release capture, playback and socket', async t => {
@@ -296,6 +396,61 @@ test('ModelBest streams through delayed commits and keeps a single stall timeout
   const [timeout] = timers.keys()
   timeout()
   assert.match(ended[0], /未确认/)
+})
+
+test('a 45-second slow session separates local capture, transport backlog and missing replies', async t => {
+  let now = 1000
+  const {client,connect,receive,sent} = setup(t,{server:'',apiKey:'fake'},{now:()=>now})
+  await connect()
+  const meter = () => client.audio.opts.onMeter({db:-26,outputDb:-100,ducked:false})
+  for (let i=1;i<=45;i++) {
+    now+=1000
+    meter()
+    client.chunk(unit)
+    if (i<=17) receive('response.unit.committed',{input_id:sent[i].input.input_id})
+    if (i===19) receive('response.spoken.delta',{audio:'one'})
+  }
+  const h=client.health()
+  assert.equal(h.status,'等待服务处理')
+  assert.deepEqual([h.sent,h.committed,h.waiting,h.audio,h.interval],[45,17,28,1,1000])
+  assert.equal(sent.filter(e=>e.type==='session.init').length,1)
+  client.ws.bufferedAmount=200000
+  assert.equal(client.health().status,'本机发送积压')
+  client.ws.bufferedAmount=0
+  client.audio.ctx={state:'interrupted'}
+  assert.equal(client.health().status,'音频已暂停')
+  client.audio.ctx.state='running'
+  now+=3000
+  assert.equal(client.health().status,'麦克风输入中断')
+  meter()
+  client.chunk(unit)
+  receive('response.unit.committed',{input_id:sent.at(-1).input.input_id})
+  assert.equal(client.health().warning,false)
+  assert.equal(client.health().waiting,0)
+})
+
+test('cloud audio streams through delayed replies and counts anonymous commits once per index', async t => {
+  let now = 1000
+  const {client,connect,receive,sent} = setup(t, {server:'',apiKey:'fake'}, {now:() => now})
+  await connect()
+  for (let i=0; i<4; i++) {
+    client.chunk(unit)
+    now += 1000
+  }
+  assert.equal(sent.filter(e => e.type === 'input.append').length,4)
+  assert.equal(client.health().waiting,4)
+  receive('response.unit.committed',{input_id:'unit_001'})
+  receive('response.unit.committed',{input_id:'unit_001'})
+  assert.equal(client.health().delay,4000)
+  assert.equal(client.health().committed,1)
+  receive('response.unit.committed',{unit_index:97})
+  receive('response.unit.committed',{unit_index:97})
+  receive('response.unit.committed',{unit_index:98})
+  assert.equal(client.health().committed,3)
+  assert.equal(client.health().waiting,1)
+  receive('response.unit.committed',{})
+  assert.equal(client.health().committed,4)
+  assert.equal(client.health().waiting,0)
 })
 
 test('associate mic turns with transmitted frames and pin partial tool calls before a new utterance', async t => {

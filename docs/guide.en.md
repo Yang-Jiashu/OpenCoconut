@@ -372,7 +372,10 @@ Choose **CPM-o 内置双工** in **语音 → 设置** to use the [embedded CPM-
 - **ModelBest** uses a key with MiniCPM-o 5.5 access. Reloading the page or saving another provider clears the key from memory.
 - **自托管** connects to a self-hosted semantic-v5 WebSocket service. Start the service first and enter its endpoint. For example, a local worker might use `ws://127.0.0.1:8000/v1/realtime`. Enable **使用排队网关** only for gateways that emit `session.queue_done` before initialization. Remote endpoints require WSS. Use a trusted endpoint that accepts browser connections without custom authorization headers. Keep credentials out of URLs. The editor never forwards the ModelBest key to this endpoint.
 
-When you speak over the reply, the local audio thread lowers playback volume while the model decides whether to yield. Disable **插话时自动压低助手音量** if noise triggers it. Press **打断** to stop playback, discard outstanding drafts and request listening on the next audio unit. Visible suggestions remain available for review. Press **取消改稿** to cancel just the pending draft.
+The call panel shows microphone and playback levels. Expand the counters to see send intervals, recent round-trip processing time and bytes waiting to leave your device. Acknowledgements track processed inputs. The model may listen for several inputs before speaking. These measurements stay in memory during the call.
+
+- If noise makes the volume fluctuate, turn off **插话时压低助手音量** during the call. Press **打断** to stop playback immediately. When the model returns to listening without an interruption, queued audio can finish playing.
+- Press **恢复音频** if audio is suspended. If the input meter moves and the backlog keeps growing, **重连** starts a new session after you finish or discard pending work. The model loses its conversation context. Earlier audio is never replayed. A new connection may incur charges.
 
 **Local checks** require Playwright, Chromium and a working LaTeX setup. Run `python3 tests/browser/minicpm.py` to test attenuation with synthetic audio. Run `python3 tools/benchmark_duplex.py` to compare separate and combined tools. It edits page 16 of an 18-page sample, times tool dispatch through painting the new page, then checks the PDF text. Each mode has two warmups and eleven measured runs. No live microphone, model inference or network delay enters the measurements.
 
