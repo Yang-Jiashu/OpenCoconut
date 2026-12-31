@@ -37,6 +37,8 @@ OpenCoconut 是一款开源的全双工 LaTeX 论文写作助手。<br>
 
 看完差异，单独说 **“确认”** 或 **“放弃”**。确认后说 **“翻到第二页”**，核对原始数据。图里有 9 次超过一秒，单看中位数就漏掉了这一点。
 
+想听懂论文里的某一节？通话前开启[依据原文讲解](docs/guide.md#根据原文讲解)，问“这一节讲了什么？”即可对照文件和行号。默认朗读原文，可另选文字助手生成并复核中文讲解。
+
 ## 在本地运行
 
 安装 [Python 3.9+](https://www.python.org/downloads/)，下载并解压 [OpenCoconut 桌面版 ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)。首次启动和获取新宏包需要联网。

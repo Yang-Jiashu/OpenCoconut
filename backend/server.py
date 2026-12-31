@@ -21,6 +21,7 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-evidence', 'voice-reading',
+       'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
@@ -127,6 +128,12 @@ def action(data, displayed=None):
         if op == 'aiSettings':
             return ai_models.settings(STATE, data)
         return ai_models.ask(STATE, data, assistant)
+    if op == 'voiceSpeak':
+        from . import voice_speech
+        return voice_speech.render(data)
+    if op in ('voiceAsrStatus', 'voiceTranscribe'):
+        from . import voice_asr
+        return voice_asr.status() if op == 'voiceAsrStatus' else voice_asr.transcribe(data)
     if op in ('voiceSettings', 'voiceConnect'):
         from . import voice
         if op == 'voiceSettings':

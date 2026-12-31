@@ -179,8 +179,14 @@
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
         <small>开启后可按语音指令向模型共享命中选段。仅在本机试修报错无需开启。</small>
         <small>同时开启语音确认后，可一次指定 2–8 处修改。每步独立确认，编译通过后再继续。</small>
-        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 允许语音讲解章节和整篇论文</label>
-        <small>提问时可向语音模型发送相关原文摘录，每次最多 6,000 字符，可跨文件。关闭时可先预览再单次发送。</small>
+        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 依据原文讲解章节和整篇论文</label>
+        <small>开启后由本机朗读原文或核对后的答案，屏蔽模型直出的声音。可向语音模型共享跨文件摘录，每次最多 6,000 字符。关闭时为普通对话，不检查播报内容。</small>
+        <div id="voiceGuardChoices" hidden>
+          <label><input id="voiceLocalASR" type="checkbox" autocomplete="off" checked> 在本机识别我的问题</label>
+          <small id="voiceAsrInfo">使用同一麦克风，语音片段交给本机识别，不另发云端。</small>
+          <label><input id="voiceReason" type="checkbox" autocomplete="off"> 用文字助手讲解并复核</label>
+          <small id="voiceReasonInfo">默认只读原文。开启后会向选定的文字助手发送问题、摘录及待核对的回答，每次最多两次请求，可能计费。</small>
+        </div>
       </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
       <small id="voiceWriterInfo" hidden></small>
@@ -188,6 +194,17 @@
       <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
     </div>
     <div id="voiceConnected" hidden></div>
+    <section id="voiceGuard" hidden aria-label="依据原文回答">
+      <b id="voiceGuardState" role="status"></b>
+      <small id="voiceHeard" hidden></small>
+      <form id="voiceAsk" autocomplete="off">
+        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="问本节、全文或具体章节…" maxlength="600" required>
+        <button type="submit">提问</button>
+      </form>
+      <div id="voiceAnswer" dir="auto" hidden></div>
+      <small id="voiceSpeakNote" hidden></small>
+      <button id="voiceReplay" type="button" hidden>再听一遍</button>
+    </section>
     <section id="voiceHealth" hidden aria-label="通话诊断">
       <div class="row"><span id="voiceHealthState"></span><i></i>
         <button id="voiceResume" hidden>恢复音频</button>
@@ -471,6 +488,8 @@
 <script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-targets.js"></script>
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
 <script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
+<script src="voice-intent.js"></script><script src="voice-asr.js"></script>
+<script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
 <script src="voice-plan.js"></script><script src="voice.js"></script>
 <script src="updates.js"></script>

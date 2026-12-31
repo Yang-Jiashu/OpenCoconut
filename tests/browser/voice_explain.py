@@ -63,6 +63,10 @@ def exercise(browser, url):
     def enable(page):
         assert not page.is_checked('#voiceGrounding')
         page.check('#voiceGrounding')
+        # This suite supplies model tools and synthetic tones, not speech.
+        page.locator('#voiceStart:enabled').wait_for()
+        if page.is_checked('#voiceLocalASR'):
+            page.uncheck('#voiceLocalASR')
 
     page = new_page()
     tool, command = start(page, url, share=True, configure_writer=enable)

@@ -143,6 +143,75 @@ test('a failed, cancelled or unannounced page stays out of subsequent frames', a
   assert.equal(frame(),'blank')
 })
 
+test('guarded MiniCPM never schedules model audio, including audio-only and interrupted replies', async t => {
+  const transcripts = [], interruptions = [], turns = []
+  const {client, connect, receive, played, sent} = setup(t, {
+    guarded:true,
+    onTranscript:text => transcripts.push(text),
+    onInterrupt:reason => interruptions.push(reason),
+    onTool:(name,args,meta) => { turns.push(meta.speechId); return {ok:true} }
+  })
+  client.options.guarded = false // The constructor fixes the policy for this call.
+  await connect()
+  const end = reason => receive('response.spoken.end', {reason})
+  const speak = (audio, text) => receive('response.spoken.delta', {
+    audio, steps:text ? [{kind:'text',text}] : []
+  })
+  speak('audio-only')
+  end('turn_eos')
+  speak('before-text')
+  assert.deepEqual(played, [])
+  client.audio.opts.onSpeech(true)
+  client.chunk(unit)
+  client.audio.opts.onSpeech(false)
+  end('listen')
+  speak('next', 'partial')
+  client.interrupt()
+  speak('late', 'stale')
+  end('listen')
+  speak('fresh', 'current')
+  receive('response.spoken.end', {reason:'turn_eos',full_text:'complete'})
+  receive('response.tool_call.done', {tool_call_id:'read',call:{name:'read_selection',arguments:{}}})
+  await next()
+  assert.deepEqual(played, ['stop','stop'])
+  assert.deepEqual(interruptions, ['listen',undefined])
+  assert.deepEqual(transcripts, ['partial','current','complete'])
+  assert.equal(client.health().audio, 4)
+  assert.deepEqual(turns, [1])
+  assert.equal(sent.at(-1).tool_call_id, 'read')
+})
+
+test('MiniCPM reports the active mic stream and speech boundaries only while capturing', async t => {
+  const signals = [], stream = {getAudioTracks:() => []}
+  const {client, receive} = setup(t, {
+    onMicStream:mic => signals.push(mic),
+    onSpeechStart:id => signals.push(['start',id]),
+    onSpeechEnd:id => signals.push(['end',id])
+  })
+  const ready = client.start()
+  await next()
+  client.audio.stream = stream
+  const speak = client.audio.opts.onSpeech
+  speak(true)
+  assert.deepEqual(signals, [])
+  client.ws.onopen()
+  receive('session.created')
+  assert.equal(await ready, true)
+  assert.equal(signals[0], stream)
+  speak(false)
+  speak(true)
+  speak(false)
+  speak(false)
+  client.mute(true)
+  speak(true)
+  speak(false)
+  client.mute(false)
+  speak(true)
+  client.stop()
+  speak(false)
+  assert.deepEqual(signals, [stream,['start',1],['end',1],['start',2]])
+})
+
 test('manual interruption silences the old reply but a passive listen keeps the buffered tail', async t => {
   const {client, connect, receive, sent, played} = setup(t)
   await connect()

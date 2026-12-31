@@ -315,11 +315,14 @@ You can always click **确认应用** or **放弃**. If you edit a suggestion by
 
 ### Ask about the paper
 
-Before a call, enable **允许语音讲解章节和整篇论文**. Try “Explain the Methods section and cite your evidence” or ask “What does this mean?” after locating a passage. For a paper overview, the editor samples the abstract, introduction, methods, results and conclusions from the main TeX file and its literal includes. The edit range stays separate.
+Before a call, turn on **依据原文讲解章节和整篇论文**. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
 
-Expand **讲解依据** to match S1, S2 and other excerpts to local file names and line numbers. If you see no evidence or prefer one-time sharing, use **预览此处依据** or **预览全文依据**. Review the local preview and choose **发送这些摘录并讲解** to send up to 6,000 source characters to the voice model. Turning a page does not share its image.
+- **在本机识别我的问题** is enabled when installed. Short clips from the same microphone go to whisper.cpp locally. The voice service still receives call audio. Without local recognition, retrieval depends on the voice model invoking a tool. Type the question if it misses the request. With CMake, a C++ compiler and curl installed, run `python3 tools/setup_voice_asr.py` from the project root (or use `py -3` on Windows). This downloads and verifies whisper.cpp and a multilingual model of about 141 MiB. Use `--mirror` for an alternate model download.
+- **用文字助手讲解并复核** is off by default. The editor reads source quotations. Opting in sends your question and excerpts to the configured text assistant for a Chinese explanation and a second review by the same service. This can incur two text requests per question. Failed checks fall back to quotations or an insufficient-evidence message. Review can miss errors.
 
-The overview scans up to 64 files and 2.4 million characters. It may miss figures, tables, macros or computed includes. The panel flags unknown source IDs and some numbers missing from the excerpts when a transcript is available. Check the actual passages for context and meaning.
+During a protected call, the editor suppresses all direct voice model audio and reads answers and action receipts with a local voice. Interrupt or select **再听一遍** to replay. If no local voice is available, read the panel. Ordinary calls retain unchecked duplex audio.
+
+Enabling this mode permits sharing up to 6,000 source characters per request with the voice service. For one-time sharing in an ordinary call, preview the excerpts and select **发送这些摘录并讲解**. The overview samples the abstract, introduction, methods, results and conclusions across up to 64 files and 2.4 million characters. It may miss figures, tables, macros and computed includes. This does not expand editing permissions or share PDF images when turning pages.
 
 ### Switching passages
 

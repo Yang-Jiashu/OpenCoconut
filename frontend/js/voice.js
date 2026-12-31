@@ -100,8 +100,11 @@
     }
   })
   const selectionName = /^(?:当前|共享|已共享的?)?(?:选区|选段|选中的内容|selection)$/i
-  let readingTurn = -1
+  let readingTurn = -1, guard
+  window.VoiceGuard.setup(controls)
   const reading = window.VoiceReading.create({
+    invalidate:moved => guard?.invalidate(moved),
+    answer:(packet,question) => guard?.answer(packet,question),
     active:() => call?.ready && !muted && !codex && !useDesktop && !plan.state && !pending && !writing &&
       inProject() && !cm.getOption('readOnly') && !document.querySelector('dialog[open]') ? call : null,
     shared:() => valid() ? target : null,
@@ -142,7 +145,8 @@
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
     $('voiceStart').hidden = active
-    $('voiceStart').disabled = (!useDesktop && !config?.hasKey) || !canStart() || (delegate.checked && !writer)
+    $('voiceStart').disabled = (!useDesktop && (!config?.hasKey || !window.VoiceGuard.ready())) ||
+      !canStart() || (delegate.checked && !writer)
     $('voiceStart').textContent = useDesktop ? '允许桌面调用' : '开始对话'
     $('voiceStop').textContent = useDesktop ? '断开' : '结束'
     if (useDesktop && codex) $('voiceStart').disabled = true
@@ -1235,6 +1239,11 @@
   $('codexShowVoice').onclick = () => codexView(false)
 
   function interrupted(reason) {
+    // The provider can yield its old reply after a new utterance has already
+    // started. The guarded reader is interrupted by local VAD, not by that
+    // late provider notification.
+    if (guard && reason === 'listen') return
+    guard?.interrupt()
     reading.clear()
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
     // after the user changed direction. Keep already visible diffs for review.
@@ -1378,12 +1387,28 @@
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
       paragraphAccess && '可定位并共享项目选段',
-      reading.enabled && '讲解时可共享原文摘录',
+      reading.enabled && '原文问答 · 已屏蔽模型直答',
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
     const session = new Client({
       projectId:project.id,
+      guarded:reading.enabled,
+      onMicStream:stream => { if (call === session) guard?.attach(stream) },
+      onSpeechStart:id => {
+        if (call !== session || !guard) return
+        // Cancel stale work once at the actual onset. A server-side yield
+        // may arrive after the replacement request has already started.
+        if (locating || (writing && !writing.source.automatic)) {
+          if (['locating','checking','draft'].includes(plan.state)) plan.pause()
+          if (writing && !writing.source.automatic) cancelWriting()
+          source.cancel()
+          taskEpoch++
+          locating = null
+        }
+        guard.begin(id)
+      },
+      onSpeechEnd:id => { if (call === session) guard?.end(id) },
       ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni,gateway,duck} : {}),
       tools, instructions,
       connect:(sdp, signal) => api('voiceConnect', {revision:model.revision,sdp}, null, signal),
@@ -1403,15 +1428,18 @@
       onTranscript:text => {
         if (call !== session) return
         reading.check(text,session.lastAudioId)
+        if (guard) return
         const reply = $('voiceReply')
         reply.textContent = text.slice(0,6000)
         if (reply.hidden) { reply.hidden = false; controls() }
       },
-      onTool:function handleTool(name, args, meta) {
+      onTool:function handleTool(name, args, meta, routed = false) {
         if (call !== session || !inProject() || document.querySelector('dialog[open]')) return stale
         // A streaming call may have started before the user paused or
         // corrected this step. Do not trial that draft on a different target.
         if (meta?.scope !== undefined && meta.scope !== taskEpoch) return stale
+        if (guard && !routed)
+          return guard.tool(name,args,meta,() => handleTool(name,args,meta,true))
         // MiniCPM may dispatch its next call before an async lookup resolves.
         // Only dependent operations wait. Playback, stop and status stay live.
         if (locating && ['read_selection','propose_edit','rewrite_selection'].includes(name)) {
@@ -1420,7 +1448,7 @@
             if (session !== call || scope.epoch !== taskEpoch || scope.speech !== session.lastAudioId ||
                 !inProject() || !valid() || found?.error || found?.candidates || found?.requestShare ||
                 found?.navigationOnly || document.querySelector('dialog[open]')) return stale
-            return handleTool(name,args,meta)
+            return handleTool(name,args,meta,true)
           })
         }
         // Spend at most one sensitive command per utterance, including
@@ -1499,6 +1527,8 @@
       },
       onEnd:error => {
         if (session !== call) return
+        guard?.close()
+        guard = null
         clearInterval(healthTimer)
         $('voiceHealth').hidden = true
         plan.stop()
@@ -1508,7 +1538,7 @@
         progress()
         source.invalidate()
         if (reconnecting) reading.clear()
-        else reading.end()
+        else { reading.end(); window.VoiceGuard.reset() }
         clearPage()
         unshare()
         if (!reconnecting) resetWriter()
@@ -1524,6 +1554,11 @@
       }
     })
     call = session
+    if (reading.enabled) guard = window.VoiceGuard.create({
+      session,reading,
+      live:() => call === session && session.ready && !muted && inProject() && !document.querySelector('dialog[open]'),
+      dispatch:(name,args,meta) => session.options.onTool(name,args,meta,true)
+    })
     if (useMini && !useDesktop) {
       $('voiceLiveDuck').checked = duck
       healthTimer = setInterval(() => showHealth(session),250)
@@ -1540,6 +1575,7 @@
     if (writing?.checked) cancelWriting()
     lastCommand = call?.lastAudioId || 0
     muted = !muted
+    guard?.mute(muted)
     call?.mute(muted)
     controls()
   }
@@ -1580,6 +1616,7 @@
     call?.stop()
     paragraphs.checked = false
     reading.end()
+    window.VoiceGuard.reset()
     resetWriter()
     owner = config = null
     displayTarget(null)

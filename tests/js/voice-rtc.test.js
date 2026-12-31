@@ -31,7 +31,7 @@ function fake(t, overrides = {}) {
   const window = {}
   vm.runInNewContext(script, {
     window, AbortController, RTCPeerConnection:Peer, navigator:{mediaDevices},
-    Audio:class { play() { return Promise.resolve() } pause() { this.paused = true } },
+    Audio:class { play() { this.played = true; return Promise.resolve() } pause() { this.paused = true } },
     setTimeout:fn => { timeout = fn; return 1 }, clearTimeout:() => { timeout = null }
   })
   const client = new window.VoiceRTC({
@@ -89,6 +89,7 @@ test('wait for tool acknowledgement before enabling the microphone and support f
   assert.equal(track.enabled, true)
   client.pc.ontrack({streams:[stream]})
   assert.equal(client.audio.srcObject, stream)
+  assert.equal(client.audio.played, true)
   receive('response.created', {response:{id:'r1'}})
   receive('output_audio_buffer.started')
   assert.equal(track.enabled, true)
@@ -109,6 +110,54 @@ test('wait for tool acknowledgement before enabling the microphone and support f
   assert.equal(client.audio.srcObject, null)
   assert.ok(client.audio.paused && track.stopped && client.pc.closed && channel.closed)
   assert.deepEqual(errors, [''])
+})
+
+test('guarded RTC has no playback sink before negotiation finishes or across interruptions', async t => {
+  const signals = []
+  const {client, stream, events, receive, toolMeta, states, transcripts} = fake(t, {
+    guarded:true,
+    onMicStream:mic => signals.push(mic),
+    onSpeechStart:id => signals.push(['start',id]),
+    onSpeechEnd:id => signals.push(['end',id]),
+    onInterrupt:reason => signals.push(['interrupt',reason])
+  })
+  client.options.guarded = false
+  const ready = client.start()
+  await flush()
+  const remoteTrack = () => {
+    client.pc.ontrack?.({streams:[{}]})
+    assert.equal(client.audio, undefined)
+  }
+  remoteTrack()
+  receive('input_audio_buffer.speech_started')
+  assert.deepEqual(signals, [])
+  receive('session.updated', {session:events[0].session})
+  assert.equal(await ready, true)
+  assert.equal(signals[0], stream)
+  receive('response.created', {response:{id:'audio-only'}})
+  receive('output_audio_buffer.started')
+  remoteTrack()
+  receive('input_audio_buffer.speech_started', {item_id:'first'})
+  receive('input_audio_buffer.speech_started', {item_id:'first'})
+  receive('input_audio_buffer.speech_stopped', {item_id:'other'})
+  receive('input_audio_buffer.speech_stopped', {item_id:'first'})
+  receive('input_audio_buffer.speech_stopped', {item_id:'first'})
+  receive('response.done', done('audio-only', [tool('stale')]))
+  receive('response.created', {response:{id:'fresh'}})
+  receive('output_audio_buffer.started')
+  remoteTrack()
+  receive('response.output_audio_transcript.done', {response_id:'fresh',transcript:'diagnostic'})
+  receive('response.done', done('fresh', [tool('ok')]))
+  await flush()
+  assert.deepEqual(signals, [stream,['interrupt','listen'],['start',1],['end',1]])
+  assert.deepEqual(transcripts, ['diagnostic'])
+  assert.equal(states.includes('speaking'), false)
+  assert.deepEqual(toolMeta, [{speechId:1,lastAudioId:1}])
+  assert.equal(events.at(-2).item.call_id, 'ok')
+  assert.equal(events.at(-1).type, 'response.create')
+  client.interrupt()
+  assert.equal(events.at(-1).type, 'output_audio_buffer.clear')
+  remoteTrack()
 })
 
 test('tool outputs are sent once and followed by a single response.create', async t => {

@@ -20,8 +20,10 @@
     } catch { return false }
   }
   class MiniCPMVoice {
+    #guarded
     constructor(options) {
       this.options = options
+      this.#guarded = options.guarded === true
       this.allowed = new Set(options.tools.map(tool => tool.name))
       this.calls = new Map()
       this.callSpeech = new Map()
@@ -65,8 +67,13 @@
             this.frameSpeechId = ++this.lastAudioId
             this.speechAt = Date.now()
             this.speechEndedAt = undefined
-          } else if (this.hearing) this.speechEndedAt = Date.now()
-          this.hearing = active
+            this.hearing = true
+            o.onSpeechStart?.(this.lastAudioId)
+          } else if (this.hearing) {
+            this.speechEndedAt = Date.now()
+            this.hearing = false
+            o.onSpeechEnd?.(this.lastAudioId)
+          }
           this.state()
         },
         onChunk:data => this.chunk(data),
@@ -270,6 +277,7 @@
         this.audio.mute(!!this.muted)
         this.state()
         if (this.audio.begin() === false) return this.finish('无法开始采集声音。')
+        if (this.audio.stream) this.options.onMicStream?.(this.audio.stream)
         this.resolve(true)
         return
       }
@@ -331,7 +339,8 @@
           }
           if (e.audio) {
             this.stats.audio++
-            this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
+            // Audio may precede the transcript or have no transcript at all.
+            if (!this.#guarded) this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
           }
           break
         case 'response.spoken.end':

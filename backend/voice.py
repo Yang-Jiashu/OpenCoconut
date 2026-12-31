@@ -1,4 +1,4 @@
-"""One WebRTC handshake per explicit call. Audio stays off the local HTTP server."""
+"""One SDP handshake per explicit WebRTC call. Optional local ASR lives in voice_asr."""
 import http.client
 import json
 import os

@@ -1,10 +1,12 @@
 'use strict'
 
-// One WebRTC connection per user-initiated session. Only SDP goes through
-// the local editor. Microphone and speaker audio use the peer connection.
+// One WebRTC connection per user-initiated session. The handshake sends
+// SDP only. The optional local transcriber reuses the same mic stream.
 window.VoiceRTC = class VoiceRTC {
+  #guarded
   constructor(options) {
     this.options = options
+    this.#guarded = options.guarded === true
     this.allowed = new Set(options.tools.map(tool => tool.name))
     this.controller = new AbortController()
     this.responses = new Set()
@@ -49,12 +51,16 @@ window.VoiceRTC = class VoiceRTC {
     this.mic.enabled = false
     this.mic.onended = () => this.finish('麦克风连接已断开。')
     const pc = this.pc = new RTCPeerConnection()
-    const audio = this.audio = new Audio()
-    audio.autoplay = true
-    pc.ontrack = event => {
-      if (this.closed) return
-      audio.srcObject = event.streams[0] || new MediaStream([event.track])
-      audio.play().catch(() => this.finish('语音无法播放，请允许此页面播放音频后重试。'))
+    // A remote track can start before any data-channel event. Guarded calls
+    // never attach a playback sink, even during negotiation or interruption.
+    if (!this.#guarded) {
+      const audio = this.audio = new Audio()
+      audio.autoplay = true
+      pc.ontrack = event => {
+        if (this.closed) return
+        audio.srcObject = event.streams[0] || new MediaStream([event.track])
+        audio.play().catch(() => this.finish('语音无法播放，请允许此页面播放音频后重试。'))
+      }
     }
     pc.onconnectionstatechange = () => {
       if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) this.finish('语音连接已断开。')
@@ -97,7 +103,7 @@ window.VoiceRTC = class VoiceRTC {
 
   state() {
     if (!this.ready) return
-    this.options.onState(this.hearing ? 'hearing' : this.playing ? 'speaking'
+    this.options.onState(this.hearing ? 'hearing' : this.playing && !this.#guarded ? 'speaking'
       : this.active || this.waiting ? 'thinking' : 'listening')
   }
 
@@ -122,6 +128,7 @@ window.VoiceRTC = class VoiceRTC {
       clearTimeout(this.timer)
       this.ready = true
       this.mic.enabled = !this.muted
+      this.options.onMicStream?.(this.stream)
       this.resolve(true)
       this.state()
       return
@@ -138,12 +145,14 @@ window.VoiceRTC = class VoiceRTC {
         this.speech = {id:++this.lastAudioId, item:event.item_id}
         this.hearing = true
         if (interrupted) this.options.onInterrupt?.('listen')
+        this.options.onSpeechStart?.(this.lastAudioId)
         break
       }
       case 'input_audio_buffer.speech_stopped':
         if (!this.hearing || (this.speech?.item && event.item_id && this.speech.item !== event.item_id)) return
         this.hearing = false
         this.waiting = true
+        this.options.onSpeechEnd?.(this.lastAudioId)
         break
       case 'response.created': {
         const {id} = event.response
