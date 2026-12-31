@@ -139,9 +139,12 @@
         if (line.number || Math.abs(line.left-prev.left)>.035 ||
             line.base-prev.base < .5*line.size || line.base-prev.base > 1.7*line.size ||
             Math.abs(line.size-prev.size)>.2*line.size) continue
+        // Two short, equally indented LaTeX paragraphs can have exactly
+        // the same baseline spacing as wrapped lines of one paragraph.
+        const shortLine = prev.right-prev.left < .31 && Math.abs(line.left-prev.left)<.005
         if (block.text.length+line.text.length+1 > MAX_BLOCK ||
             /[。！？.?!]$/.test(block.text) &&
-            (block.text.length>320 || prev.right<block.box[2]-.06 || line.left>prev.left+.012)) break
+            (shortLine || block.text.length>320 || prev.right<block.box[2]-.06 || line.left>prev.left+.012)) break
         const space = /[\u3400-\u9fff]$/.test(block.text) && /^[\u3400-\u9fff]/.test(line.text) ? '' : ' '
         block.text += space+line.text
         block.last = line
@@ -191,7 +194,7 @@
       const data = await pageText(doc,page,cacheFor(doc),active)
       if (!data || !active()) return cancelled
       const rows = data.passages ||= passages(data.lines)
-      if (!rows.length) return {error:'第 '+page+' 页没有可提取的正文。请指定看图区域或查看源码。'}
+      if (!rows.length) return {textMissing:true,error:'第 '+page+' 页没有可提取的正文。请指定看图区域或查看源码。'}
       const prose = row => /[。！？.!?](?:\s|$)/.test(row.text) || row.text.length >= 60
       if (paragraph != null) {
         const body = rows.filter(prose)

@@ -117,7 +117,7 @@
         verify:() => get.verify(true)}
     }
 
-    async function run(query, remove = false, spoken = false, live = () => true, issue = null, citation = null) {
+    async function run(query, remove = false, spoken = false, live = () => true, issue = null, citation = null, resolvePDF = null) {
       if (!allowed()) return {error:'请先处理当前建议或后台任务，再定位。'}
       const number = query.match(/^第?([1-8一二三四五六七八])(?:个|项|处|条)$/)
       const choice = number && choices[Number(number[1]) ? Number(number[1])-1 : '一二三四五六七八'.indexOf(number[1])]
@@ -129,6 +129,14 @@
         const previous = resetTarget()
         if (number && !choice) return {error:'没有这个候选，请先定位具体名称。'}
         let hit = choice
+        if (resolvePDF) {
+          // No fuzzy search fallback for an edit addressed by PDF position.
+          const span = await resolvePDF(active.signal)
+          if (!current()) return stale
+          if (span.error) return span
+          if (!await span.verify() || !current()) return stale
+          hit = {...span,kind:'pdf'}
+        }
         if (!hit) {
           if (remove && window.VoiceIntent.coordinate(query))
             return {error:'请先定位并核对该段落，再明确指定删除范围。'}

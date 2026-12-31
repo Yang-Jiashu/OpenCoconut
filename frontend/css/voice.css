@@ -89,6 +89,9 @@ body.is-editor.voice-open {
 #voiceGuardChoices { padding:0 0 4px 14px; border-left:2px solid var(--line); margin-top:10px }
 #voiceGuard { background:#fff; padding:12px; border:1px solid var(--line); border-radius:12px }
 #voiceGuardState { color:var(--accent); line-height:1.5 }
+#voicePDFTarget { padding:10px 12px; border-left:3px solid var(--accent); background:#fff; border-radius:6px }
+#voicePDFTarget small { display:block; margin:6px 0; line-height:1.5; overflow-wrap:anywhere }
+#voicePDFTarget button { padding:4px 8px; margin:2px 0 }
 #voiceGuard small { display:block; margin-top:6px; color:var(--muted) }
 #voiceAsk { display:flex; margin-top:8px; gap:6px }
 #voiceQuestion { min-width:0; flex:1; padding:6px 8px; border:1px solid var(--line); border-radius:7px }

@@ -21,13 +21,13 @@
   }
   class MiniCPMVoice {
     #guarded
-    #logoVision
+    #autoContext
     #manualPage
     constructor(options) {
       this.options = options
       this.#guarded = options.guarded === true
-      this.#logoVision = options.logoVision === true
-      this.#manualPage = !this.#logoVision || options.manualPage === true
+      this.#autoContext = options.autoContext === true
+      this.#manualPage = !this.#autoContext || options.manualPage === true
       this.allowed = new Set(options.tools.map(tool => tool.name))
       this.calls = new Map()
       this.callSpeech = new Map()
@@ -68,7 +68,7 @@
         onSpeech:active => {
           if (!this.ready || this.muted) return
           if (active) {
-            if (this.#guarded || (this.#logoVision && !this.page)) this.clearPage()
+            if (this.#guarded || (this.#autoContext && !this.page)) this.clearPage()
             this.frameSpeechId = ++this.lastAudioId
             this.speechAt = Date.now()
             this.speechEndedAt = undefined
@@ -466,7 +466,7 @@
     }
     async sendVisual(url,prompt,signal) {
       this.clearPage()
-      if ((!this.#guarded && !this.#logoVision) || !this.ready || !this.supportsPage || this.muted || signal.aborted ||
+      if ((!this.#guarded && !this.#autoContext) || !this.ready || !this.supportsPage || this.muted || signal.aborted ||
           url.length > this.pageBudget() || !url.startsWith('data:image/jpeg;base64,')) return false
       const version = this.pageVersion
       const image = new Image()
@@ -492,7 +492,7 @@
       if (!!value !== !!this.muted) this.epoch++
       this.muted = !!value
       if (this.muted) {
-        if (this.#guarded || this.#logoVision) this.clearPage()
+        if (this.#guarded || this.#autoContext) this.clearPage()
         this.frameSpeechId = this.sentSpeechId = 0
         this.speechEndedAt = undefined
         this.hearing = false
@@ -512,7 +512,7 @@
     }
     interrupt() {
       if (!this.ready) return
-      if (this.#guarded || this.#logoVision) this.clearPage()
+      if (this.#guarded || this.#autoContext) this.clearPage()
       // The newest frame may contain the start of the interruption. Keep it
       // behind the in-flight unit without discarding any subsequent speech.
       if (this.queue?.queuedCount > 1) this.queue.enqueue(this.latestQueued, {maxQueued:1})

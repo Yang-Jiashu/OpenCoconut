@@ -384,11 +384,23 @@ test('connection failure ends capture without waiting for a channel close event'
   assert.ok(errors[0])
 })
 
-test('visual RTC messages require a guarded, listening session and a live request', async t => {
+test('ordinary RTC accepts a single visual request only with the initial automatic grant', async t => {
+  const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+  const {client,start,events} = fake(t,{autoContext:true})
+  await start()
+  const controller = new AbortController()
+  assert.equal(client.sendVisual(jpeg,'看图',controller.signal),true)
+  assert.equal(events.filter(e=>e.type==='conversation.item.create').length,1)
+  controller.abort()
+  assert.equal(client.sendVisual(jpeg,'看图',controller.signal),false)
+})
+
+test('RTC rejects unsolicited visual messages and stale or inactive requests', async t => {
   const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
   const controller = new AbortController()
   const ordinary = fake(t)
   await ordinary.start()
+  ordinary.client.options.autoContext = true
   assert.equal(ordinary.client.sendVisual(jpeg,'看图',controller.signal),false)
   assert.equal(ordinary.events.length,1)
   const {client,start,receive,events} = fake(t,{guarded:true})

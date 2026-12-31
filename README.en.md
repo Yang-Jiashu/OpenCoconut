@@ -37,7 +37,7 @@ Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download
 
 Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. After confirming, say **“Show page two”** to check the raw data. Nine of the 21 updates took more than a second.
 
-Enable [source-based answers](docs/guide.en.md#finding-passages-in-long-papers) before the call. Ask “Explain section 3.2 paragraph 2” or “Where is Figure 2?” Say “Open the source of Figure 2” to select its LaTeX definition. Images stay local by default. To identify icons or logos, [choose a vision model](docs/guide.en.md#ask-about-a-figure).
+Select text in the PDF and ask about it or request a shorter version. With [automatic sharing](docs/guide.en.md#ask-from-source-or-pdf), section questions use LaTeX, page questions use PDF text, and visual questions can send a single crop. Review the diff before confirming.
 
 Press `/` on the home page to find a project. In the editor, use `Cmd / Ctrl + P` to open a file or `Cmd / Ctrl + Shift + F` to search the paper. Try a keyword, `Figure 2`, `Section 3` or `#78` and press Enter to jump to the source or PDF. Search runs locally without an API key.
 

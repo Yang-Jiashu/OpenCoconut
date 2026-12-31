@@ -36,8 +36,8 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
     original = (paper/cls).read_bytes()
 
     def enable(p):
-        assert not p.is_checked('#voiceLogoOpt')
-        p.check('#voiceLogoOpt')
+        assert not p.is_checked('#voiceAutoContext')
+        p.check('#voiceAutoContext')
         p.evaluate("""() => {
           window.shots = () => mockMini.events.filter(e=>e.type==='input.standalone_event' &&
             e.content.includes('看图任务 request='))
@@ -129,7 +129,7 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
     assert (paper/cls).read_bytes()==original
     assert corner() == visible
     page.click('#voiceStop')
-    assert not page.is_checked('#voiceLogoOpt') and not errors, errors
+    assert not page.is_checked('#voiceAutoContext') and not errors, errors
     print('Single-crop logo review, confirmation, PDF refresh and exact undo passed',pages)
 
 
@@ -150,7 +150,7 @@ def guarded(page, url, paper):
             window.promptForLogo = () => mockMini.events.find(e=>e.type==='input.standalone_event' &&
                 e.content.includes('看图任务 request='))
         }""")
-        p.check('#voiceLogoOpt')
+        p.check('#voiceAutoContext')
         p.check('#voiceGrounding')
         p.locator('#voiceStart:enabled').wait_for()
         assert p.is_checked('#voiceLocalASR')

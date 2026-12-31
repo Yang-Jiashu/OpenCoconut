@@ -313,16 +313,31 @@ Click **断开 Codex** to keep talking without Codex. Closing the panel also end
 ### Direct calls from the editor
 
 1. Open **模型设置 → 实时语音设置**, choose your provider and enter an API key or a self-hosted endpoint. Voice settings are independent of the text assistant.
-2. Select source text or place the cursor at an insertion point. Click **语音** and check the shared content and model. Built-in MiniCPM-o and OpenAI Realtime enable **说“确认”后应用并编译** by default. The voice model can mishear commands and does not verify your voiceprint or identity. In noisy surroundings, uncheck this option before starting.
+2. Open **语音改稿**. Select source or PDF text, or name the target in your request. Check the shared content and model. Built-in MiniCPM-o and OpenAI Realtime enable **说“确认”后应用并编译** by default. The voice model can mishear commands and does not verify your voiceprint or identity. In noisy surroundings, uncheck this option before starting.
 3. Click **开始对话** and allow microphone access. Try “Shorten this paragraph by one third and keep the equations and citations.”
 4. Wait for the suggestion to appear and review the changes. With voice confirmation enabled, say just “确认” (confirm) or “放弃” (discard) in a separate turn. Confirming by voice immediately applies the current call’s suggestion and starts a background build, even with auto-build off. You can keep talking and turning pages.
 5. Ask “Did it compile?” or “Show page two.” Say “End call” to turn off the microphone.
 
 You can always click **确认应用** or **放弃**. If you edit a suggestion by hand, only the buttons work. You can undo applied changes in the editor. External tools in Codex and CPM-o Desktop cannot approve suggestions or turn on the editor’s microphone.
 
+### Ask from source or PDF
+
+OpenCoconut chooses the evidence locally. In a built-in call, turn on **本次允许自动共享论文依据** to let your voice service receive up to 6,000 excerpt characters or one crop per request. This can incur charges. Automatic sharing is off by default, expires when you end the call and never captures your desktop. You can also type a question.
+
+| Request | Evidence |
+| --- | --- |
+| “Explain section 3.2 paragraph 2.” | The LaTeX passage and its source location. |
+| “What result appears on page 4?” | Highlighted text on the fourth physical PDF page. |
+| “Which logo is in the upper left?” | A crop from the current PDF page. Say “do not send an image” to restrict this question to text. |
+| Highlight a sentence in the PDF and ask for a shorter version. | A unique match in the source. Review the change before confirming. |
+
+You can also specify a page and paragraph. Editing requires a current PDF, a unique plain-text match and a matching line and page when SyncTeX is available. An ambiguous range, a paragraph boundary mismatch, a macro or math may prevent the edit. Select a clearer passage or use **定位到源码**. Say “确认” to apply and rebuild or “回退” to undo.
+
+Questions about the font or color of selected words use a tight crop of those words. If a page has no text layer, the editor offers a preview and waits for separate approval before sending the whole page. Automatic sharing uses the current voice service for crops. To choose a separate vision assistant, leave automatic sharing off and enable protected narration below.
+
 ### Ask about the paper
 
-Before a call, turn on **依据原文问答 · 章节、全文和 PDF 插图**. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
+To suppress direct voice model playback, turn on **只朗读核对过的回答和操作结果** before a call. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
 
 - **在本机识别我的问题** is enabled when installed. Short clips from the same microphone go to whisper.cpp locally. The voice service still receives call audio. Without local recognition, retrieval depends on the voice model invoking a tool. Type the question if it misses the request. With CMake, a C++ compiler and curl installed, run `python3 tools/setup_voice_asr.py` from the project root (or use `py -3` on Windows). This downloads and verifies whisper.cpp and a multilingual model of about 141 MiB. Use `--mirror` for an alternate model download.
 - **用文字助手讲解并复核** is off by default. The editor reads source quotations. Opting in sends your question and excerpts to the configured text assistant for a Chinese explanation and a second review by the same service. This can incur two text requests per question. Failed checks fall back to quotations or an insufficient-evidence message. Review can miss errors.
@@ -349,7 +364,7 @@ Source retrieval stops at 96 files, 2.4 million characters or 6,000 blocks per q
 
 ### Ask about a figure
 
-Enable source-based answers before connecting. Ask “Where is Figure 2?” followed by “Which image file does it use?” or “Where is it referenced?” Click a source to select the definition or the referring paragraph. You can also say “Open the source of Figure 2.” These lookups require no vision model.
+Ask “Where is Figure 2?” followed by “Which image file does it use?” or “Where is it referenced?” Click a source to select the definition or the referring paragraph. You can also say “Open the source of Figure 2.” These lookups require no vision model.
 
 The local index follows literal includes and reads captions, labels and image paths from standard figure and figure* environments. The compiled list of figures and labels identifies the printed figure number. SyncTeX maps the source lines to physical PDF pages. For uncompiled edits, ask for “the first figure” in source order. Printed numbers and page locations require a successful build. Image paths reflect the literal LaTeX arguments and cannot establish the identity of a logo.
 
@@ -357,17 +372,17 @@ The local index follows literal includes and reads captions, labels and image pa
 - **用本次语音模型看图** sends the question and one image of the relevant area to the voice service. Check the model’s observations against the thumbnail. This mode has no independent verification.
 - **用 AI 助手看图并复核** uses the configured image-capable assistant for up to two requests with the same crop. The same model reviews its answer. A failed review falls back to available PDF text.
 
-Both model options can incur charges. Typed or locally transcribed visual questions send the image automatically under the selected setting. If the voice model alone supplied the question, review the thumbnail and click to send. Each new call defaults to local lookup.
+Both model options can incur charges. With automatic sharing off, typed or locally transcribed visual questions follow the selected image setting. If the voice model alone supplied the question, review the thumbnail and click to send. Each new call defaults to local lookup.
 
 Document-wide PDF text searches for figures check the first 256 pages. You can specify a later page directly. Custom macros, missing captions, subfigures and multi-column layouts may prevent detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
 ### Removing a corner logo by voice
 
-After compiling with a current PDF, select MiniCPM-o and enable **看图移除 Logo** and voice confirmation before the call. Say “Remove the Meta logo at the top left of page 1.” No source selection or whole-page sharing is required.
+After compiling with a current PDF, select MiniCPM-o and enable **本次允许自动共享论文依据** and voice confirmation before the call. Say “Remove the Meta logo at the top left of page 1.” No source selection or whole-page sharing is required.
 
 OpenCoconut finds a literal `\includegraphics` in a project source, class or style, then hides that occurrence in a temporary build. It checks the page count, page drawing commands and target-page pixel changes. This opt-in sends one close-up of the changed area to the voice model automatically and may incur charges. The template source stays local. Check the thumbnail, file and line before saying “确认” to apply and compile or “放弃” to discard. Say “回退” while still in the file to undo. The edit uses `\phantom{…}` to preserve the space and keeps the original asset.
 
-This feature requires a specific physical page and corner and an independent image with a name such as `example-logo.pdf`. Shared headers, marks embedded in other images, generated drawings and ambiguous matches are unsupported. Model identification can be wrong. This permission is separate from read-only figure questions and resets after the call.
+This feature requires a specific physical page and corner and an independent image with a name such as `example-logo.pdf`. Shared headers, marks embedded in other images, generated drawings and ambiguous matches are unsupported. Model identification can be wrong. The automatic sharing grant resets after the call.
 
 ### Switching passages
 
@@ -448,7 +463,7 @@ Select source text, choose CPM-o Desktop in voice settings, save and click **允
 
 Interrupt by speaking or pressing **打断**. Ask to jump to a source line, select a paragraph or zoom in. Ask to compile and go to page three in one command. The editor keeps the previous preview if the build fails. For manual sharing during an ordinary call, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it. See [Ask about a figure](#ask-about-a-figure) for automatic region selection.
 
-Calls send microphone audio and approved content to the selected service. API charges may apply. The model cannot capture the desktop, send pages on its own or operate other apps. Ending the call, closing the panel, switching files or going home releases the microphone. Browser users need a loopback address or HTTPS.
+Calls send microphone audio and approved content to the selected service. API charges may apply. The editor retrieves paper content within your permissions. The model cannot capture the desktop or operate other apps. Ending the call, closing the panel or going home releases the microphone. Browser users need a loopback address or HTTPS.
 
 - **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** defaults to `gpt-realtime-mini`. Check **在本机记住密钥** to reuse the key after restarting. You can also set `OPENCOCONUT_AI_VOICE_KEY` before launch.
 - **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Choose China (.cn) or [International (.ai)](https://platform.modelbest.ai/console/docs/api/o5_5) to match the site that issued your key. Check model access and available credit. For saved keys, the browser uses a single-use ticket and the local server authenticates the WebSocket to the chosen site. Temporary keys use a direct browser connection. Audio-only is the default. To keep sharing a full page during an ordinary call, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.

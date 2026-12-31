@@ -1,6 +1,6 @@
 'use strict'
-// Only final *user* speech from the local recognizer, or a question explicitly
-// typed in the editor, is allowed into this router. Never assistant transcripts.
+// Local recognition and typed questions share the read-only resolver with
+// validated tool arguments. Never act on the assistant's spoken transcript.
 ;(() => {
   function number(word) {
     word = word.replace(/两/g,'二')
@@ -37,6 +37,9 @@
     ['bottom',/底部|底端|下半|页脚|\b(?:bottom|lower|footer)\b/],
     ['center',/中间|中央|中心|\b(?:middle|center|centre)\b/]
   ]
+  const appearance = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵xy]\s*(?:轴|坐标)|配色|颜色|形状|布局|排版|字体|字号|底色|背景色|\b(?:icon|legend|symbol|axis|axes|colou?rs?|layout|font|shape)\b/i
+  const sourceWords = /代码|源码|源文件|(?:la)?tex\s*文件|图注定义|哪一?行|第几行|源位置|\b(?:source|code|definition)\b/i
+  const edits = /修改|改成|改为|改一下|改掉|换成|替换|润色|重写|删除|移除|去掉|隐藏|拿掉|抹掉|去除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|hide|insert|translate)\b/i
 
   // Limited to read-only PDF questions. Never correct an edit or confirmation.
   const glyphs = {圖:'图',頁:'页',標:'标',誌:'志',註:'注',張:'张',幾:'几',個:'个',這:'这',號:'号',
@@ -89,15 +92,18 @@
     if (words.length > 2) return refused
     return {page,region:corners[0][0],brand:words.join('')}
   }
-  function visual(raw,prior) {
-    if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
-    const q = raw.normalize('NFKC').trim().toLowerCase()
+  function normalized(raw) {
+    return raw.normalize('NFKC').trim().toLowerCase()
       .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
       .replace(/([哪这那上下每另])一页/g,'$1页') // 哪一页 and 这一页 must never imply page 1.
+  }
+  function visual(raw,prior,allowCurrent = false) {
+    if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
+    const q = normalized(raw)
     // Named paths, labels and edits retain their own routing and review.
-    if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) ||
+    if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) && !noImage(q) ||
         /\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
-        /修改|改成|改为|改一下|换成|替换|润色|重写|删除|移除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|insert|translate)\b/.test(q)) return null
+        edits.test(q)) return null
     const target = {ask:'visual'}
     const result = {kind:'visual',question:raw.trim(),target}
     if (noImage(q)) result.noImage = true
@@ -109,18 +115,20 @@
       if (target[field] === 0) return clarify('请指定有效的图号或页码。')
     }
     const hasFigure = target.figure || target.ordinal
-    const source = /代码|源码|源文件|(?:la)?tex\s*文件|图注定义|哪一?行|第几行|源位置|\b(?:source|code|definition)\b/.test(q)
+    const source = sourceWords.test(q)
     const asset = /图片?文件|哪[个张幅]文件|文件(?:名|在哪)|路径|素材|原图|图源|includegraphics|\b(?:asset|image file|file name|filename|path)\b/.test(q)
     const refs = /引用|提[到及].{0,4}图|正文.{0,8}(?:提到|解释|描述|讨论)|\b(?:cited?|refer(?:s|enced?)?|mentions?)\b/.test(q)
-    const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q)
     const pointing = /[那这该](?:一?[个张幅副])?图(?!标|例|注)|(?:刚才|前面)的?图|图[中里上]|(?:this|that|the) (?:figure|image|chart|diagram)\b/.test(q)
     const caption = /图注|图题|图的标题|caption\b/.test(q) ||
       (hasFigure || pointing || (prior?.figure || prior?.ordinal) && /它的|its\b/.test(q)) && /标题|title\b/.test(q)
     const captionText = /(?:图注|图题|caption\b).{0,16}(?:里|中|提到|提及|写|包含|mention|say|contain)|(?:mention|say|contain).{0,18}caption\b/.test(q)
     const above = /上方|(?:上面|前面|之前).{0,8}(?:段[落话]?|文字|那行|句子|正文|说了|写了|写的|写着)|\babove\b/.test(q)
-    const detail = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵]轴|\b(?:icon|legend|symbol|axis|axes)\b/.test(q)
+    const detail = appearance.test(q)
     const region = regions.find(([,pattern]) => pattern.test(q))?.[0]
     const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|在哪(?:呢|啊|呀)?[?。!]*$|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
+    const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q) ||
+      allowCurrent && !prior && !hasFigure && !target.page && !pageQuestion && (detail || !!region) &&
+      !/它|刚才|刚刚|那张|上图|页|第|另[一张幅个]|[上下]一?张|全文|全篇|整篇|公式|方程|\b(?:it|its|that|page|formula|equation|next|previous)\b/.test(q)
     const paragraph = q.match(new RegExp('第\\s*('+numeric+')\\s*段|\\bparagraph\\s+(\\d+)'))
     if (prior?.prose && !target.page && !currentPage && !hasFigure && !detail && !region && !pointing &&
         !caption && !pageQuestion && /^(?:那|它|所以|刚才|what about|how about|why )/.test(q) &&
@@ -164,7 +172,7 @@
     if (!hasFigure && !detail && !region && !pointing && target.ask === 'visual' &&
         (target.page || currentPage) && !/画面|图片|插图|图像|截图|图表|表格|image|picture|table\b/.test(q)) {
       target.ask = 'text'
-      target.query = q.replace(references.page,' ').replace(/本页|这个?页|当前页|\b(?:this|current) page\b|pdf/gi,' ').trim()
+      target.query = q.replace(references.page,' ').replace(/本页|这个?页|当前页|\b(?:this|current) page\b|pdf/gi,' ').replace(/^[,\s]+/,'').trim()
       if (paragraph) {
         target.paragraph = number(paragraph[1] || paragraph[2])
         target.query = target.query.replace(paragraph[0],'').trim()
@@ -225,6 +233,73 @@
     return '当前位置'
   }
 
+  // The local transcript, typed questions and split model tool arguments
+  // share this reader. A cursor or an old PDF selection is only a fallback.
+  // This function never grants access to pixels, text or an edit range.
+  function resolveQuestion(target,question,prior,context = {}) {
+    if (typeof question !== 'string' || !question.trim() || question.length > 600) return null
+    question = question.trim()
+    const hint = typeof target === 'string' ? target.trim() : ''
+    if (hint.length > 600) return null
+    const normalize = s => normalized(s).replace(/首页|封面页?/g,'第一页')
+    const q = normalize(question), h = normalize(hint)
+    const joined = h && !q.includes(h) ? h+'，'+q : q
+    if (edits.test(joined) ||
+        /[删刪]|改(?!进|善|变了)|重排|修一下|调整|挪到|移到|换掉|加上|放弃|撤销|回退|重做|确认应用|\b(?:undo|redo|fix|move|add|revise|polish)\b/.test(joined)) return null
+    const local = noImage(joined)
+    if (!local && /^(?:请|麻烦)?(?:别|先别|不要|不用|取消|停止|stop\b)/.test(q)) return null
+    const command = route(question)
+    if (!['question','visual','unclear'].includes(command.kind) && coordinate(question)?.label !== question) return null
+
+    const inferred = command.kind === 'question' ? command.target : scope(question.replace(/[。！？.!?]+$/,''))
+    const generic = /^(?:当前位置|当前|选区|here|current|selection)$/.test(h)
+    const fallback = generic && inferred !== '当前位置' ? inferred : hint || inferred
+    const source = name => ({kind:'question',target:name,question})
+    const explicit = coordinate(question) || coordinate(hint)
+    if (explicit) return source(explicit.label)
+    if (/\.l?tex:\d+$/i.test(inferred)) return source(inferred)
+    if (/\.(?:l?tex|cls|sty|bib)\b|\\(?:label|ref|cite|includegraphics)|(?:fig|eq):[\w-]/.test(joined))
+      return source(hint || inferred)
+    if (/本节|这一?节|这一?章|章节|\bsection\b/.test(joined)) return source(fallback)
+
+    const page = /页|\bpage\b/
+    const selection = /选中|选区|选段|划选|划线|高亮的?(?:这段|文字|内容)|\b(?:selection|selected|highlighted)\b/
+    const chosen = selection.test(q) || selection.test(h) && inferred !== '全文' && !page.test(q)
+    const pointing = /这一?(?:段|部分|句)|这里|此处|\bthis (?:passage|paragraph|sentence)\b/.test(joined)
+    const pixels = appearance.test(joined) || regions.some(([,pattern]) => pattern.test(joined))
+    const wantsSource = sourceWords.test(joined) || /光标|编辑器|\beditor\b/.test(joined)
+    const selected = () => ({kind:'pdfSelection',question})
+    // A request about the appearance of selected words uses their actual
+    // rectangle. Never broaden an expired selection to a whole page.
+    if (!wantsSource && pixels && !page.test(joined) && !regions.some(([,re]) => re.test(joined)) &&
+        !joined.match(references.figure) && !joined.match(references.ordinal) &&
+        (selection.test(q) || /(?:pdf|预览).*选/.test(h) && !/图/.test(q)) &&
+        (context.selection || /pdf|预览/.test(joined)))
+      return {...selected(),pixels:true,noImage:local}
+    if (!wantsSource && !pixels && (chosen && /pdf|预览/.test(joined) ||
+        context.selection?.text?.trim() && (chosen || pointing && !page.test(joined)))) return selected()
+
+    // Only include hints that can actually locate a PDF object. In
+    // particular, a generic "当前位置" must not break a follow-up.
+    const anchor = page.test(h) || appearance.test(h) || /图|\b(?:fig(?:ure)?|image|diagram|chart)\b/.test(h) ||
+      regions.some(([,pattern]) => pattern.test(h))
+    const query = anchor ? joined : q
+    if (query.length > 600) return null
+    const intent = visual(query,prior,Number.isInteger(context.page) && context.page > 0)
+    if (wantsSource && !['source','asset','references','caption'].includes(intent?.target.ask))
+      return source(anchor ? inferred : fallback)
+    if (intent) {
+      // Preserve the exact selection on a follow-up. Never silently widen a
+      // question about an expired selection to the page it was on.
+      if (intent.target.followup && intent.target.ask === 'text' && prior?.selection)
+        return prior.selection === context.selection ? selected() : null
+      intent.question = question
+      if (local) intent.noImage = true
+      return intent
+    }
+    return command.kind === 'unclear' && !hint ? null : source(fallback)
+  }
+
   function route(raw, previous = '', priorVisual = null) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return {kind:'unclear'}
     const q = raw.trim().replace(/^(?:(?:麻烦|请)(?:你|帮我)?|帮我|你能不能|please\b)[，,\s]*/i,'')
@@ -283,7 +358,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate,logo}
+  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

@@ -4,9 +4,11 @@
 // SDP only. The optional local transcriber reuses the same mic stream.
 window.VoiceRTC = class VoiceRTC {
   #guarded
+  #autoContext
   constructor(options) {
     this.options = options
     this.#guarded = options.guarded === true
+    this.#autoContext = options.autoContext === true
     this.allowed = new Set(options.tools.map(tool => tool.name))
     this.controller = new AbortController()
     this.responses = new Set()
@@ -271,7 +273,7 @@ window.VoiceRTC = class VoiceRTC {
   }
 
   sendVisual(url,prompt,signal) {
-    if (!this.#guarded || this.muted || signal.aborted || !url.startsWith('data:image/jpeg;base64,') ||
+    if (!(this.#guarded || this.#autoContext) || this.muted || signal.aborted || !url.startsWith('data:image/jpeg;base64,') ||
         url.length + new TextEncoder().encode(prompt).length > this.pageBudget()) return false
     return this.sendContent([{type:'input_text',text:prompt},{type:'input_image',image_url:url}],true)
   }

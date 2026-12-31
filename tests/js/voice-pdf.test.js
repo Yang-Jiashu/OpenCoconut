@@ -21,6 +21,12 @@ function document(pages) {
 }
 const find = (doc,target) => resolve({doc,target})
 
+test('two short, equally indented paragraphs remain distinct at normal line spacing',async () => {
+  const doc = document([[text('The first test was cold.',148,120,168),text('The next was hot.',148,132,120)]])
+  const result = await passage({doc,page:1,paragraph:1})
+  assert.deepEqual(result.blocks.map(row=>row.text),['The first test was cold.'])
+})
+
 test('ordinal page paragraphs highlight one candidate or abstain on ambiguous columns', async () => {
   const doc = document([[text('Header',50,60),text('First sentence.',50,120),text('Second sentence.',50,175)],
     [text('Left.',40,120),text('Right.',330,120)]])

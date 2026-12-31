@@ -177,23 +177,23 @@
       <div id="voiceChoices">
         <label><input id="voiceConfirm" type="checkbox" autocomplete="off" checked> 说“确认”后应用并编译</label>
         <small>说“回退”或“重做”可直接撤销或重做语音改稿。恢复整个文件需另说“确认”。</small>
-        <div id="voiceLogoChoice" hidden>
-          <label><input id="voiceLogoOpt" type="checkbox" autocomplete="off"> 看图移除 Logo · MiniCPM-o</label>
-          <small>说“去掉第一页左上角的 Meta logo”。本次通话收到移除指令后，自动向语音模型发送一张标志局部图，可能计费。模板在本机试编译，确认后才改。</small>
+        <div id="voiceContextChoice">
+          <label><input id="voiceAutoContext" type="checkbox" autocomplete="off"> 本次允许自动共享论文依据</label>
+          <small>按问题查源码、PDF 文字或画面。勾选后可向语音模型发送相关摘录或 PDF 改稿对应的正文（每次最多 6,000 字符），看图时发送一张局部图，可能计费。翻页不会发图。改稿仍需确认。</small>
         </div>
         <label><input id="voiceAutoRepair" type="checkbox" autocomplete="off" checked> 自动试修当前文件的编译报错</label>
         <small>只在本机副本试编译。不会额外共享源码，确认后才写入。</small>
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
         <small>开启后可按语音指令向模型共享命中选段。仅在本机试修报错无需开启。</small>
         <small>同时开启语音确认后，可一次指定 2–8 处修改。每步独立确认，编译通过后再继续。</small>
-        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 依据原文问答 · 章节、全文和 PDF 插图</label>
+        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 只朗读核对过的回答和操作结果</label>
         <small>开启后由本机朗读原文、回答和操作结果，屏蔽模型直出的声音。可向语音模型共享跨文件摘录，每次最多 6,000 字符。关闭时为普通对话，不检查播报内容。</small>
         <div id="voiceGuardChoices" hidden>
           <label><input id="voiceLocalASR" type="checkbox" autocomplete="off" checked> 在本机识别我的问题</label>
           <small id="voiceAsrInfo">使用同一麦克风，语音片段交给本机识别，不另发云端。</small>
           <label><input id="voiceReason" type="checkbox" autocomplete="off"> 用文字助手讲解并复核</label>
           <small id="voiceReasonInfo">默认只读原文。开启后会向选定的文字助手发送问题、源码或 PDF 正文摘录及待核对的回答，每次最多两次请求，可能计费。</small>
-          <label for="voiceVision">PDF 看图</label>
+          <label for="voiceVision">PDF 图像发送方式</label>
           <select id="voiceVision" autocomplete="off">
             <option value="local">本机定位和读图注，不发图</option>
             <option value="voice">用本次语音模型看图</option>
@@ -208,11 +208,17 @@
       <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
     </div>
     <div id="voiceConnected" hidden></div>
-    <section id="voiceGuard" hidden aria-label="依据原文回答">
+    <div id="voicePDFTarget" hidden>
+      <b id="voicePDFTitle"></b>
+      <small id="voicePDFText" dir="auto"></small>
+      <button type="button" id="voicePDFJump">定位到源码</button>
+      <button type="button" id="voicePDFClear">取消选取</button>
+    </div>
+    <section id="voiceGuard" hidden aria-label="论文问答">
       <b id="voiceGuardState" role="status"></b>
       <small id="voiceHeard" hidden></small>
       <form id="voiceAsk" autocomplete="off">
-        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="图 1 在哪页？右上角是什么？" maxlength="600" required>
+        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="这段讲什么？图 1 在哪页？" maxlength="600" required>
         <button type="submit">提问</button>
       </form>
       <div id="voiceAnswer" dir="auto" hidden></div>
@@ -319,7 +325,7 @@
       <p>“打断语音回答，翻回第 1 页。”</p>
     </div>
     <div id="voiceExamples"><b>试着说</b>
-      <p>开启「依据原文问答」后问“图 2 在哪一页？”选了看图模型还可以追问“右上角的图标对应什么文字？”</p>
+      <p>“图 2 在哪一页？”“这页左上角是什么标志？”也可以在 PDF 里选中文字，说“讲讲这句话”。</p>
       <p>“讲讲方法这一节，依据在哪？” “这篇论文解决了什么问题？”</p>
       <p>“修复第一个编译错误。”</p>
       <p>“把第二个公式里的平方改成立方。”</p>
@@ -543,7 +549,8 @@
 <script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
 <script src="voice-intent.js"></script><script src="voice-asr.js"></script>
 <script src="voice-figures.js"></script><script src="voice-figure-lookup.js"></script>
-<script src="voice-pdf.js"></script><script src="voice-visual.js"></script>
+<script src="voice-pdf.js"></script><script src="voice-pdf-selection.js"></script>
+<script src="voice-visual.js"></script>
 <script src="voice-logo-proof.js"></script><script src="voice-logo.js"></script>
 <script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>

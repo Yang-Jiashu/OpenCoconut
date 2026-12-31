@@ -106,8 +106,8 @@ async function pageSession(t, overrides = {}) {
 
 const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
 
-test('logo-only calls reject full-page sharing and drop superseded crops even while decoding', async t => {
-  const {client,images,frame,share,sent} = await pageSession(t,{logoVision:true})
+test('automatic crops do not grant page sharing and expire even while decoding', async t => {
+  const {client,images,frame,share,sent} = await pageSession(t,{autoContext:true})
   const signal = new AbortController().signal
   assert.equal(await share(1),false)
   assert.equal(images.length,0)

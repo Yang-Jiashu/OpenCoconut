@@ -1,5 +1,5 @@
 'use strict'
-const {route,visual,allows,heard,logo} = require('../../frontend/js/voice-intent')
+const {route,visual,allows,heard,logo,resolveQuestion} = require('../../frontend/js/voice-intent')
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
@@ -204,4 +204,76 @@ test('visual references never take over editor controls, source requests or unre
     ['这篇论文一共有几页？','question'],['请问这篇论文的摘要讲了什么？','question'],
     ['它的贡献是什么','question'],['What is the right formula for loss?', 'question']
   ]) assert.equal(route(q,'全文',prior).kind,kind,q)
+})
+
+const selection = Object.freeze({page:7,text:'Private paper content',box:[.2,.3,.6,.5]})
+const reading = Object.freeze({page:7,selection})
+
+test('auto reader distinguishes printed prose, visual appearance and source-backed figures', () => {
+  for (const [hint,question,expected] of [
+    ['当前位置','首页左上角是什么',{ask:'visual',page:1,region:'top-left'}],
+    ['第一页','左上角是哪个 logo？',{ask:'visual',page:1,region:'top-left'}],
+    ['首页左上角','这是什么',{ask:'visual',page:1,region:'top-left'}],
+    ['','第一页的标题是什么',{ask:'text',page:1,query:'的标题是什么'}],
+    ['','这一页讲了什么',{ask:'text',currentPage:true,query:'讲了什么'}],
+    ['第73页','第二段讲了什么',{ask:'text',page:73,paragraph:2,query:'讲了什么'}],
+    ['','右上角',{ask:'visual',currentPage:true,region:'top-right'}],
+    ['','这页的布局是什么样的',{ask:'visual',currentPage:true}],
+    ['','第一页的标题是什么颜色',{ask:'visual',page:1}],
+    ['page 4','What is in the bottom left corner?',{ask:'visual',page:4,region:'bottom-left'}],
+    ['图2','横坐标表示什么？',{ask:'visual',figure:2}],
+    ['图2','图例是什么？',{ask:'visual',figure:2}],
+    ['','图2的图注提到了哪些颜色？',{ask:'caption',figure:2}],
+    ['图二','正文哪里引用过？',{ask:'references',figure:2}],
+    ['','图二的源代码在哪？',{ask:'source',figure:2}]
+  ]) assert.deepEqual(resolveQuestion(hint,question,null,reading),{kind:'visual',question,target:expected},question)
+})
+
+test('a live PDF selection is read only on a contextual question, with explicit structure taking priority', () => {
+  assert.match(resolveQuestion('','那它右上角的标志呢？',null,{page:1}).target.error,/指定图号或页码/)
+  for (const question of ['选中这段','这段讲了什么','解释一下 PDF 选区','这句话怎么理解','Explain the selected text']) {
+    assert.deepEqual(resolveQuestion('当前位置',question,{page:2,figure:1},reading),{kind:'pdfSelection',question})
+  }
+  for (const [hint,question,expected] of [
+    ['','第3.2节讲了什么？','第3.2节'],
+    ['第3.2节','这段讲了什么？','第3.2节'],
+    ['当前位置','这篇论文主要讲了什么？','全文'],
+    ['','源码中的这段是什么意思？','当前位置'],
+    ['','解释study.tex第十行','study.tex:10'],
+    ['','编辑器选区中的这个图标是什么意思？','当前位置'],
+    ['','解释这一节的布局','本节']
+  ]) assert.deepEqual(resolveQuestion(hint,question,null,reading),{kind:'question',target:expected,question},question)
+  assert.equal(resolveQuestion('','这段讲了什么？',null,{page:7}).kind,'question')
+  assert.equal(resolveQuestion('','PDF选区是什么意思？',null,{}).kind,'pdfSelection')
+  assert.equal(resolveQuestion('','PDF选中的文字是什么颜色？',null,reading).pixels,true)
+  assert.equal(resolveQuestion('','选中这句的字体是什么？不要发图',null,reading).noImage,true)
+  const prior = {page:7,prose:true,selection}
+  assert.equal(resolveQuestion('','那准确率是多少？',prior,reading).kind,'pdfSelection')
+  assert.equal(resolveQuestion('','那准确率是多少？',prior,{page:7}),null)
+  assert.equal(resolveQuestion('','这一页讲什么？',prior,reading).target.currentPage,true)
+})
+
+test('visual followups retain their subject and never override local-only instructions', () => {
+  const prior = Object.freeze({page:5,figure:2})
+  for (const question of ['那它上面的logo呢','这个图的横坐标','那颜色呢？'])
+    assert.deepEqual(resolveQuestion('当前位置',question,prior,reading).target,{ask:'visual',followup:true,page:5,figure:2})
+  assert.equal(resolveQuestion('','本页左上角是什么？',prior,reading).target.currentPage,true)
+  assert.equal(resolveQuestion('','那准确率是多少？',{page:5,prose:true},reading).target.ask,'text')
+  for (const [hint,question] of [
+    ['','不要发图，首页左上角的 logo 是什么？'],
+    ['','那它上面的图例呢？别传图'],
+    ['第一页，禁止发送图片','这个图标是什么意思？'],
+    ['','图1右下角是什么？只查源码'],
+    ['page 4','What color is the icon? Do not send the image.']
+  ]) assert.equal(resolveQuestion(hint,question,prior,reading)?.noImage,true,question)
+  assert.equal(resolveQuestion('','那它的图例呢？',prior,reading).noImage,undefined)
+  for (const q of ['第几页的标志是什么？','图一和图二的图例一样吗？','第2页和第3页的图标','上一张图的图例呢？'])
+    assert.ok(resolveQuestion('',q,null,reading).target.error,q)
+})
+
+test('automatic reading never consumes commands as questions or sends a selected excerpt by accident', () => {
+  for (const q of ['删除第一页的logo','把选中的这段改成英文','把图1的红线换成蓝色','请帮我去掉左上角标志',
+    '能否移除第一个图标？','润色一下这段','确认','放弃','撤销','重做','翻到第二页','别看右上角','',
+    'a'.repeat(601),null]) assert.equal(resolveQuestion('第一页',q,null,reading),null,q)
+  assert.equal(resolveQuestion('删除选区','这段是什么？',null,reading),null)
 })

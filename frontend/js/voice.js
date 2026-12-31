@@ -124,7 +124,7 @@
     }
   })
   const selectionName = /^(?:当前|共享|已共享的?)?(?:选区|选段|选中的内容|selection)$/i
-  let readingTurn = -1, guard
+  let readingTurn = -1, guard, reader
   window.VoiceGuard.setup(controls)
   const documents = window.VoiceDocuments.create({
     editor:() => cm.getValue(),
@@ -139,8 +139,8 @@
         if (!live || live()) message(result.error || result.status)
         return result
       }),
-    invalidate:moved => guard?.invalidate(moved),
-    answer:(packet,question,verify) => guard?.answer(packet,question,null,true,verify),
+    invalidate:moved => reader?.invalidate(moved),
+    answer:(packet,question,verify) => reader?.answer(packet,question,null,true,verify),
     active:() => call?.ready && !muted && !codex && !useDesktop && !plan.state && !pending && !writing &&
       inProject() && !cm.getOption('readOnly') && !document.querySelector('dialog[open]') ? call : null,
     shared:() => valid() ? target : null,
@@ -151,6 +151,24 @@
     },
     locate, message
   })
+  const pdfSelection = window.VoicePDFSelection.create({documents,changed(value) {
+    $('voicePDFTarget').hidden = !value
+    if (!value && !target && !pending && !writing) $('voiceRange').textContent = '尚未指定位置'
+    $('voicePDFTitle').textContent = value ? 'PDF 第 '+value.page+' 页 · 选中 '+value.text.length+' 字符' : ''
+    $('voicePDFText').textContent = value ? value.text.slice(0,120)+(value.text.length > 120 ? '…' : '') : ''
+    if (!inProject() || useDesktop || codex || plan.state || pending || writing) return
+    if (value) {
+      source.cancel()
+      displayTarget(null)
+    } else reader?.deselect()
+  }})
+  $('voicePDFClear').onclick = pdfSelection.clear
+  $('voicePDFJump').onclick = async () => {
+    if (plan.state || !pdfSelection.get()) return
+    const result = await source.run('',false,false,() => inProject() && !plan.state,null,null,
+      signal => pdfSelection.resolve(signal))
+    message(result.error || result.status)
+  }
   const ordinal = /^第?[1-8一二三四五六七八](?:个|项|处|条)$/
   function planTarget(s) {
     return !selectionName.test(s.target) && !ordinal.test(s.target) &&
@@ -190,7 +208,8 @@
     $('voiceStop').hidden = !active
     $('voiceSettingsOpen').disabled = active
     $('voiceInspect').hidden = !ready || call.supportsPage === false || reading.enabled || useMini && !omni || !!writing?.logo
-    $('voiceLogoChoice').hidden = !useMini || useDesktop || !!codex
+    $('voiceContextChoice').hidden = useDesktop || !!codex
+    $('voicePDFJump').disabled = useDesktop || !!codex || !!plan.state || !!pending || !!writing
     $('voiceLogoCancel').hidden = !writing?.logo
     $('voiceConnected').hidden = !active
     $('voiceMute').hidden = $('voiceInterrupt').hidden = !ready || useDesktop
@@ -206,9 +225,10 @@
     $('voiceChoices').hidden = useDesktop
     $('voiceFind').hidden = useDesktop || !!codex || !!plan.state
     $('voiceReading').hidden = !ready || useDesktop || !!codex || muted || !!plan.state || !!pending || !!writing
+    $('voiceQuestion').disabled = $('voiceReading').hidden
     $('voiceFix').hidden = !ready || !canFix() || !window.currentCompileIssues().length
     if (!target) $('voiceRange').textContent = privateRepair()
-      ? '本机试修 · 不发送报错选段' : '尚未指定位置'
+      ? '本机试修 · 不发送报错选段' : !$('voicePDFTarget').hidden ? '当前使用 PDF 选区' : '尚未指定位置'
     paragraphs.disabled = $('voiceGrounding').disabled = !!codex
     if (codex) paragraphs.checked = $('voiceGrounding').checked = false
     $('voicePrompt').hidden = !review || muted
@@ -501,6 +521,7 @@
     controls()
   }
   function share() {
+    pdfSelection.clear()
     taskEpoch++
     locating = null
     source.reset()
@@ -870,7 +891,8 @@
     select(hit, remove, spoken, previous) {
       const known = matches(previous,cm,project,file,revision) &&
         cm.indexFromPos(previous.from) === hit.start && cm.indexFromPos(previous.to) === hit.end
-      if (call && !(spoken && paragraphAccess) && !known) {
+      const sharePDF = hit.kind === 'pdf' && call?.options.autoContext
+      if (call && !(spoken && (paragraphAccess || sharePDF)) && !known) {
         reading.position({from:cm.posFromIndex(hit.start),to:cm.posFromIndex(hit.end)})
         if (spoken && !remove && hit.analysis?.replacement)
           return {status:'已在本机定位，未共享源码。若用户要求修复，可调用修复工具，无需手动选区。',requestShare:true}
@@ -881,7 +903,7 @@
       }
       try { displayTarget(capture(cm,project,file,revision)) }
       catch (e) { return {error:e.message} }
-      if (spoken && ['equation','issue','line'].includes(hit.kind)) target.preflight = true
+      if (spoken && ['equation','issue','line','pdf'].includes(hit.kind)) target.preflight = true
       if (hit.analysis) target.analysis = hit.analysis
       if (remove) return deleteTarget(hit.kind)
       const status = '已定位到第 ' + (target.from.line+1) + ' 行。' +
@@ -889,11 +911,35 @@
       return spoken ? {status,...actions.read()} : {status}
     }
   })
+  function pdfRange(key) {
+    const selected = pdfSelection.get()
+    if (/^(?:PDF|预览)(?:中|里|上)?(?:的)?(?:选区|选段|选中(?:的)?(?:文字|这段|内容)?|selection)$/i.test(key) ||
+        selected && (selectionName.test(key) || /^(?:这段|这里|这句话|选中(?:的)?(?:文字|这段|内容))$/.test(key)))
+      return signal => pdfSelection.resolve(signal)
+    if (!/(?:页|\bpage\b)/i.test(key) || !/(?:段|\bparagraph\b)/i.test(key)) return null
+    // Page-relative ranges must be one explicit paragraph. A page number
+    // alone or an arbitrary text search cannot authorize a replacement.
+    return async signal => {
+      const address = window.VoiceIntent.visual(key)?.target
+      const page = address?.currentPage ? preview.proofPage() : address?.page
+      if (!page || address.ask !== 'text' || !address.paragraph || !/^[的，,\s。]*$/.test(address.query) || !preview.doc || preview.proof ||
+          busy || compiled !== revision || !$('errors').hidden)
+        return {error:'请指定当前 PDF 中的一段正文，例如“第二页第一段”，或直接选中文字。'}
+      const doc = preview.doc, version = revision
+      const active = () => !signal.aborted && preview.doc === doc && revision === version &&
+        (!address.currentPage || preview.proofPage() === page)
+      const found = await window.VoicePDF.passage({doc,page,paragraph:address.paragraph,active})
+      if (!active()) return stale
+      if (found.error) return found
+      return pdfSelection.resolve(signal,{page,...found.blocks[0],whole:true})
+    }
+  }
   async function locate(query, remove, forTask = false) {
     if (codex || pending || writing) return {error:'请先完成当前建议或断开 Codex。'}
-    if (remove && /^(?:当前|已共享的?)?(?:选区|选段|选中内容|选中的内容|selection)$/i.test(query))
-      return deleteTarget()
     let key = query.replace(/^(?:请|帮我|请帮我)?(?:定位到?|查找|找到|去掉|删掉|删除|移除)\s*/,'')
+    const pdf = pdfRange(key)
+    if (!pdf && remove && /^(?:当前|已共享的?)?(?:选区|选段|选中内容|选中的内容|selection)$/i.test(key))
+      return deleteTarget()
     if (!key) return {error:'请说明目标，例如“标题定义”。'}
     if (/^第\s*[0-9零一二两三四五六七八九十百千]+\s*行[。！!]?$/.test(key)) key = file+' '+key
     if (remove) key = window.VoiceLocate.deletionQuery(key)
@@ -920,7 +966,7 @@
         '当前版本已编译通过，没有需要修复的编译错误。' : '没有对应的有效报错行。请先编译，或指定文件和位置。'}
       if (previous && matches(previous,cm,project,file,revision)) target = previous
     }
-    const result = await source.run(key,remove,true,live,issue)
+    const result = await source.run(key,remove,true,live,issue,null,pdf)
     if (!live()) return stale
     if (issue && valid() && target.analysis) {
       target.issue = summary(issue)
@@ -947,7 +993,7 @@
   // a single image and fixed status receipts, never the template or a diff.
   function startLogo(request) {
     if (request.error) return request
-    if (!call?.options.logoVision) return {error:'请在 MiniCPM-o 通话前勾选「看图移除 Logo」，再说出页码和方位。'}
+    if (!useMini || !call?.options.autoContext) return {error:'请在 MiniCPM-o 通话前允许自动共享论文依据，再说出页码和方位。'}
     if (!canFix()) return {error:'请先处理当前任务或建议。'}
     clearPage()
     unshare()
@@ -1128,8 +1174,9 @@
 
   async function paperTask(destination, instruction) {
     const intent = agent.intent(instruction)
-    if (!plan.state && agent.explanation(instruction) && !agent.issueNumber(destination))
-      return reading.explain(destination,instruction)
+    if (!plan.state && (agent.explanation(instruction) || /(?:什么|哪一?页|哪个标志|[?？]$)/.test(instruction)) &&
+        !agent.issueNumber(destination))
+      return reader ? reader.explain(destination,instruction) : reading.explain(destination,instruction)
     const requested = agent.issueNumber(instruction)
     if (requested && (intent === 'repair' && selectionName.test(destination) ||
         agent.issueNumber(destination) && !/第|[1-4]|\b(?:first|second|third|fourth)\b/i.test(destination)))
@@ -1140,7 +1187,7 @@
     if (local && repair && currentRange(local) && local.issueNumber === repair)
       return {status:taskStatus || '请在面板核对当前修复建议。',proposal_id:review?.id}
     if (codex || pending || writing) return {error:'请先处理当前建议、取消后台任务或断开 Codex。'}
-    const same = selectionName.test(destination)
+    const same = selectionName.test(destination) && !pdfSelection.get()
     if (intent === 'delete') return same ? deleteTarget() : locate(destination,true)
     if (!same) {
       const found = await locate(destination,false,true)
@@ -1359,8 +1406,8 @@
     // The provider can yield its old reply after a new utterance has already
     // started. The guarded reader is interrupted by local VAD, not by that
     // late provider notification.
-    if ((guard || writing?.logo) && reason === 'listen') return
-    guard?.interrupt()
+    if ((guard || writing?.logo || reader && readingTurn === call.lastAudioId) && reason === 'listen') return
+    reader?.interrupt()
     reading.clear()
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
     // after the user changed direction. Keep already visible diffs for review.
@@ -1491,10 +1538,11 @@
     handsFree = !useDesktop && $('voiceConfirm').checked
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
     readingTurn = -1
-    reading.start(!useDesktop && !codex)
-    const vision = reading.enabled && $('voiceVision').value === 'voice'
-    const logoVision = !useDesktop && !codex && useMini && $('voiceLogoOpt').checked
-    const includeImages = vision || logoVision || (omni && !reading.enabled)
+    const automatic = !useDesktop && !codex && $('voiceAutoContext').checked
+    reading.start(!useDesktop && !codex,automatic)
+    const vision = automatic || reading.enabled && $('voiceVision').value === 'voice'
+    const logoVision = useMini && automatic
+    const includeImages = vision || (omni && !reading.enabled)
     versionTurn = lastCommand = historyBaseline = 0
     if (!reconnecting) {
       autoChecked = -1
@@ -1502,24 +1550,25 @@
     }
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
-      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess, vision, logoVision, reading:reading.enabled
+      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess, vision, logoVision
     })
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
       paragraphAccess && '可定位并共享项目选段',
-      logoVision && '移除 Logo 时发送一张局部图',
+      automatic && '自动取用源码、PDF 文字或局部图',
       reading.enabled && '原文问答 · '+$('voiceVision').selectedOptions[0].textContent,
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
     const session = new Client({
       projectId:project.id,
-      guarded:reading.enabled,logoVision,manualPage:omni && !reading.enabled,
+      guarded:reading.enabled,autoContext:automatic,manualPage:omni && !reading.enabled,
       onMicStream:stream => { if (call === session) guard?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
         if (writing?.logo && writing.speechId !== id) cancelWriting()
         if (!guard) {
+          if (reader) reading.clear()
           // A new utterance already makes the old locator's result invalid.
           // Stop its reads immediately, even with the grounded reader off.
           if (locating && locating.speech < id) source.cancel()
@@ -1569,6 +1618,7 @@
         if (meta?.scope !== undefined && meta.scope !== taskEpoch) return stale
         if (name === 'report_visual' && writing?.logo)
           return writing.receive?.(args) || {error:'未等待图片答复。'}
+        if (name === 'report_visual' && reader) return reader.receive(args)
         if (guard && !routed)
           return guard.tool(name,args,meta,() => handleTool(name,args,meta,true))
         // MiniCPM may dispatch its next call before an async lookup resolves.
@@ -1622,7 +1672,7 @@
             task:taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
             review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
-          history:direction => restore(direction,true), version:fileVersion, explain:reading.explain,
+          history:direction => restore(direction,true), version:fileVersion, explain:reader?.explain || reading.explain,
           task:(target,instruction) => {
             const logo = window.VoiceIntent.logo(target+' '+instruction)
             if (logo) return startLogo(logo)
@@ -1635,6 +1685,8 @@
             const logo = remove && window.VoiceIntent.logo(query,true)
             if (logo) return startLogo(logo)
             if (plan.state === 'choice') return plan.choose(query)
+            if (!remove && reader && /(?:什么|哪一?页|哪个标志|[?？]$)/.test(query))
+              return reader.explain('',query)
             const next = followUp
             if (!remove && next?.session === session && next.version === revision &&
                 next.epoch === taskEpoch && ordinal.test(query))
@@ -1663,8 +1715,8 @@
       onEnd:error => {
         if (session !== call) return
         if (writing?.logo) cancelWriting()
-        guard?.close()
-        guard = null
+        reader?.close()
+        guard = reader = null
         clearInterval(healthTimer)
         $('voiceHealth').hidden = true
         plan.stop()
@@ -1679,7 +1731,6 @@
         unshare()
         if (!reconnecting) resetWriter()
         if (pending?.fileRestore || pending?.localRepair || pending?.logo) clearProposal()
-        $('voiceLogoOpt').checked = false
         review = null
         if (!reconnecting) handsFree = paragraphAccess = paragraphs.checked = false
         buildStatus.hidden = true
@@ -1691,11 +1742,12 @@
       }
     })
     call = session
-    if (reading.enabled) guard = window.VoiceGuard.create({
-      session,reading,
+    if (!useDesktop && !codex) reader = window.VoiceGuard.create({
+      session,reading,selection:pdfSelection,automatic,
       live:() => call === session && session.ready && !muted && inProject() && !document.querySelector('dialog[open]'),
       dispatch:(name,args,meta) => session.options.onTool(name,args,meta,true)
     })
+    guard = reading.enabled ? reader : null
     if (useMini && !useDesktop) {
       $('voiceLiveDuck').checked = duck
       healthTimer = setInterval(() => showHealth(session),250)
@@ -1712,7 +1764,7 @@
     if (writing?.checked) cancelWriting()
     lastCommand = call?.lastAudioId || 0
     muted = !muted
-    guard?.mute(muted)
+    reader?.mute(muted)
     call?.mute(muted)
     controls()
   }
@@ -1737,7 +1789,8 @@
     document.body.classList.add('voice-open')
     $('voiceOpen').setAttribute('aria-expanded','true')
     window.refreshLayout()
-    share()
+    if (pdfSelection.get() && !useDesktop) displayTarget(null)
+    else share()
     refresh()
   }
   window.closeVoice = () => {
@@ -1752,7 +1805,7 @@
     $('codexLog').textContent = ''
     call?.stop()
     paragraphs.checked = false
-    $('voiceLogoOpt').checked = false
+    pdfSelection.clear()
     reading.end()
     window.VoiceGuard.reset()
     resetWriter()
