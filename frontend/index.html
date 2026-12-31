@@ -177,6 +177,10 @@
       <div id="voiceChoices">
         <label><input id="voiceConfirm" type="checkbox" autocomplete="off" checked> 说“确认”后应用并编译</label>
         <small>说“回退”或“重做”可直接撤销或重做语音改稿。恢复整个文件需另说“确认”。</small>
+        <div id="voiceLogoChoice" hidden>
+          <label><input id="voiceLogoOpt" type="checkbox" autocomplete="off"> 看图移除 Logo · MiniCPM-o</label>
+          <small>说“去掉第一页左上角的 Meta logo”。本次通话收到移除指令后，自动向语音模型发送一张标志局部图，可能计费。模板在本机试编译，确认后才改。</small>
+        </div>
         <label><input id="voiceAutoRepair" type="checkbox" autocomplete="off" checked> 自动试修当前文件的编译报错</label>
         <small>只在本机副本试编译。不会额外共享源码，确认后才写入。</small>
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
@@ -256,6 +260,7 @@
     </div>
     <div id="voiceBuild" role="status" hidden></div>
     <div id="voiceWork" role="status" hidden></div>
+    <button type="button" id="voiceLogoCancel" hidden>取消标志核对</button>
     <button type="button" id="voiceFix" hidden>在本机试修首个报错</button>
     <div id="voiceWriting" hidden>
       <div class="row"><strong role="status">正在改稿，可继续说话</strong><i></i><button id="voiceCancelWrite">取消改稿</button></div>
@@ -297,6 +302,10 @@
     <div id="voiceMessage" role="status"></div>
     <div id="voiceProposal" hidden>
       <b id="voiceReviewLabel">核对修改</b>
+      <div id="voiceLogoCard" hidden>
+        <img id="voiceLogoImage" alt="试编译中将消失的标志">
+        <small id="voiceLogoSource"></small>
+      </div>
       <div id="voicePrompt" role="status" hidden>说“确认”应用并编译，或说“放弃”</div>
       <div id="voiceDiff" aria-label="建议改动"></div>
       <label id="voiceReplacementLabel" for="voiceReplacement">建议稿 · 可编辑</label>
@@ -535,6 +544,7 @@
 <script src="voice-intent.js"></script><script src="voice-asr.js"></script>
 <script src="voice-figures.js"></script><script src="voice-figure-lookup.js"></script>
 <script src="voice-pdf.js"></script><script src="voice-visual.js"></script>
+<script src="voice-logo-proof.js"></script><script src="voice-logo.js"></script>
 <script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
 <script src="voice-plan.js"></script><script src="paper-search.js"></script><script src="voice.js"></script>

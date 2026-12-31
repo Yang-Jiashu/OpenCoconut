@@ -39,6 +39,9 @@ body.is-editor.voice-open {
 #voiceBuild.failed { color:#953925; background:#fff0eb }
 #voiceWork { padding:9px 12px; line-height:1.55; background:#e6f2fa; color:#214c66; border-radius:9px; white-space:pre-line }
 #voiceWork.failed { background:#fff0eb; color:#953925 }
+#voiceLogoCard { margin:10px 0; overflow-wrap:anywhere; line-height:1.55 }
+#voiceLogoImage { display:block; max-width:100%; max-height:92px; object-fit:contain; margin:0 auto 8px }
+#voiceLogoSource { display:block; white-space:pre-line; color:var(--muted) }
 #voicePlan { background:white; border:1px solid #bdded5; border-radius:12px; padding:10px 12px; line-height:1.5 }
 #voicePlan .row { flex-wrap:wrap; gap:5px }
 #voicePlanState,#voicePlan li[aria-current] { color:var(--accent); font-weight:650 }

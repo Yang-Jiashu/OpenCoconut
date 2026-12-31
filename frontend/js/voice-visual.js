@@ -380,5 +380,5 @@
     return {run,receive,context,clear,forget:() => { last = null },
       close() { clear(true); changed.disconnect(); pages.removeEventListener('scroll',navigated) }}
   }
-  window.VoiceVisual = {create}
+  window.VoiceVisual = {create,raster,focus,valid}
 })()

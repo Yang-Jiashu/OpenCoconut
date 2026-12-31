@@ -61,7 +61,7 @@
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
   // A private repair is never a shared target, even after it passes a trial.
-  const currentRange = range => range?.localRepair
+  const currentRange = range => range?.localRepair || range?.logo
     ? matches(range,cm,project,file,revision) : range === target && valid()
   const inProject = () => !panel.hidden && !!owner && owner === project
   const canStart = () => valid() || (!target && !useDesktop && inProject() && !!file && !cm.getOption('readOnly'))
@@ -189,7 +189,9 @@
     $('voiceOpen').classList.toggle('live', ready)
     $('voiceStop').hidden = !active
     $('voiceSettingsOpen').disabled = active
-    $('voiceInspect').hidden = !ready || call.supportsPage === false || reading.enabled
+    $('voiceInspect').hidden = !ready || call.supportsPage === false || reading.enabled || useMini && !omni || !!writing?.logo
+    $('voiceLogoChoice').hidden = !useMini || useDesktop || !!codex
+    $('voiceLogoCancel').hidden = !writing?.logo
     $('voiceConnected').hidden = !active
     $('voiceMute').hidden = $('voiceInterrupt').hidden = !ready || useDesktop
     $('voiceMute').textContent = muted ? '取消静音' : '静音'
@@ -471,6 +473,7 @@
   $('aiVoiceSettings').onclick = $('voiceSettingsOpen').onclick = openSettings
 
   function clearProposal() {
+    if (pending?.logo) window.VoiceLogo.clear()
     review = null
     $('voicePrompt').hidden = true
     $('voiceReviewLabel').textContent = '核对修改'
@@ -574,6 +577,7 @@
     followUp = null
   }
   cm.on('change', (_,change) => {
+    if (writing?.logo && !(change.origin === 'setValue' && writing.opening === file)) cancelWriting()
     reading.position(null)
     if (plan.state && !['voice-edit','setValue'].includes(change.origin)) {
       plan.stop()
@@ -590,7 +594,7 @@
     unshare()
     clearPage()
     $('voiceFix').hidden = true
-    if (!target && !pending?.fileRestore && !pending?.localRepair && !writing?.source.localRepair) return
+    if (!target && !pending?.fileRestore && !pending?.localRepair && !pending?.logo && !writing?.source.localRepair) return
     displayTarget(null)
     message('源码已变动，请重新指定选区或光标。')
   })
@@ -641,7 +645,7 @@
   }
   $('voiceDiscard').onclick = discardProposal
   $('voiceApply').onclick = () => applyProposal(false)
-  function applyProposal(spoken) {
+  function applyProposal(spoken, verified = false) {
     if (pending?.fileRestore) return applyVersion(pending.fileRestore)
     if (!pending || !currentRange(pending) || !inProject()) {
       displayTarget(null)
@@ -650,11 +654,12 @@
     }
     const value = replacement.value, {from, to} = pending
     if (!canApply(value)) return {error:'没有有效改动。'}
+    if (pending.logo && !verified) return verifyLogo(spoken,pending)
     const token = plan.commit()
     if (plan.state && !token) return stale
     const start = cm.indexFromPos(from)
     const before = pending.text, fromCodex = pending.fromCodex, deleting = pending.deleting, checked = pending.checked
-    const localRepair = pending.localRepair
+    const localRepair = pending.localRepair || !!pending.logo
     const privateEdit = localRepair || pending.fromWriter || value !== pending.suggestion
     displayTarget(null)
     replaceRange(start, from, to, value, 'voice-edit', localRepair)
@@ -937,6 +942,81 @@
     return call?.ready && inProject() && !useDesktop && !muted && !codex &&
       !writing && !pending && !plan.state && !cm.getOption('readOnly') &&
       !document.querySelector('dialog[open]')
+  }
+  // This review stays private even for a .tex source. The transport gets
+  // a single image and fixed status receipts, never the template or a diff.
+  function startLogo(request) {
+    if (request.error) return request
+    if (!call?.options.logoVision) return {error:'请在 MiniCPM-o 通话前勾选「看图移除 Logo」，再说出页码和方位。'}
+    if (!canFix()) return {error:'请先处理当前任务或建议。'}
+    clearPage()
+    unshare()
+    source.reset()
+    displayTarget(null)
+    const job = writing = {source:{owner:project},session:call,controller:new AbortController(),
+      id:++serial,speechId:call.lastAudioId,logo:true,checked:true}
+    controls()
+    prepareLogo(job,request)
+    return {logoStarted:true,status:'正在本机核对标志。等待编辑器的看图任务，无需再调用其他工具。'}
+  }
+  async function prepareLogo(job,request) {
+    const live = () => job === writing && call === job.session && call.ready && inProject() && !muted &&
+      job.speechId === call.lastAudioId && !codex && !plan.state && !pending && !document.querySelector('dialog[open]')
+    try {
+      const info = await window.VoiceLogo.prepare(job,request,live,text => {
+        taskStatus = '正在核对标志'
+        progress(text)
+      })
+      if (!live()) return
+      const {hit,range} = info
+      cm.setCursor(range.from)
+      cm.scrollIntoView(range.from,48)
+      const result = actions.propose(hit.replacement,job.id,false,range)
+      if (result.error) throw Error(result.error)
+      pending.checked = true
+      replacement.readOnly = true
+      $('voiceReplacementLabel').hidden = replacement.hidden = true
+      $('voiceReviewLabel').textContent = '移除标志 · 副本已核对'
+      $('voiceApply').textContent = '确认隐藏并编译'
+      window.VoiceLogo.show(info)
+      taskStatus = '已核对标志，等待确认'
+      const text = review ? '标志已定位，请核对图片，再说确认或放弃。' : '标志已定位，请在面板核对图片并确认。'
+      if (guard) guard.report(text)
+      notifyMini(job.session,job.speechId,text+(review ? '建议编号 '+review.id : ''))
+      proposal.scrollIntoView({block:'nearest'})
+    } catch (err) {
+      if (writing !== job) return
+      cancelWriting()
+      progress((err.message || '核对标志失败')+' 原稿未改。',true)
+      guard?.report('本次未能核对标志，原稿未改。')
+      notifyMini(job.session,job.speechId,'本次未能核对标志，原稿未改。')
+    } finally {
+      if (writing === job) cancelWriting()
+    }
+  }
+  async function verifyLogo(spoken,item) {
+    if (item.verifying || !call || item.suggestion !== replacement.value) return stale
+    const session = call, speech = call.lastAudioId, ticket = review, epoch = taskEpoch
+    item.verifying = true
+    $('voiceApply').disabled = true
+    const same = await window.VoiceLogo.unchanged(item.logo).catch(()=>false)
+    if (pending !== item || session !== call) return stale
+    item.verifying = false
+    diff()
+    if (!same || item.suggestion !== replacement.value) {
+      displayTarget(null)
+      const error = '项目或预览已变化，未应用旧建议，请重新核对标志。'
+      message(error)
+      return {error}
+    }
+    if (spoken && (!ticket || ticket !== review || muted || speech !== session.lastAudioId || epoch !== taskEpoch)) return stale
+    return applyProposal(spoken,true)
+  }
+  $('voiceLogoCancel').onclick = () => {
+    if (writing?.logo) {
+      cancelWriting()
+      message('已取消标志核对，原稿未改。')
+    }
   }
   function localRepair(issue, automatic = false) {
     if (!canFix() || issue.name !== file || !/\.(?:tex|ltx)$/i.test(file)) return
@@ -1279,7 +1359,7 @@
     // The provider can yield its old reply after a new utterance has already
     // started. The guarded reader is interrupted by local VAD, not by that
     // late provider notification.
-    if (guard && reason === 'listen') return
+    if ((guard || writing?.logo) && reason === 'listen') return
     guard?.interrupt()
     reading.clear()
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
@@ -1413,7 +1493,8 @@
     readingTurn = -1
     reading.start(!useDesktop && !codex)
     const vision = reading.enabled && $('voiceVision').value === 'voice'
-    const includeImages = vision || (omni && !reading.enabled)
+    const logoVision = !useDesktop && !codex && useMini && $('voiceLogoOpt').checked
+    const includeImages = vision || logoVision || (omni && !reading.enabled)
     versionTurn = lastCommand = historyBaseline = 0
     if (!reconnecting) {
       autoChecked = -1
@@ -1421,21 +1502,23 @@
     }
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
-      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess, vision, reading:reading.enabled
+      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess, vision, logoVision, reading:reading.enabled
     })
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
       paragraphAccess && '可定位并共享项目选段',
+      logoVision && '移除 Logo 时发送一张局部图',
       reading.enabled && '原文问答 · '+$('voiceVision').selectedOptions[0].textContent,
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
     const session = new Client({
       projectId:project.id,
-      guarded:reading.enabled,
+      guarded:reading.enabled,logoVision,manualPage:omni && !reading.enabled,
       onMicStream:stream => { if (call === session) guard?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
+        if (writing?.logo && writing.speechId !== id) cancelWriting()
         if (!guard) {
           // A new utterance already makes the old locator's result invalid.
           // Stop its reads immediately, even with the grounded reader off.
@@ -1484,6 +1567,8 @@
         // A streaming call may have started before the user paused or
         // corrected this step. Do not trial that draft on a different target.
         if (meta?.scope !== undefined && meta.scope !== taskEpoch) return stale
+        if (name === 'report_visual' && writing?.logo)
+          return writing.receive?.(args) || {error:'未等待图片答复。'}
         if (guard && !routed)
           return guard.tool(name,args,meta,() => handleTool(name,args,meta,true))
         // MiniCPM may dispatch its next call before an async lookup resolves.
@@ -1539,12 +1624,16 @@
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
           history:direction => restore(direction,true), version:fileVersion, explain:reading.explain,
           task:(target,instruction) => {
+            const logo = window.VoiceIntent.logo(target+' '+instruction)
+            if (logo) return startLogo(logo)
             if (!plan.state) return paperTask(target,instruction)
             const item = {target,instruction}
             return planTarget(item) ? plan.revise(item) : {error:'请明确本步的目标和修改要求。'}
           },
           plan:startPlan, control:plan.control,
           locate:(query, remove) => {
+            const logo = remove && window.VoiceIntent.logo(query,true)
+            if (logo) return startLogo(logo)
             if (plan.state === 'choice') return plan.choose(query)
             const next = followUp
             if (!remove && next?.session === session && next.version === revision &&
@@ -1573,6 +1662,7 @@
       },
       onEnd:error => {
         if (session !== call) return
+        if (writing?.logo) cancelWriting()
         guard?.close()
         guard = null
         clearInterval(healthTimer)
@@ -1588,7 +1678,8 @@
         clearPage()
         unshare()
         if (!reconnecting) resetWriter()
-        if (pending?.fileRestore || pending?.localRepair) clearProposal()
+        if (pending?.fileRestore || pending?.localRepair || pending?.logo) clearProposal()
+        $('voiceLogoOpt').checked = false
         review = null
         if (!reconnecting) handsFree = paragraphAccess = paragraphs.checked = false
         buildStatus.hidden = true
@@ -1661,6 +1752,7 @@
     $('codexLog').textContent = ''
     call?.stop()
     paragraphs.checked = false
+    $('voiceLogoOpt').checked = false
     reading.end()
     window.VoiceGuard.reset()
     resetWriter()

@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 
-from . import compiler, history, jobs, tex_compat, workspace
+from . import compiler, history, jobs, pdf_speed, tex_compat, voice_logo, workspace
 
 _SLOT = threading.Lock()
 _REGISTRY = threading.Lock()
@@ -118,7 +118,7 @@ def _verify(target, old):
         raise ValueError(_CHANGED)
 
 
-def _trial(main, target, text, files, work, deadline, job, strict):
+def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False):
     source, out = work / 'source', work / 'out'
     source.mkdir()
     out.mkdir()
@@ -130,19 +130,40 @@ def _trial(main, target, text, files, work, deadline, job, strict):
         # Never symlink, hardlink or copy executable permissions into the trial.
         data = text if name == target else _read(main.parent / name, stamp[0])
         dest.write_bytes(data)
+    seed = {}
     if not strict:
-        overlay, _ = tex_compat.prepare(source / main.name, {str(source / n) for n in files})
+        stamp = compiler._stamp(source) if logo else {str(source / n) for n in files}
+        overlay, notes = tex_compat.prepare(source / main.name, stamp)
+        if logo:
+            # A visual trial must use the same lossless PNG wrappers as the
+            # visible PDF. Otherwise unrelated image pages can look different.
+            pdf_speed.prepare(source / main.name, stamp, overlay, job)
+            seed = compiler.trial_seed(main, notes)
         for name, data in overlay.items():
             (source / name).write_bytes(data)
+        # These are inputs to normal convergence, never a forced single pass.
+        for name, data in seed.items():
+            dest = source / name
+            if name.suffix == '.bbl' and dest.exists():
+                continue
+            if dest.parent.is_dir():
+                dest.write_bytes(data)
 
     args = [str(compiler._ENGINE), '--untrusted', '--only-cached', '--color', 'never',
-            *compiler._hidden(main, {}), '-o', str(out), '--', main.name]
+            *compiler._hidden(main, seed), '-o', str(out), '--', main.name]
     # Use no shell and do not search for helpers in the project or user PATH.
     env = dict(os.environ, PATH=str(work / 'no-helpers'), NoDefaultCurrentDirectoryInExePath='1')
     with tempfile.TemporaryFile(dir=work) as log:
         run = job.run(args, cwd=source, timeout=_remaining(deadline), env=env,
                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         if not run.returncode and compiler._complete(out / main.with_suffix('.pdf').name):
+            if logo:
+                # The trial PDF is for visual comparison only. It never
+                # replaces the active build cache or editor download.
+                pdf = out / main.with_suffix('.pdf').name
+                if pdf.stat().st_size > _MAX_BYTES:
+                    raise ValueError('试编译 PDF 超过本机对比上限。')
+                return _read(pdf, _MAX_BYTES)
             return dict(ok=True)
         log.seek(max(0, log.tell() - 16384))
         raw = log.read(16384)
@@ -190,9 +211,27 @@ def _registered(main, key):
         job.check()
 
 
-def check(main: Path, data: dict):
+def logo_candidates(main: Path):
+    """Read source fragments locally and reject changes during the scan."""
+    deadline = time.monotonic() + _SECONDS
+    try:
+        with jobs.register(main) as job:
+            workspace.location(main, main.name)
+            files = _snapshot(main.parent, deadline, job)
+            if main.name not in files:
+                raise ValueError(_CHANGED)
+            result = voice_logo.find(main, files, _read)
+            if files != _snapshot(main.parent, deadline, job):
+                raise ValueError(_CHANGED)
+            job.check()
+            return result
+    except (OSError, RuntimeError):
+        raise ValueError(_CHANGED) from None
+
+
+def check(main: Path, data: dict, *, logo=False):
     """Validate one CodeMirror LF snapshot without authorizing any write."""
-    key = _identity(main, data)
+    key = _identity(main, data, required=logo)
     name = data.get('file')
     if not _SLOT.acquire(blocking=False):
         raise ValueError('正在检查另一份建议，请稍后再试。')
@@ -201,7 +240,9 @@ def check(main: Path, data: dict):
         with _registered(main, key) as job, tempfile.TemporaryDirectory() as temp:
             workspace.location(main, main.name)
             target = workspace.location(main, name)
-            if any(p.suffix.lower() not in ('.tex', '.ltx') for p in (target, main)):
+            extensions = ('.tex', '.ltx')
+            allowed = extensions + ('.cls', '.sty') if logo else extensions
+            if target.suffix.lower() not in allowed or main.suffix.lower() not in extensions:
                 raise ValueError('仅支持 TeX 源文件。')
             for value in (data.get('old'), data.get('text')):
                 if (not isinstance(value, str) or '\0' in value or '\r' in value
@@ -214,12 +255,16 @@ def check(main: Path, data: dict):
             if len(text) + sum(meta[0] for key, meta in files.items() if key != name) > _MAX_BYTES:
                 raise ValueError(_TOO_LARGE)
             _verify(target, old)
+            if logo:
+                voice_logo.validate(main, files, _read, data)
             result = _trial(main, name, text, files, Path(temp).resolve(), deadline,
-                            job, data.get('strict') is True)
+                            job, data.get('strict') is True, logo=logo)
             _verify(target, old)
             if files != _snapshot(main.parent, deadline, job):
                 raise ValueError(_CHANGED)
             job.check()
+            if logo and not isinstance(result, bytes):
+                raise ValueError('隐藏标志的建议未通过本机试编译，未写入。')
             return result
     except subprocess.TimeoutExpired:
         raise ValueError('试编译超时，建议未写入。') from None

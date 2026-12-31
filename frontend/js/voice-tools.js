@@ -77,7 +77,7 @@
     request:{type:'string',maxLength:24},certain:{type:'boolean'},
     observation:{type:'string',maxLength:240},evidence:{type:'string',maxLength:160}
   })
-  function protocol(delegate, {microphone = false, confirm = false, paragraphs = false, vision = false, reading = false} = {}) {
+  function protocol(delegate, {microphone = false, confirm = false, paragraphs = false, vision = false, reading = false, logoVision = false} = {}) {
     const enabled = [...(delegate ? writingTools : tools)]
     const rules = [instructions]
     if (!microphone) rules.push('自己改稿或听写时，先用 read_selection 核对材料，再调用 propose_edit。')
@@ -96,7 +96,8 @@
       if (reading || vision)
         rules.push('问图号、图注、图片文件、插图代码、正文引用、图例、标志或某页区域，先把用户原话及页码、方位原样传给 explain_paper。编辑器优先从源码定位，勿猜测图号或用光标代替。')
       else rules.push('问图表或标志但没有对应图像时，提示用户通话前开启「依据原文问答」并选择 PDF 看图方式。')
-      if (vision) {
+      if (logoVision) rules.push('移除或隐藏 PDF 标志或 logo 时只调用 propose_delete，query 传完整原话，保留页码、方位与品牌。例“去掉第一页左上角的 Meta logo”。无需共享源码或整页，编辑器会自动找到模板并将核对过的局部图发给你。收到进度后等待看图任务，不得自己写代码。')
+      if (vision || logoVision) {
         enabled.push(visual)
         rules.push('收到编辑器的看图任务和编号后，仅调用 report_visual 回传可见证据，不要修改文稿或猜测品牌。')
       }

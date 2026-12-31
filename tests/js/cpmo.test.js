@@ -106,6 +106,27 @@ async function pageSession(t, overrides = {}) {
 
 const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
 
+test('logo-only calls reject full-page sharing and drop superseded crops even while decoding', async t => {
+  const {client,images,frame,share,sent} = await pageSession(t,{logoVision:true})
+  const signal = new AbortController().signal
+  assert.equal(await share(1),false)
+  assert.equal(images.length,0)
+  const pending = client.sendVisual(jpeg,'看图',signal)
+  client.audio.opts.onSpeech(true)
+  images[0].resolve()
+  assert.equal(await pending,false)
+  client.audio.opts.onSpeech(false)
+  assert.equal(frame(),'blank')
+  const second = client.sendVisual(jpeg,'看图',signal)
+  images[1].resolve()
+  await next()
+  client.chunk(unit)
+  assert.equal(await second,true)
+  assert.equal(sent.at(-2).input.video_frames[0],jpeg.split(',')[1])
+  assert.equal(sent.at(-1).content,'看图')
+  assert.equal(frame(),'blank')
+})
+
 test('MiniCPM refuses unauthorized visual frames before decoding', async t => {
   for (const options of [{},{guarded:true,omni:false},{guarded:true}]) {
     const {client,images,sent} = await pageSession(t,options)

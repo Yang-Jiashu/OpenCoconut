@@ -179,6 +179,7 @@
     }
 
     function resultFor(name,reply) {
+      if (reply?.logoStarted) return '正在本机核对标志的位置。'
       if (reply?.error) return '没有完成这次操作，请查看面板提示。'
       if (reply?.candidates) return '有多个匹配位置，请说第几个。'
       if (reply?.proposal_id) return '请核对修改建议，再说确认或放弃。'
@@ -290,7 +291,8 @@
         if (t.visual) return blocked
         const question = name === 'explain_paper' ? args?.question :
           name === 'locate_source' ? args?.query : name === 'paper_task' ? args?.instruction : null
-        if (!t.answered && typeof question === 'string' && question.length <= 600 && meta?.speechId === t.id) {
+        if (!t.answered && typeof question === 'string' && question.length <= 600 && meta?.speechId === t.id &&
+            !(name === 'paper_task' && window.VoiceIntent.logo(args.target+' '+question))) {
           const prior = visual.context()
           const specified = typeof args?.target === 'string' && window.VoiceIntent.visual(args.target)
           const intent = specified && window.VoiceIntent.visual(args.target+'，'+question,prior) ||
@@ -367,7 +369,7 @@
     state.textContent = idle
     try { synth?.getVoices() } catch { /* use the operating system */ }
     return {
-      begin,end,tool,answer,interrupt,invalidate,
+      begin,end,tool,answer,interrupt,invalidate,report,
       attach:stream => { if (capture) capture.attach(stream) },
       mute(value) { interrupt(); if (capture) capture.mute(value) },
       close() {

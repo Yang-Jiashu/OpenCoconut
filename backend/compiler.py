@@ -55,6 +55,16 @@ def sync_map(main: Path, token):
                       lock=_SYNC_LOCK)
 
 
+def trial_seed(main: Path, notes):
+    """Only reuse auxiliary inputs from an exact match of the unedited project."""
+    with _CACHE_LOCK:
+        entry = _cache.lookup(main)
+    if (entry and entry.seed and not entry.metadata.strict and entry.metadata.notes == notes
+            and entry.metadata.stamp and entry.metadata.stamp == _stamp(main.parent)):
+        return entry.seed
+    return {}
+
+
 def figure_labels(main: Path, token):
     from . import voice_figure_labels
 

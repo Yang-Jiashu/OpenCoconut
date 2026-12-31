@@ -1,7 +1,24 @@
 'use strict'
-const {route,visual,allows,heard} = require('../../frontend/js/voice-intent')
+const {route,visual,allows,heard,logo} = require('../../frontend/js/voice-intent')
 const test = require('node:test')
 const assert = require('node:assert/strict')
+
+test('logo removal is limited to a single explicit corner and never borrows a prior image', () => {
+  for (const q of ['去掉第一页左上角的 Meta logo','帮我把首页左上角 Meta 的标志删掉',
+      '隐藏第 1 页左上方的 Meta 徽标','Remove the Meta logo in the top left corner of page 1']) {
+    assert.deepEqual(logo(q),{page:1,region:'top-left',brand:'meta'})
+    assert.deepEqual(heard(q),{kind:'action',name:'propose_delete',args:{query:q}})
+  }
+  assert.equal(logo('第2页右下角的logo',true).page,2)
+  assert.equal(logo('移除本页右上角的标志').region,'top-right')
+  assert.equal(logo('第一页左上角的品牌 logo 是什么'),null)
+  for (const q of ['删掉那个logo','删除第一页的标志','删除第一页和第二页右下角标志',
+      '删第一页左上和右上角的logo','不要删第一页左上角logo','怎么去掉第一页左上角logo？',
+      '删除第1页左上角标志，不要发图','删除第1页左上角logo文件']) {
+    assert.ok(logo(q,true)?.error,q)
+    assert.notEqual(heard(q,'',{page:1,region:'top-left'}).name,'propose_delete')
+  }
+})
 
 test('spoken questions resolve local scope before the provider can choose a tool', () => {
   for (const [q,target] of [

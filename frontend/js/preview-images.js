@@ -5,8 +5,16 @@
   const maxFile = 64 * MiB
   const cache = new Map()
   let cacheSize = 0
+  let decoder
+  function text(bytes, start, end) {
+    decoder ||= new TextDecoder('latin1')
+    return decoder.decode(bytes.subarray(start, end))
+  }
 
   if (typeof window !== 'undefined') {
+    // Read-only inspection of Tectonic page streams reuses the same strict
+    // cross-reference lookup as preview preparation, never a byte search.
+    window.PreviewStreams = Object.freeze({index:pdf=>index(pdf,true),compressedObject,small,text})
     let worker, cancelObsolete, queue = Promise.resolve()
     function run(blob, current) {
       return new Promise((resolve, reject) => {
@@ -46,8 +54,6 @@
     return
   }
 
-  const decoder = new TextDecoder('latin1')
-  const text = (bytes, start, end) => decoder.decode(bytes.subarray(start, end))
   function check(ok) {
     if (!ok) throw new Error('Unsupported preview stream')
   }
@@ -97,13 +103,18 @@
     return {id:+header[1], start, end, dict, bytes:pdf.subarray(data, data+length)}
   }
 
-  async function index(pdf) {
+  async function index(pdf, inspect = false) {
     check(text(pdf, 0, 9) === '%PDF-1.5\n')
     const tail = /startxref\n(\d+)\n%%EOF\n$/.exec(text(pdf, -48))
     if (!tail) return
     const end = pdf.length - tail[0].length
     const xref = object(pdf, +tail[1], end)
-    const layout = /^<<\/Type\/XRef\/ID\[<[\da-f]{32}><[\da-f]{32}>\]\/Root \d+ 0 R\/Info \d+ 0 R\/Size (\d+)\/W\[1 ([1-4]) 2\]\/Filter\/FlateDecode\/Length \d+>>$/.exec(xref?.dict)
+    // xdvipdfmx can encode its 16-byte IDs as literal strings instead of
+    // hex. Accept those for read-only comparisons, not for image rewrites.
+    const header = /^<<\/Type\/XRef\/ID\[(?:<[\da-f]{32}>){2}\]/.exec(xref?.dict) ||
+      inspect && /^<<\/Type\/XRef\/ID\[(?:\((?:\\[0-7]{3}|\\[\\()nrtbf]|[^()\\]){16}\)){2}\]/.exec(xref?.dict)
+    if (!header) return
+    const layout = /^\/Root \d+ 0 R\/Info \d+ 0 R\/Size (\d+)\/W\[1 ([1-4]) 2\]\/Filter\/FlateDecode\/Length \d+>>$/.exec(xref.dict.slice(header[0].length))
     if (!layout || +layout[1] > 50000) return
     const stride = 3 + Number(layout[2])
     const table = await small(xref.bytes, stride * layout[1])
@@ -126,21 +137,29 @@
     return entries
   }
 
-  // Imported figures often have an indirect [/ICCBased n 0 R] in an ObjStm.
-  async function rgbProfile(entries, id) {
+  async function compressedObject(entries, id, cache = {}) {
     const e = entries[id]
     if (e?.type !== 2) return false
     const container = entries[e.ref]?.obj
     const desc = /^<<\/Type\/ObjStm\/N (\d+)\/First (\d+)\/Filter\/FlateDecode\/Length \d+>>$/.exec(container?.dict)
     if (!desc || +desc[1] > 500 || e.slot >= +desc[1] || +desc[2] > 16384) return false
-    const data = await small(container.bytes, MiB)
+    if (cache.container !== container) {
+      cache.data = await small(container.bytes, MiB)
+      cache.offsets = text(cache.data, 0, +desc[2]).trim().split(/\s+/).map(Number)
+      cache.container = container
+    }
+    const {data,offsets} = cache
     const first = +desc[2]
-    const offsets = text(data, 0, first).trim().split(/\s+/).map(Number)
     if (offsets.length !== 2*desc[1] || offsets[e.slot*2] !== id) return false
     const start = first + offsets[e.slot*2+1]
     const end = e.slot+1 < +desc[1] ? first + offsets[e.slot*2+3] : data.length
     if (!(first <= start && start < end && end <= data.length)) return false
-    const ref = /^\[\/ICCBased (\d+) 0 R\]$/.exec(text(data, start, end).trim())
+    return text(data, start, end).trim()
+  }
+
+  // Imported figures often have an indirect [/ICCBased n 0 R] in an ObjStm.
+  async function rgbProfile(entries, id) {
+    const ref = /^\[\/ICCBased (\d+) 0 R\]$/.exec(await compressedObject(entries,id))
     return ref && /^<<\/N 3\/Alternate\/DeviceRGB\/Length \d+\/Filter\/FlateDecode>>$/.test(entries[ref[1]]?.obj?.dict)
   }
 

@@ -361,6 +361,14 @@ Both model options can incur charges. Typed or locally transcribed visual questi
 
 Document-wide PDF text searches for figures check the first 256 pages. You can specify a later page directly. Custom macros, missing captions, subfigures and multi-column layouts may prevent detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
+### Removing a corner logo by voice
+
+After compiling with a current PDF, select MiniCPM-o and enable **看图移除 Logo** and voice confirmation before the call. Say “Remove the Meta logo at the top left of page 1.” No source selection or whole-page sharing is required.
+
+OpenCoconut finds a literal `\includegraphics` in a project source, class or style, then hides that occurrence in a temporary build. It checks the page count, page drawing commands and target-page pixel changes. This opt-in sends one close-up of the changed area to the voice model automatically and may incur charges. The template source stays local. Check the thumbnail, file and line before saying “确认” to apply and compile or “放弃” to discard. Say “回退” while still in the file to undo. The edit uses `\phantom{…}` to preserve the space and keeps the original asset.
+
+This feature requires a specific physical page and corner and an independent image with a name such as `example-logo.pdf`. Shared headers, marks embedded in other images, generated drawings and ambiguous matches are unsupported. Model identification can be wrong. This permission is separate from read-only figure questions and resets after the call.
+
 ### Switching passages
 
 After you apply an edit, only text revised directly by the voice model during this call stays shared. The editor never automatically expands the selection. To switch passages, select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.

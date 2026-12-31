@@ -65,6 +65,30 @@
       /只(?:看|查|读|用)(?:源码|代码|文字|图注)|仅限本机|仅在本地/.test(q) ||
       /\b(?:don['’]?t|do not|never)\s+(?:send|upload|share|use)\b|\b(?:local|text|source) only\b/i.test(q)
   }
+  // A logo request always names one page and one corner. It must never
+  // inherit a previous figure, selection or a guessed page from the model.
+  function logo(raw, deletion = false) {
+    if (typeof raw !== 'string') return null
+    const q = raw.normalize('NFKC').toLowerCase().replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
+    if (!/logo|标志|徽标|商标|标识|图标/.test(q)) return null
+    if (!deletion && !/删|移除|去掉|隐藏|拿掉|抹掉|去除|\b(?:remove|hide|delete)\b/.test(q)) return null
+    const refused = {error:'请单独指定一页的一个标志，例如“去掉第一页左上角的 Meta logo”。'}
+    if (noImage(q) || /不|别|取消|保留|所有|每页|全文|替换|改成|文件|什么|怎么|能否|[?？吗]|(?:\.pdf|\.tex|\.cls|\.sty)\b|\b(?:don['’]?t|not|never|keep|all|every|instead|replace|how)\b/.test(q))
+      return refused
+    const text = q.replace(/首页|封面页?/g,'第一页').replace(/这一页/g,'这页')
+    const pages = [...text.matchAll(references.page)]
+    const here = /本页|这页|当前页|\b(?:this|current) page\b/.test(text)
+    const corners = regions.slice(0,4).filter(([,pattern])=>pattern.test(text))
+    if (pages.length + Number(here) !== 1 || corners.length !== 1 ||
+        /[一二三四五六七八九十0-9]\s*(?:和|、|到|至|[-–])\s*第?[一二三四五六七八九十0-9]/.test(text)) return refused
+    const page = here ? null : reference(pages[0])
+    if (!here && !page) return refused
+    const other = text.replace(references.page,' ').replace(corners[0][1],' ')
+    const words = (other.match(/[a-z][a-z0-9]*/g) || []).filter(word =>
+      !/^(?:the|a|on|of|in|at|from|corner|logo|this|current|page|pdf|please|remove|delete|hide|only)$/.test(word))
+    if (words.length > 2) return refused
+    return {page,region:corners[0][0],brand:words.join('')}
+  }
   function visual(raw,prior) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
     const q = raw.normalize('NFKC').trim().toLowerCase()
@@ -209,6 +233,8 @@
     if (/[?？]/.test(raw) && /^(?:确认|放弃|撤销|重做|回退|挂断|结束|confirm|undo|redo|discard)/i.test(q))
       return {kind:'unclear'}
     const action = (name,args={}) => ({kind:'action',name,args})
+    const removing = logo(raw)
+    if (removing) return removing.error || raw.length>120 ? {kind:'unclear'} : action('propose_delete',{query:raw})
     const page = q.match(/^(?:请)?(?:翻到|跳到|打开|转到|看|显示)?第?\s*([0-9零一二三四五六七八九十百千两]+)\s*页$/)
     if (page && number(page[1])>0) return action('show_page',{page:number(page[1])})
     if (/^(?:重新)?编译(?:一下)?$/.test(q)) return action('compile')
@@ -257,7 +283,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate}
+  const lib = {route,allows,visual,heard,coordinate,logo}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

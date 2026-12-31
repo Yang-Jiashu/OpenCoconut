@@ -22,7 +22,7 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank', 'paper-search',
        'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
-       'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-visual',
+       'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-visual', 'voice-logo', 'voice-logo-proof',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
@@ -160,11 +160,13 @@ def action(data, displayed=None):
     if op == 'voiceSourceBatch':
         with file_lock:
             return history.source_batch(main, data.get('files'))
-    if op in ('voiceCheck', 'cancelVoiceCheck'):
+    if op in ('voiceCheck', 'cancelVoiceCheck', 'voiceLogoCandidates', 'voiceLogoTrial'):
         from . import voice_check
         if op == 'cancelVoiceCheck':
             return voice_check.cancel(main, data)
-        return voice_check.check(main, data)
+        if op == 'voiceLogoCandidates':
+            return voice_check.logo_candidates(main)
+        return voice_check.check(main, data, logo=(op == 'voiceLogoTrial'))
     if op == 'desktopBridge':
         return desktop_bridge.editor(STATE, int(host.split(':')[1]), data)
     if op == 'integration':
@@ -341,6 +343,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('文本请求过大')
                 data = json.loads(self.rfile.read(size))
                 value = action(data, self.headers.get('X-Preview-ETag'))
+                if data['op'] == 'voiceLogoTrial' and isinstance(value, bytes):
+                    return self.reply(value, 'application/pdf')
                 if isinstance(value, compiler.Build):
                     if value.path is None:
                         return self.headers_for(None, None, value)
