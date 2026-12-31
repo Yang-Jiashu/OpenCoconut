@@ -137,7 +137,7 @@ window.VoiceRTC = class VoiceRTC {
         // count it, even before the server reports its end.
         this.speech = {id:++this.lastAudioId, item:event.item_id}
         this.hearing = true
-        if (interrupted) this.options.onInterrupt?.()
+        if (interrupted) this.options.onInterrupt?.('listen')
         break
       }
       case 'input_audio_buffer.speech_stopped':

@@ -317,7 +317,7 @@ You can always click **确认应用** or **放弃**. If you edit a suggestion by
 
 After you apply an edit, only text revised directly by the voice model during this call stays shared. The editor never automatically expands the selection. To switch passages, select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.
 
-Enable **允许语音定位并共享本项目的选段** before a call to switch passages across TeX files. Try “Find the title definition,” “Next paragraph” or “Select the paragraph containing line 12.” The editor searches locally. Only the chosen passage is shared. For multiple matches, pick a candidate in the panel or say “定位第二个”. With this permission off, click **共享当前选区或光标** before editing a new match. Permission expires when the call ends and is unavailable while Codex is connected.
+Enable **允许语音定位并共享本项目的选段** before a call to switch passages across TeX files. Try “Find the title definition,” “Next paragraph” or “Select the paragraph containing line 12.” The editor searches locally. Only the chosen passage is shared. For multiple matches, pick a candidate in the panel or say “定位第二个”. With this permission off, click **共享当前选区或光标** to let the model read a new match. Permission expires when the call ends and is unavailable while Codex is connected.
 
 - “Remove the title text” keeps `\title{}`. Deleting the entire definition can break templates that use `\maketitle`. Check the deletion preview and say “确认” separately.
 - With spoken confirmation enabled, say “undo” or “redo” to restore an edit and rebuild. Undo while reviewing only discards the pending suggestion. The panel also provides undo and redo buttons.
@@ -331,7 +331,9 @@ Lookup does not expand TeX macros. It scans up to 96 `.tex` or `.ltx` files, wit
 
 ### Locate, edit and test a voice change
 
-In built-in CPM-o or OpenAI Realtime, enable **允许语音定位并共享本项目的选段** for project lookup before the call. For complex edits, enable **本次通话用文字助手后台改稿** and check the displayed model and endpoint. Leave cross-file sharing off to work only with the selection you shared.
+**Local compiler fixes work with passage sharing off.** On connection and after a failed build, built-in CPM-o and OpenAI Realtime sessions check the first error for the current revision. When it is in the open file, a known correction is available and no other task or selection conflicts, the editor tests the change in a local copy. For example, it can comment out a sample section pasted before the document class. Review the diff, then say “确认” to apply and rebuild or “放弃” to discard.
+
+To opt out before a call, uncheck **自动试修当前文件的编译报错**. Ask to fix the first compiler error to target another file. If the model misses the command, click **在本机试修首个报错**. Local trials send no additional source to either model. If the editor cannot determine a fix, inspect the line before deciding whether to share it. Enable **允许语音定位并共享本项目的选段** for model-assisted edits across files. For complex edits, enable **本次通话用文字助手后台改稿** and check the displayed model and endpoint.
 
 Try “打开 methods.tex” (open only), “把第二个公式里的平方改成立方” (change the square in the second display to a cube) or “修复第一个编译错误” (fix the first compiler error). Display order counts blocks in the current file. PDF numbers can differ. Use a label such as eq:power across files. If several candidates match, say “定位第二个” to continue with the second.
 

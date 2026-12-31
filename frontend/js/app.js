@@ -270,6 +270,7 @@ async function runBuild(job, resume, refresh) {
       const next = pending
       busy = pending = false
       if (next && project === job.owner) await build(next)
+      else if (project === job.owner && revision === job.version) window.onVoiceBuild?.()
     }
   }
 }

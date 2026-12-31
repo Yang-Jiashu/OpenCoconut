@@ -4,22 +4,37 @@
 ;(() => {
   const locator = typeof module !== 'undefined' ? require('./voice-locate') : window.VoiceLocate
   const words = s => s.trim().replace(/[。！!]$/, '').trim()
+  const request = s => words(s).toLowerCase().replace(/\.$/, '').replace(/^(?:(?:请|麻烦)(?:帮我)?|帮我|please\b)\s*/,'')
+  const repairVerb = /^(?:(?:自动)?(?:(?:修复|修好|解决|修正)(?:一下)?|修一下|修下)|(?:fix|repair)\b)\s*/
+  // Only complete diagnostic names may address the compiler's issue list.
+  // For example, “修复公式里的错误” and “fix the error bars” target the paper.
+  function diagnosticNumber(target) {
+    const cn = /^(?:(?:当前|最新|这[个处条]|首个|第\s*([1-4一二三四])\s*(?:个|条|处)?)的?)?(?:编译(?:失败(?:了|的?原因)?|问题)|(?:编译)?(?:报错|错误|出错位置))(?:位置|行)?$/.exec(target)
+    if (cn) return cn[1] ? Number(cn[1]) || '一二三四'.indexOf(cn[1])+1 : 1
+    const suffix = /^(?:(?:编译)?(?:错误|报错)|(?:compile |compilation )?error)\s*([1-4])$/.exec(target)
+    if (suffix) return Number(suffix[1])
+    const en = /^(?:(?:the|this)\s+)?(?:(current|first|second|third|fourth)\s+)?(?:compilation |compile )?error$/.exec(target)
+    return en ? ({second:2,third:3,fourth:4}[en[1]] || 1) : 0
+  }
+  function trailingRepair(q) {
+    const match = /^(?:把|将|定位|找到|检查)?(.+?)(?:[，,]\s*)?(?:并|然后)?(?:帮我)?(?:修好|修复|修一下|修正|解决)$/.exec(q)
+    return match ? diagnosticNumber(match[1]) : 0
+  }
   function issueNumber(query) {
-    const q = words(query).replace(/^(?:请帮我|请|帮我)?(?:修复|修好|解决|修正|定位)(?:一下)?\s*/, '')
-    const match = /^(?:(?:当前|最新|首个|第([1-4一二三四])(?:个|条|处)?)的?)?(?:编译(?:失败原因|问题)|(?:编译)?(?:报错|错误|出错位置))(?:位置|行)?$|^(?:编译)?(?:错误|报错)\s*([1-4])$|^(?:compile )?error(?: ([1-4]))?$/i.exec(q)
-    if (!match) return 0
-    const digit = match[1] || match[2] || match[3] || '1'
-    return Number(digit) || '一二三四'.indexOf(digit)+1
+    const q = request(query)
+    return diagnosticNumber(q.replace(repairVerb.test(q) ? repairVerb : /^定位(?:一下)?\s*/,'')) || trailingRepair(q)
   }
   function intent(instruction) {
-    const q = words(instruction).replace(/^(?:请帮我|请|帮我)\s*/, '')
-    if (/^(?:先别|不要|别|暂不|只看|仅看|只定位|仅定位)|[？?]$/.test(q)) return 'inspect'
-    if (/^(?:定位|找到|检查)(?:第[一二三四1-4]个)?(?:编译)?(?:报错|错误)[，,]?(?:并|然后)?(?:帮我)?(?:修好|修复|修一下)$/.test(q))
-      return 'repair'
-    if (/^(?:定位|查看|解释|检查|查找|找出|分析|为什么)/.test(q)) return 'inspect'
+    const q = request(instruction)
+    if (/^(?:先?(?:不要|别|暂不|不修|不用|无需)|[只仅](?:需要?)?(?:看|定位|解释|分析)|(?:do not|don['’]t|never)\b)|[？?]$/.test(q)) return 'inspect'
+    if (trailingRepair(q)) return 'repair'
+    if (/^(?:定位|查看|解释|检查|查找|找出|分析|为什么|如何修|怎么修|(?:just |only )?(?:explain|locate|inspect|why)\b)/.test(q) ||
+        diagnosticNumber(q)) return 'inspect'
     if (/^(?:删除|删掉|去掉|移除)(?:选区|选段)?$/.test(q)) return 'delete'
-    if (/^(?:修复|修好|解决|修正|修一下|fix|repair)(?:一下)?(?:(?:这[个处]|当前的?)?(?:编译)?(?:报错|错误|问题))?$/i.test(q) ||
-        /^(?:修复|解决|修好|修正)/.test(q) && issueNumber(q)) return 'repair'
+    if (repairVerb.test(q)) {
+      const target = q.replace(repairVerb,'')
+      if (!target || /^(?:这[个处]|当前的?)?问题$/.test(target) || diagnosticNumber(target)) return 'repair'
+    }
     return 'edit'
   }
   // Do not send raw log lines (they can contain paper text or machine paths).

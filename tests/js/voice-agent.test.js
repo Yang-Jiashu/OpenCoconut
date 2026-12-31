@@ -35,6 +35,36 @@ test('diagnostic requests are bounded and inspection or negation never becomes r
   assert.equal(category('Private draft content'),'TeX 编译错误')
 })
 
+test('spoken compile requests retain their issue number and require an explicit repair verb', () => {
+  for (const [phrase,number] of [
+    ['帮我修一下编译问题',1], ['修复这个报错',1], ['请帮我自动修复当前的报错。',1],
+    ['把这个编译错误修一下',1], ['编译失败了，帮我修一下',1], ['麻烦帮我解决第 2 个编译问题',2],
+    ['定位第三个编译错误，然后帮我修好。',3], ['fix the compilation error',1],
+    ['Please repair the Fourth compile error.',4], ['修一下报错3',3]
+  ]) {
+    assert.equal(issueNumber(phrase),number,phrase)
+    assert.equal(intent(phrase),'repair',phrase)
+  }
+  for (const phrase of ['当前的报错','编译失败','编译失败的原因','定位第三个错误','the compilation error']) {
+    assert.ok(issueNumber(phrase),phrase)
+    assert.equal(intent(phrase),'inspect',phrase)
+  }
+})
+
+test('negation, explanations and explicit document targets never request a diagnostic repair', () => {
+  for (const phrase of ['不修复这个报错','先别修编译失败','仅解释当前的报错','解释编译失败的原因',
+    '请帮我修一下编译问题？','只需要解释编译问题','先不要修复编译问题','怎么修复报错',
+    'Do not fix the compilation error', 'Just explain the compile error']) {
+    assert.equal(issueNumber(phrase),0,phrase)
+    assert.equal(intent(phrase),'inspect',phrase)
+  }
+  for (const phrase of ['修复公式里的错误','帮我修一下结果表格','修复第五个报错','修复这个报错并改写正文',
+    '修复编译失败率的描述','修正第2段的错误','fix the error bars','fix the fifth compilation error']) {
+    assert.equal(issueNumber(phrase),0,phrase)
+    assert.equal(intent(phrase),'edit',phrase)
+  }
+})
+
 test('local change requires a single matching exponent and leaves other tokens alone', () => {
   const change = '把第二个公式里的平方改成立方'
   assert.equal(direct('f(x)=x^{ 2 } \\label{eq:A}',change),'f(x)=x^{ 3 } \\label{eq:A}')

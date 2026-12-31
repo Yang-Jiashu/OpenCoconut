@@ -51,7 +51,8 @@
     phrase:{type:'string',maxLength:24}
   })
   const query = {query:{type:'string',minLength:1,maxLength:120}}
-  const task = tool('paper_task', '修改一个位置或修复一个编译报错。编辑器负责定位、生成和试编译建议。只传目标和修改要求。', {
+  const fixCompileError = tool('fix_compile_error', '用户要求修复当前编译报错时直接调用。编辑器自动定位首个报错，在本地副本试修，无需先共享选区。不会直接写入。')
+  const task = tool('paper_task', '修改指定位置或修复指定编号的报错。编辑器负责定位、生成和试编译建议。只传目标和修改要求。', {
     target:query.query, instruction:{type:'string',minLength:1,maxLength:600}
   })
   const plan = tool('paper_plan', '一次提出多处修改时，按顺序列出每步的定位目标和要求。每步由用户单独确认。', {
@@ -78,11 +79,14 @@
       '只传用户口述的要求，勿传原文、图片内容或其他信息。补充要求时合并之前的要求。' +
       '后台返回前只说已开始，可以继续对话。用 get_status 查看进度。取消后台改稿用 cancel_rewrite。')
     if (microphone) {
-      enabled.unshift(task)
+      enabled.unshift(fixCompileError, task)
       enabled.push(hangup, locate, remove)
       if (!delegate) enabled.push(cancel)
-      rules.push('修改一处内容或修复一个报错时，只调用一次 paper_task。同一选段的多项要求合并到 instruction，保留用户原意，不要自己编写代码。' +
-        '“修复第一个错误”传 target="编译报错", instruction="修复"。“第二个公式平方改成立方”传 target="第二个公式", instruction="平方改成立方"。' +
+      rules.push('用户说“帮我修一下这个报错”“修复第一个错误”时，直接调用一次 fix_compile_error，参数为 {}。' +
+        '编辑器能自动定位并在本地副本试编译，无需共享选区。不要声称无法操作编辑器，也不要先让用户手动选中。' +
+        '用 get_status 查进度，已有建议就请用户核对，确认后才能写入。仅询问原因、定位或明确不要改时不调用修复工具。')
+      rules.push('修改指定位置或修复其他编号的报错时，只调用一次 paper_task。同一选段的多项要求合并到 instruction，保留用户原意，不要自己编写代码。' +
+        '“修复第二个错误”传 target="第二个编译报错", instruction="修复"。“第二个公式平方改成立方”传 target="第二个公式", instruction="平方改成立方"。' +
         '原选区传“选区”，目标段落传“包含关键词的段落”，若指定文件则保留文件名，例如“model.tex 的第二个公式”。用 get_status 查进度，cancel_rewrite 取消，等待试编译结果再报告。' +
         '仅当任务结果明确要求提供源码，或用户在光标处听写时，才用 propose_edit。')
       if (delegate) rules.push('仅对已共享选段的纯文字润色、翻译或精简可用 rewrite_selection 快速起草，这种建议不经过试编译。')
@@ -102,7 +106,8 @@
       enabled.push(shareParagraph, adjacent)
       rules.push('用户主动要求换段时，指定行用 share_paragraph，上一段或下一段用 share_adjacent_paragraph。' +
         '按名称用 locate_source，只共享唯一命中的选段。返回的选段可直接改写。不得自行浏览。')
-    } else rules.push('语音或界面选择其他位置后，请用户点共享再改。')
+    } else if (microphone) rules.push('本地试修无需共享。其他位置的改稿仅在工具要求共享时，请用户点共享后继续。')
+    else rules.push('语音或界面选择其他位置后，请用户点共享再改。')
     if (microphone && confirm && paragraphs) {
       enabled.unshift(plan)
       enabled.push(control)
@@ -183,6 +188,7 @@
             ['save','restore'].includes(action) !== !!title.trim()) return {error:'请核对版本操作和完整的版本名。'}
         return actions.version(action,title.trim())
       }
+      case 'fix_compile_error': return actions.task('编译报错','修复编译报错')
       case 'paper_task': {
         const {target,instruction} = args
         if (typeof target !== 'string' || !target.trim() || target.length > 120 || /[\x00-\x1f]/.test(target) ||

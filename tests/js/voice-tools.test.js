@@ -76,6 +76,34 @@ test('only native microphone sessions can request scoped actions with exact word
   assert.equal(direct('end_call',{phrase:'结束通话'}),'closed')
 })
 
+test('microphone repair starts one fixed diagnostic task without sharing or granting review', () => {
+  const name = 'fix_compile_error'
+  const events = []
+  const actions = {task:(...args) => events.push(args)}
+  assert.ok(dispatch(actions,name,{}).error)
+  for (const delegate of [true,false]) {
+    for (let bits = 0; bits < 8; bits++) {
+      const options = {microphone:!!(bits&1), confirm:!!(bits&2), paragraphs:!!(bits&4)}
+      const live = protocol(delegate,options)
+      const run = args => dispatch(actions,name,args,live.tools)
+      if (!options.microphone) {
+        assert.ok(run({}).error)
+        assert.ok(!live.instructions.includes(name))
+        continue
+      }
+      const spec = live.tools.find(t => t.name === name)
+      assert.deepEqual(spec.parameters, {type:'object',properties:{},required:[],additionalProperties:false})
+      assert.ok(live.instructions.includes(name))
+      assert.equal(live.tools.some(t => t.name === 'review_edit'),options.confirm)
+      assert.equal(live.tools.some(t => t.name === 'share_paragraph'),options.paragraphs)
+      for (const input of [null,undefined,[],'{}',{target:'选区'},{instruction:'改标题'},{confirm:true}])
+        assert.ok(run(input).error)
+      run({})
+      assert.deepEqual(events.splice(0),[['编译报错','修复编译报错']])
+    }
+  }
+})
+
 test('valid calls pass only explicit primitive arguments to each action', () => {
   const events = []
   const actions = new Proxy({}, {get:(_,key) => (...args) => events.push([key,...args])})

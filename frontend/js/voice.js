@@ -16,7 +16,7 @@
   function summary(issue) {
     if (!issue) return undefined
     return {category:agent.category(issue.message), hint:issue.hint,
-      ...(paragraphAccess ? {line:issue.line} : {}), action:'要修复请调用 paper_task，目标为编译报错。'}
+      ...(paragraphAccess ? {line:issue.line} : {}), action:'先核对当前任务。需要修复首个报错时调用 fix_compile_error。'}
   }
   function notifyMini(session, speechId, text) {
     // Only send fixed editor status, never draft text, log output or paths.
@@ -36,7 +36,11 @@
   const miniConfig = () => ({model:'MiniCPM-o-5.5',hasKey:!!(miniServer || miniKey)})
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
+  // A private repair is never a shared target, even after it passes a trial.
+  const currentRange = range => range?.localRepair
+    ? matches(range,cm,project,file,revision) : range === target && valid()
   const inProject = () => !panel.hidden && !!owner && owner === project
+  const canStart = () => valid() || (!target && !useDesktop && inProject() && !!file && !cm.getOption('readOnly'))
   const stale = {error:'请用户在 OpenCoconut 面板中重新指定选区或光标。'}
   const versionError = {error:'文件版本操作未完成，请按本机面板提示核对。'}
   const stateLabel = () => muted ? '已静音' : states[state] || '未连接'
@@ -126,7 +130,7 @@
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
     $('voiceStart').hidden = active
-    $('voiceStart').disabled = (!useDesktop && !config?.hasKey) || !valid() || (delegate.checked && !writer)
+    $('voiceStart').disabled = (!useDesktop && !config?.hasKey) || !canStart() || (delegate.checked && !writer)
     $('voiceStart').textContent = useDesktop ? '允许桌面调用' : '开始对话'
     $('voiceStop').textContent = useDesktop ? '断开' : '结束'
     if (useDesktop && codex) $('voiceStart').disabled = true
@@ -147,6 +151,9 @@
     $('voiceNotice').hidden = active
     $('voiceChoices').hidden = useDesktop
     $('voiceFind').hidden = useDesktop || !!codex || !!plan.state
+    $('voiceFix').hidden = !ready || !canFix() || !window.currentCompileIssues().length
+    if (!target) $('voiceRange').textContent = privateRepair()
+      ? '本机试修 · 不发送报错选段' : '尚未指定位置'
     paragraphs.disabled = !!codex
     if (codex) paragraphs.checked = false
     $('voicePrompt').hidden = !review || muted
@@ -522,7 +529,8 @@
     buildStatus.hidden = true
     unshare()
     clearPage()
-    if (!inProject() || (!target && !pending?.fileRestore)) return
+    $('voiceFix').hidden = true
+    if (!target && !pending?.fileRestore && !pending?.localRepair && !writing?.source.localRepair) return
     displayTarget(null)
     message('源码已变动，请重新指定选区或光标。')
   })
@@ -575,7 +583,7 @@
   $('voiceApply').onclick = () => applyProposal(false)
   function applyProposal(spoken) {
     if (pending?.fileRestore) return applyVersion(pending.fileRestore)
-    if (!pending || pending !== target || !valid() || !inProject()) {
+    if (!pending || !currentRange(pending) || !inProject()) {
       displayTarget(null)
       message('改稿位置已失效，请重新选择。')
       return stale
@@ -586,15 +594,16 @@
     if (plan.state && !token) return stale
     const start = cm.indexFromPos(from)
     const before = pending.text, fromCodex = pending.fromCodex, deleting = pending.deleting, checked = pending.checked
-    const reshare = pending.fromWriter || value !== pending.suggestion
+    const localRepair = pending.localRepair
+    const privateEdit = localRepair || pending.fromWriter || value !== pending.suggestion
     displayTarget(null)
-    replaceRange(start, from, to, value)
+    replaceRange(start, from, to, value, 'voice-edit', localRepair)
     if (fromCodex || useDesktop) history.clear()
-    else history.record({...documentKey(), start, before, after:value,privateEdit:reshare})
+    else history.record({...documentKey(), start, before, after:value,privateEdit})
     historyBaseline = call?.lastAudioId || 0
     recoveryControls()
     // Applying a private writer response or a manual change does not share it.
-    if (!reshare) {
+    if (!privateEdit) {
       try { displayTarget(capture(cm, project, file, revision)) } catch { displayTarget(null) }
     }
     if (spoken || deleting || checked || token) {
@@ -604,10 +613,12 @@
     }
     message(target ? '已应用，可撤销。' : '已应用。继续改稿前，请重新指定选区。')
   }
-  function replaceRange(start, from, to, value, origin = 'voice-edit') {
+  function replaceRange(start, from, to, value, origin, collapse) {
     cm.operation(() => {
       cm.replaceRange(value, from, to, origin)
-      cm.setSelection(cm.posFromIndex(start), cm.posFromIndex(start + value.length))
+      const end = cm.posFromIndex(start + value.length)
+      if (collapse) cm.setCursor(end)
+      else cm.setSelection(cm.posFromIndex(start), end)
     })
     cm.scrollIntoView(from, 48)
   }
@@ -634,7 +645,9 @@
     const {start,end,replacement:value} = edit
     const sameRange = valid() && cm.indexFromPos(target.from) === start && cm.indexFromPos(target.to) === end
     displayTarget(null)
-    replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value,'voice-'+direction)
+    replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value,'voice-'+direction,edit.privateEdit)
+    // Undo may deliberately restore a broken revision. Leave redo available.
+    autoChecked = revision
     history.commit(direction)
     historyBaseline = call?.lastAudioId || 0
     // Only restore a range already shared during this call.
@@ -692,7 +705,7 @@
   }
   function reviewEdit(id, apply) {
     if (!review || review.id !== id || review.session !== call ||
-        review.baseline >= lastCommand || !pending || (!pending.fileRestore && (pending !== target || !valid())) ||
+        review.baseline >= lastCommand || !pending || (!pending.fileRestore && !currentRange(pending)) ||
         pending.fromCodex || replacement.value !== pending.suggestion || proposal.hidden)
       return {error:'未修改。请用户核对当前建议后重新说一次口令，或使用面板按钮。'}
     return apply ? applyProposal(true) : discardProposal()
@@ -792,6 +805,8 @@
       const known = matches(previous,cm,project,file,revision) &&
         cm.indexFromPos(previous.from) === hit.start && cm.indexFromPos(previous.to) === hit.end
       if (call && !(spoken && paragraphAccess) && !known) {
+        if (spoken && !remove && hit.analysis?.replacement)
+          return {status:'已在本机定位，未共享源码。若用户要求修复，可调用修复工具，无需手动选区。',requestShare:true}
         const hint = '已在本机选中，尚未共享。请点“共享当前选区或光标”后继续。'
         return remove ? {error:hint} : {status:hint,requestShare:true}
       }
@@ -846,10 +861,64 @@
     return result
   }
 
+  // Diagnostics can arrive before the microphone connects or after a build.
+  // Neither path needs a tool call, a transcript, or permission to send text.
+  let autoChecked = -1
+  function privateRepair() {
+    if (writing?.source.localRepair) return writing.source
+    return pending?.localRepair ? pending : null
+  }
+  function canFix() {
+    return call?.ready && inProject() && !useDesktop && !muted && !codex &&
+      !writing && !pending && !plan.state && !cm.getOption('readOnly') &&
+      !document.querySelector('dialog[open]')
+  }
+  function localRepair(issue, automatic = false) {
+    if (!canFix() || issue.name !== file || !/\.(?:tex|ltx)$/i.test(file)) return
+    const issueNumber = window.currentCompileIssues().findIndex(item =>
+      item.name === file && item.line === issue.line && item.message === issue.message) + 1
+    if (!issueNumber) return
+    const analysis = window.VoiceRepair.inspect(cm.getValue(),issue)
+    if (!analysis?.replacement) return
+    const {start,end} = analysis
+    if (automatic && target?.text &&
+        (!valid() || cm.indexFromPos(target.from) !== start || cm.indexFromPos(target.to) !== end)) return
+    const from = cm.posFromIndex(start), to = cm.posFromIndex(end)
+    const selected = {...documentKey(),version:revision,from,to,text:cm.getRange(from,to),
+      localRepair:true,automatic,analysis,issueNumber,issue:summary(issue)}
+    autoChecked = revision
+    source.reset()
+    displayTarget(null)
+    return startCheck('本机试修 · '+analysis.reason,analysis.replacement,selected)
+  }
+  window.onVoiceBuild = () => {
+    if (!call?.ready || useDesktop || !inProject()) return
+    controls()
+    if (!$('voiceAutoRepair').checked || autoChecked === revision || !canFix() ||
+        locating || followUp || !$('voiceMatches').hidden) return
+    const issue = window.currentCompileIssues()[0]
+    if (issue && issue.name === file) localRepair(issue,true)
+  }
+  $('voiceFix').onclick = async () => {
+    const issue = window.currentCompileIssues()[0]
+    if (!issue || !canFix() || locating) return
+    const session = call, epoch = taskEpoch, version = revision
+    // load() temporarily locks CodeMirror while switching files. Recheck
+    // editability once the guarded load completes.
+    const live = () => session === call && epoch === taskEpoch && version === revision &&
+      session.ready && !muted && inProject() && !plan.state
+    if (issue.name !== file) {
+      const found = await source.run('编译报错',false,false,live,issue)
+      if (!live() || !canFix()) return
+      if (found.error) return message(found.error)
+    }
+    if (!localRepair(issue)) message('本机无法确定修法。可核对报错行后共享选段，请助手分析。')
+  }
+
   async function checkCandidate(job) {
     const selected = job.source, controller = job.controller
     const active = () => writing === job && !controller.signal.aborted && job.session === call &&
-      !muted && inProject() && selected === target && valid()
+      !muted && inProject() && currentRange(selected)
     const step = text => {
       if (!active()) return
       taskStatus = text
@@ -881,18 +950,22 @@
         ask:job.writer ? prompt => api('ai',{prompt,revision:job.writer.revision},null,controller.signal) : null
       })
       if (!active()) return
-      const result = actions.propose(candidate,job.id)
+      const result = actions.propose(candidate,job.id,false,selected)
       if (result.error) throw Error(result.error)
       pending.checked = true
       pending.fromWriter = !job.initial || attempts > 1
       plan.verified(job.plan)
       taskStatus = '副本试编译通过，等待确认'
       const position = plan.status()
-      $('voiceReviewLabel').textContent = (position ? '第 '+position.step+' / '+position.total+' 步' : '核对修改') + ' · 试编译通过'
+      $('voiceReviewLabel').textContent = (position ? '第 '+position.step+' / '+position.total+' 步' :
+        selected.localRepair ? '本机修复' : '核对修改') + ' · 试编译通过'
       const reason = selected.analysis?.replacement === candidate ? selected.analysis.reason : ''
       progress([file+' · 第 '+(selected.from.line+1)+' 行',reason,
         (attempts > 1 ? '已根据报错修正一次。' : '') + taskStatus].filter(Boolean).join('\n'))
-      notifyMini(job.session,job.speechId,taskStatus+(review ? '，建议编号 '+review.id : '，请用户点确认应用'))
+      // An automatic trial may span several turns. Announce the current
+      // review id without treating any of those turns as its confirmation.
+      const turn = selected.automatic ? job.session.lastAudioId : job.speechId
+      notifyMini(job.session,turn,taskStatus+(review ? '，建议编号 '+review.id : '，请用户点确认应用'))
     } catch (error) {
       if (writing !== job) return
       cancelWriting()
@@ -909,15 +982,26 @@
   }
 
   async function paperTask(destination, instruction) {
+    const intent = agent.intent(instruction)
+    const requested = agent.issueNumber(instruction)
+    if (requested && (intent === 'repair' && selectionName.test(destination) ||
+        agent.issueNumber(destination) && !/第|[1-4]|\b(?:first|second|third|fourth)\b/i.test(destination)))
+      destination = '第'+requested+'个编译报错'
+    const repair = intent === 'repair' && agent.issueNumber(destination)
+    // The model can request the same repair while a local trial is underway.
+    const local = privateRepair()
+    if (local && repair && currentRange(local) && local.issueNumber === repair)
+      return {status:taskStatus || '请在面板核对当前修复建议。',proposal_id:review?.id}
     if (codex || pending || writing) return {error:'请先处理当前建议、取消后台任务或断开 Codex。'}
     const same = selectionName.test(destination)
-    const intent = agent.intent(instruction)
     if (intent === 'delete') return same ? deleteTarget() : locate(destination,true)
-    const requested = agent.issueNumber(instruction)
-    if (requested && agent.issueNumber(destination) && !/第|[1-4]/.test(destination))
-      destination = '第'+requested+'个编译报错'
     if (!same) {
       const found = await locate(destination,false,true)
+      if (found.requestShare && repair) {
+        const issue = window.currentCompileIssues()[repair-1]
+        const result = issue && localRepair(issue)
+        if (result) return result
+      }
       if (found.candidates && intent !== 'inspect' && paragraphAccess) {
         followUp = {instruction,session:call,version:revision,epoch:taskEpoch}
         return {...found,status:found.status+' 选定后将继续这次改稿，请勿重复提交。'}
@@ -940,10 +1024,11 @@
     return startCheck(instruction,initial)
   }
 
-  function startCheck(instruction,initial) {
-    if (muted || !call?.ready || writing || pending || !valid()) return stale
-    const job = writing = {checked:true, source:target, session:call, speechId:call.lastAudioId, plan:plan.checking(),
-      writer, instruction, initial, retry:!!writer && $('voiceRetry').checked,
+  function startCheck(instruction,initial,selected = target) {
+    if (muted || !call?.ready || writing || pending || !currentRange(selected)) return stale
+    const service = selected.localRepair ? null : writer
+    const job = writing = {checked:true, source:selected, session:call, speechId:call.lastAudioId, plan:plan.checking(),
+      writer:service, instruction, initial, retry:!!service && $('voiceRetry').checked,
       id:handsFree ? ++serial : undefined, controller:new AbortController()}
     $('voiceWriting').hidden = false
     $('voiceTask').textContent = instruction
@@ -975,20 +1060,22 @@
       return {status:'后台改稿已启动，可以继续对话。建议显示后须用户确认。', proposal_id:writing.id}
     },
     cancelRewrite() {
-      const status = cancelWriting() ? '已取消后台改稿。' : '当前没有后台任务。'
+      if (!cancelWriting()) return {status:pending ? '建议已显示，等待用户核对。' : '当前没有后台任务。'}
+      const status = '已取消后台改稿。'
       message(status)
       return {status}
     },
     read() {
+      if (privateRepair()) return {error:'报错已由编辑器本机处理，无需共享或重新选中。请用 get_status 核对进度。'}
       if (!valid()) return stale
       return {text:target.text, mode:target.text ? 'replace' : 'insert'}
     },
-    propose(text, id, deleting = false) {
+    propose(text, id, deleting = false, selected = target) {
       if (pending?.fromCodex) return {error:'请先在编辑器中处理 Codex 的修改建议。'}
-      if (!valid()) return stale
-      if (text === target.text) return {error:'与选区相同，没有改动。'}
-      if (!target.text && /\.(tex|ltx)$/i.test(file) &&
-          window.VoiceLocate.misplacedInsertion(cm.getValue(),cm.indexFromPos(target.from),text)) {
+      if (!currentRange(selected)) return stale
+      if (text === selected.text) return {error:'与选区相同，没有改动。'}
+      if (!selected.text && /\.(tex|ltx)$/i.test(file) &&
+          window.VoiceLocate.misplacedInsertion(cm.getValue(),cm.indexFromPos(selected.from),text)) {
         const error = '光标位于文档头部，不能在这里插入正文。请先定位标题、章节或原文关键词。'
         message(error)
         return {error}
@@ -998,7 +1085,7 @@
       cancelWriting()
       if (codex) codex.context = null
       source.reset()
-      pending = target
+      pending = selected
       pending.checked = false
       pending.fromCodex = false
       pending.fromWriter = false
@@ -1114,15 +1201,17 @@
   }
   $('codexShowVoice').onclick = () => codexView(false)
 
-  function interrupted() {
+  function interrupted(reason) {
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
     // after the user changed direction. Keep already visible diffs for review.
     if (['locating','checking','building','draft'].includes(plan.state)) plan.pause()
-    cancelWriting()
+    // A diagnostic started by the editor belongs to no model turn. Keep it
+    // when the model yields the floor. An explicit interruption still stops it.
+    if (reason !== 'listen' || !writing?.source.automatic) cancelWriting()
     source.cancel()
     taskEpoch++
     locating = null
-    if (!pending) progress()
+    if (!pending && !writing) progress()
     if (codex) {
       codex.turn++
       codex.context = null
@@ -1197,7 +1286,7 @@
   }
 
   $('voiceStart').onclick = () => {
-    if (!inProject() || call || $('voiceStart').disabled || !valid()) return
+    if (!inProject() || call || $('voiceStart').disabled || !canStart()) return
     message('')
     $('voiceReply').textContent = ''
     $('voiceReply').hidden = true
@@ -1205,13 +1294,15 @@
     handsFree = !useDesktop && $('voiceConfirm').checked
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
     versionTurn = lastCommand = historyBaseline = 0
+    autoChecked = -1
     history.clear()
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
       microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess
     })
     const connectionLabel = $('voiceConnected').textContent
-    const modes = [handsFree && '语音确认', paragraphAccess && '可定位并共享项目选段',
+    const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
+      paragraphAccess && '可定位并共享项目选段',
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
@@ -1227,6 +1318,7 @@
         const live = state && state !== 'connecting' && next !== 'connecting'
         state = next
         if (live) $('voiceStatus').textContent = stateLabel()
+        else if (session.ready && !useDesktop) window.onVoiceBuild()
         else controls()
       },
       onInterrupt:interrupted,
@@ -1256,8 +1348,9 @@
         }
         // Spend at most one sensitive command per utterance, including
         // rejected attempts. The provider cannot retry with different words.
-        const sensitive = ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
-          'locate_source','propose_delete','history_edit','file_version','paper_task','paper_plan','plan_control'].includes(name)
+        const sensitive = (name === 'cancel_rewrite' && writing?.source.localRepair) ||
+          ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
+          'locate_source','propose_delete','history_edit','file_version','paper_task','fix_compile_error','paper_plan','plan_control'].includes(name)
         if (sensitive && !takeSpeech(meta)) {
           const error = '未执行，请等提示出现后，单独再说一次指令。'
           message(error)
@@ -1280,7 +1373,7 @@
         // loading, or after a failed lookup. Never offer it for confirmation.
         if (versionTurn && versionTurn === session.lastAudioId && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'本轮只操作文件版本，请另说一次改稿指令。'}
-        if ((writing?.checked || pending?.checked || pending?.fileRestore) && ['propose_edit','rewrite_selection'].includes(name))
+        if ((writing?.checked || pending?.checked || pending?.fileRestore || pending?.localRepair) && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
           propose:text => !useDesktop && valid() && target.preflight && !pending
@@ -1308,7 +1401,7 @@
           },
           review:reviewEdit, shareParagraph, endCall:() => session.stop()
         }, name, args, tools)
-        if (['locate_source','paper_task','propose_delete','paper_plan','plan_control'].includes(name) && result?.then) {
+        if (['locate_source','paper_task','fix_compile_error','propose_delete','paper_plan','plan_control'].includes(name) && result?.then) {
           const scope = locating = {done:result, epoch:taskEpoch, speech:session.lastAudioId}
           const clear = () => { if (locating === scope) locating = null }
           result.then(clear,clear)
@@ -1336,7 +1429,7 @@
         clearPage()
         unshare()
         resetWriter()
-        if (pending?.fileRestore) clearProposal()
+        if (pending?.fileRestore || pending?.localRepair) clearProposal()
         review = null
         handsFree = paragraphAccess = paragraphs.checked = false
         buildStatus.hidden = true

@@ -247,7 +247,7 @@
           // "listen" yields to the user. A normal turn end lets queued audio
           // finish playing. slot_eos and tts_pad are not turn boundaries.
           if (e.reason === 'listen' || e.reason === 'turn_eos') {
-            if (e.reason === 'listen' && this.inReply) this.invalidateTurn()
+            if (e.reason === 'listen' && this.inReply) this.invalidateTurn('listen')
             if (!this.skipping && e.reason === 'turn_eos' && typeof e.full_text === 'string' && e.full_text)
               this.options.onTranscript(e.full_text.slice(0,6000))
             this.transcript = ''
@@ -342,14 +342,14 @@
       }
       this.audio?.mute(this.muted)
     }
-    invalidateTurn() {
+    invalidateTurn(reason) {
       this.turn++
       for (const [id,status] of this.calls)
         if (status === 'collecting' || status === 'running') this.mark(id,'aborted')
       this.inReply = this.thinking = false
       this.transcript = ''
       this.audio.interrupt()
-      this.options.onInterrupt?.()
+      this.options.onInterrupt?.(reason)
       this.state()
     }
     interrupt() {
