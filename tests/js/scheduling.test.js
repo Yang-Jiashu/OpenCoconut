@@ -459,8 +459,20 @@ test('undo and redo request replay promptly, while the auto toggle still wins', 
   assert.equal(e.builds.length, 2)
 })
 
+test('manual check of an already compiled revision validates the full build without a parallel proof', async () => {
+  const e = editor()
+  e.preview.numPages = 40
+  e.run('compiled = revision')
+  e.enter()
+  await e.tick()
+  assert.equal(e.builds.length,1)
+  assert.equal(e.proofs.length,0)
+  e.builds[0].finish('verified')
+  await e.tick()
+})
+
 test('confirmed edits save and compile promptly even in a long paper with an active instant preview', async () => {
-  for (const origin of ['ai', 'voice-edit', 'paste', 'citation', 'figure', 'replaceAll']) {
+  for (const origin of ['ai', 'voice-edit', 'paste', 'citation', 'figure', 'replaceAll','replace','format','comment']) {
     const e = editor()
     e.preview.numPages = 45
     e.preview.instant = {change(){ e.ui.instant.hidden = false }, clear(){}}

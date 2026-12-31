@@ -25,7 +25,8 @@ const SAVE_DELAY = 120, SAVE_LIMIT = 1200
 // still wait for a typing pause before starting TeX.
 const origins = new Map([['voice-edit','voice'],['voice-undo','voiceUndo'],['voice-redo','voiceRedo'],['ai','ai']])
 let saveOrigin = 'manual', compiledBase = false
-const committedEdits = new Set(['undo', 'redo', ...origins.keys(), 'paste', 'citation', 'figure', 'replaceAll'])
+const committedEdits = new Set(['undo', 'redo', ...origins.keys(), 'paste', 'citation', 'figure',
+  'replace','replaceAll','format','comment'])
 let autoDelay = 200, lastInput = -Infinity, unsavedSince = null, loadId = 0
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
 
@@ -224,7 +225,7 @@ async function runBuild(job, resume, refresh) {
     const opts = {client, resume, strict:!!project.strict}
     if (job.force) opts.force = true
     else if (file === project.main && Number.isInteger(editLine)) opts.editLine = editLine
-    if (!job.force && !refresh) requestProof(job, current)
+    if (!job.force && !refresh && compiled !== job.version) requestProof(job, current)
     const blob = await api('build', opts, null, job.controller.signal)
     if (!current() || pending?.force) return
     const elapsed = Math.round(performance.now() - start)
@@ -285,8 +286,13 @@ async function load(next, name, voiceGuard) {
   $('files').disabled = $('openFile').disabled = true
   try {
     await save()
+    const savedRevision = revision
     const content = await api('read', {id: next.id, file: name})
     if (ticket !== loadId || origin !== project || (locating && !voiceGuard())) return
+    // Read-only blocks keystrokes, but a pending callback can still change
+    // CodeMirror. Keep the current buffer and its history together.
+    if (dirty || revision !== savedRevision)
+      throw Error('读取期间内容有变化，已保留当前编辑，请重新打开。')
     const switched = project !== next
     if (switched) {
       noteChange()
@@ -302,9 +308,11 @@ async function load(next, name, voiceGuard) {
       $('files').replaceChildren(...next.files.map(f => new Option(f, f)))
       $('project').textContent = next.title + ' / ' + next.main
     }
-    if (!switched && file) {
+    if (!switched && file && next.files.includes(file)) {
       next.positions ||= new Map()
+      next.positions.delete(file)
       next.positions.set(file, {cursor:cm.getCursor(), scroll:cm.getScrollInfo().top})
+      if (name !== file) window.editorFiles?.remember(next,file,old)
     }
     project = next
     preview.instant?.clear()
@@ -314,6 +322,7 @@ async function load(next, name, voiceGuard) {
     editLine = undefined
     cm.setValue(old)
     cm.clearHistory()
+    window.editorFiles?.restore(next,name,content)
     const pos = next.positions?.get(name)
     if (pos) {
       cm.setCursor(pos.cursor)
@@ -328,7 +337,11 @@ async function load(next, name, voiceGuard) {
       profileNotes()
       build({resume:true})
     }
-    window.refreshTree?.()
+    // The open response already contains the inventory used to populate
+    // the file selector. Consume it once. Later refreshes read the disk.
+    const listing = next.listing
+    delete next.listing
+    window.refreshTree?.(listing)
   } finally {
     if (ticket === loadId) {
       cm.setOption('readOnly', false)
@@ -409,6 +422,7 @@ async function refreshFiles(changed = false) {
   const listing = await api('tree')
   if (current !== project) return
   project.files = listing.editable
+  window.editorFiles?.prune(current)
   $('files').replaceChildren(...project.files.map(f => new Option(f, f)))
   $('files').value = file
   await window.refreshTree?.(listing)

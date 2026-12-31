@@ -16,6 +16,24 @@ class WorkspaceTests(unittest.TestCase):
         self.main = Path(tmp.name).resolve()/'main.tex'
         self.main.write_text('hello')
 
+    def test_inventory_keeps_assets_and_skips_hidden_links_and_oversized_sources(self):
+        folder = self.main.parent / 'figures'
+        folder.mkdir()
+        (folder / 'plot.pdf').touch()
+        (folder / 'legend.TEX').touch()
+        (folder / '.private.tex').touch()
+        with (folder / 'long.tex').open('wb') as out:
+            out.truncate(workspace.MAX_TEXT + 1)
+        try:
+            (folder / 'alias.tex').symlink_to(self.main)
+            (folder / 'recursive').symlink_to(self.main.parent, target_is_directory=True)
+        except OSError:
+            if os.name != 'nt':
+                raise
+        self.assertEqual(tree(self.main), dict(
+            files=['figures/legend.TEX', 'figures/long.tex', 'figures/plot.pdf', 'main.tex'],
+            dirs=['figures'], editable=['figures/legend.TEX', 'main.tex'], trash=[]))
+
     def test_lifecycle(self):
         manage(self.main, dict(action='create', path='chapters/a.tex'))
         upload(self.main, 'chapters/font.ttf', io.BytesIO(b'font'), 4)

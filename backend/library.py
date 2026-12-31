@@ -43,14 +43,17 @@ def _valid(main):
 
 
 def _record(entries, main, root, opened):
-    path = str(main)
     for key, entry in entries.items():
         if Path(entry['path']) == main:
             if opened:
                 entry['opened'] = opened
             return key
+    return _insert(entries, main, root, opened)
+
+
+def _insert(entries, main, root, opened):
     key = secrets.token_hex(16)
-    entries[key] = dict(path=path, root=str(root), title=root.name, opened=opened,
+    entries[key] = dict(path=str(main), root=str(root), title=root.name, opened=opened,
                         pinned=False, archived=False)
     return key
 
@@ -134,18 +137,20 @@ def _summary(key, entry):
                 modified=modified // 1_000_000, missing=not valid)
 
 
-def _files(root):
+def _files(root, *, tex_only=False):
     for folder, dirs, names in os.walk(root):
         folder = Path(folder)
         dirs[:] = [d for d in dirs if not package._hidden(d) and not workspace.is_link(folder/d)]
         for name in names:
+            if tex_only and not name.lower().endswith('.tex'):
+                continue
             path = folder/name
             if not package._hidden(name) and not path.is_symlink() and path.is_file():
                 yield path
 
 
 def _detect(root):
-    files = [p for p in _files(root) if p.suffix.lower() == '.tex']
+    files = list(_files(root, tex_only=True))
     if not files:
         raise ValueError('项目中没有找到 .tex 文件')
     return package._main_file(files)
@@ -155,6 +160,7 @@ def list_projects():
     """Only walk new directories. A known entry keeps its metadata if temporarily offline."""
     with _catalogue() as entries:
         known = {Path(e['root']) for e in entries.values()}
+        indexed = None
         for home in paths.project_dirs():
             if not home.is_dir() or workspace.is_link(home):
                 continue
@@ -163,9 +169,16 @@ def list_projects():
                         or workspace.is_link(root) or not root.is_dir()):
                     continue
                 try:
-                    _record(entries, _detect(root), root, 0)
+                    main = _detect(root)
                 except (ValueError, OSError):
                     continue
+                # A file chosen manually can already be registered under a
+                # nested root. Index once per discovery pass, never per folder.
+                if indexed is None:
+                    indexed = {Path(e['path']) for e in entries.values()}
+                if main not in indexed:
+                    _insert(entries, main, root, 0)
+                    indexed.add(main)
         result = [_summary(key, value) for key, value in entries.items()]
     return sorted(result, key=lambda p: (p['archived'], not p['pinned'], -p['opened'], -p['modified']))
 

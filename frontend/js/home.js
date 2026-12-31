@@ -56,9 +56,15 @@
     $('homeNotice').classList.toggle('success',success)
     $('homeNotice').hidden = !text
   }
-  const formatDate = ms => ms ? new Date(ms).toLocaleString('zh-CN',{
+  const dateFormat = new Intl.DateTimeFormat('zh-CN',{
     year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false
-  }) : '尚未打开'
+  })
+  const formatDate = ms => ms ? dateFormat.format(ms) : '尚未打开'
+  const titlesOrder = new Intl.Collator('zh-CN')
+  const projectSearch = $('searchProject'), projectRows = $('projectRows')
+  const searchText = entry => (entry.title+' '+entry.main).normalize('NFKC').toLowerCase()
+  const pageSize = 24
+  let page = 0
   function closeMenu() {
     if (menu) { menu.hidden = true; menu = null }
   }
@@ -70,6 +76,7 @@
   async function update(entry, changes) {
     const result = await api('update',{key:entry.id, changes})
     Object.assign(entry,result)
+    entry.searchText = searchText(entry)
     drawProjects()
     if ('archived' in changes) notice(changes.archived ? '已移至「已归档」，本地文件保留。' : '项目已恢复到「全部」。',true)
   }
@@ -107,27 +114,52 @@
     item.append(open,when,pin,more)
     return item
   }
+  function changePage(index, last = false) {
+    page = index
+    drawProjects()
+    $('projectArea').scrollIntoView({block:'start'})
+    const rows = projectRows.querySelectorAll('.projectOpen:enabled')
+    const focus = last ? rows[rows.length-1] : rows[0]
+    ;(focus || projectSearch).focus()
+  }
+  function pages(total, offset) {
+    const pager = el('div','projectPager')
+    const previous = button('上一页',()=>changePage(page-1))
+    const next = button('下一页',()=>changePage(page+1))
+    previous.disabled = !page
+    next.disabled = offset+pageSize >= total
+    const range = (offset+1)+'–'+Math.min(total,offset+pageSize)+' / '+total+' 个项目'
+    pager.append(el('small','',range),el('i'),previous,next)
+    return pager
+  }
   function drawProjects() {
     closeMenu()
-    const q = $('searchProject').value.toLowerCase().trim()
+    const q = projectSearch.value.normalize('NFKC').toLowerCase().trim()
     const sort = $('sortProject').value
     const shown = entries.filter(p => p.archived === (filter === 'archived') &&
-      (filter !== 'pinned' || p.pinned) && (p.title + ' ' + p.main).toLowerCase().includes(q))
-    shown.sort((a,b) => b.pinned - a.pinned || (sort === 'title' ? a.title.localeCompare(b.title,'zh-CN') :
+      (filter !== 'pinned' || p.pinned) && (!q || p.searchText.includes(q)))
+    shown.sort((a,b) => b.pinned - a.pinned || (sort === 'title' ? titlesOrder.compare(a.title,b.title) :
       b[sort] - a[sort] || b.modified - a.modified))
     if (tab === 'projects') $('subtitle').textContent =
       entries.filter(p => !p.archived).length + ' 个项目 · 保存在本机'
     const head = el('div','projectRow projectHead')
     head.append(el('span','','项目名称'), el('span','',sort === 'modified' ? '最近修改' : '最近打开'))
-    const container = $('projectRows')
+    // Filter and sort the full catalogue, but only build the visible page's
+    // buttons, dates and menus. Clamp after archiving the last row on a page.
+    page = Math.max(0,Math.min(page,Math.ceil(shown.length/pageSize)-1))
+    const offset = page*pageSize
     if (!shown.length) {
-      container.replaceChildren(el('div','emptyRow',q ? '没有匹配的项目' : filter === 'all'
+      projectRows.replaceChildren(el('div','emptyRow',q ? '没有匹配的项目' : filter === 'all'
         ? '拖入 ZIP、.tar.gz、.tgz、文件夹或 .tex 文件，也可以点击「新建项目」开始写作。'
         : filter === 'archived' ? '暂无归档项目' : '点击项目右侧的图钉，即可将常用论文置顶。'))
-    } else container.replaceChildren(head,...shown.map(row))
+    } else {
+      projectRows.replaceChildren(head,...shown.slice(offset,offset+pageSize).map(row))
+      if (shown.length > pageSize) projectRows.append(pages(shown.length,offset))
+    }
   }
   async function fetchProjects() {
     entries = await api('projects')
+    for (const entry of entries) entry.searchText = searchText(entry)
     drawProjects()
   }
   function nameProject(slug = 'blank', entry = null) {
@@ -324,6 +356,7 @@
       noteChange()
       if (busy) busy.controller.abort()
       busy = false
+      window.editorFiles?.clear(project)
       project = null
       preview.clear()
       cm.setValue('')
@@ -333,7 +366,8 @@
       $('download').removeAttribute('href')
     }
     view(false)
-    $('searchProject').value = ''
+    projectSearch.value = ''
+    page = 0
     filter = 'all'
     for (const btn of $('filters').children) btn.setAttribute('aria-pressed',btn.dataset.filter === filter)
     document.title = 'OpenCoconut'
@@ -345,11 +379,45 @@
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close())
   document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{
     filter=b.dataset.filter
+    page=0
     for (const btn of $('filters').children) btn.setAttribute('aria-pressed',btn===b)
     notice()
     drawProjects()
   })
-  $('searchProject').oninput = $('sortProject').onchange = drawProjects
+  projectSearch.oninput = $('sortProject').onchange = () => {
+    page = 0
+    drawProjects()
+  }
+  projectSearch.placeholder = '搜索项目或主文件　/'
+  projectSearch.title = '按 / 搜索项目，↑ ↓ 选择，回车打开'
+  projectSearch.setAttribute('aria-keyshortcuts','/')
+  document.addEventListener('keydown', e => {
+    if (project || tab !== 'projects' || e.isComposing || e.keyCode === 229 ||
+        e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return
+    if (e.key === '/' && !e.target.closest('input,textarea,select,[contenteditable]')) {
+      e.preventDefault()
+      closeMenu()
+      projectSearch.focus()
+      projectSearch.select()
+      return
+    }
+    if (e.target === projectSearch && e.key === 'Enter') {
+      e.preventDefault()
+      if (!e.repeat) projectRows.querySelector('.projectOpen:enabled')?.click()
+      return
+    }
+    if (!['ArrowUp','ArrowDown'].includes(e.key) ||
+        e.target !== projectSearch && !e.target.matches('.projectOpen')) return
+    e.preventDefault()
+    const rows = Array.from(projectRows.querySelectorAll('.projectOpen:enabled'))
+    const index = rows.indexOf(e.target)
+    const next = index + (e.key === 'ArrowDown' ? 1 : -1)
+    if (rows[next]) rows[next].focus()
+    else if (index >= 0 && next < 0 && page) changePage(page-1,true)
+    else if (index >= 0 && next === rows.length && projectRows.querySelector('.projectPager button:last-child:enabled'))
+      changePage(page+1)
+    else if (next < 0) projectSearch.focus()
+  })
   $('brand').onclick = home
   $('newProject').onclick = () => nameProject()
   $('reloadCatalog').onclick = () => fetchResources().then(()=>notice('已重新读取本地资源。',true)).catch(e=>notice(e.message))

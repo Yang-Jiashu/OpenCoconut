@@ -75,8 +75,9 @@
         while (size > maxChars || files.size > maxFiles) drop(files.keys().next().value)
         return entry
       }
-      // Only a parser can nominate reachable, literal includes. Never fetch
-      // the project's file list speculatively or overwrite an unsaved buffer.
+      // Only stage explicit scan targets: literal includes for the reader,
+      // or the bounded file scope already chosen by the local locator.
+      // Never speculate outside that scope or overwrite an unsaved buffer.
       // Stage cold reads in this query only. The normal version check still
       // runs for every consumed entry before any evidence can be published.
       let budget = maxFiles

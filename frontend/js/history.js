@@ -331,6 +331,7 @@
         if (!valid()) return
         // Reload even when only an included source or an image was changed.
         window.closeVoice?.()
+        window.editorFiles?.clear(project)
         await refreshFiles()
         if (!valid()) return
         const name = project.files.includes(file) ? file : project.main

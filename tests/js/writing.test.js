@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const {scanner, analyze, resolve, summary, otherFiles} = require('../../frontend/js/writing.js')
+const {scanner, analyze, scanCache, resolve, summary, otherFiles} = require('../../frontend/js/writing.js')
 const scan = text => {
   const state = scanner()
   const lines = text.split('\n')
@@ -82,4 +82,53 @@ test('aborted scans and missing files cannot publish stale results', async () =>
   assert.equal(scan('{\n' + 'x'.repeat(65537)).limited, true)
   assert.equal(scan('{\n' + 'x'.repeat(65537)).issues.length, 0)
   assert.ok(scan('}'.repeat(200)).issues.length <= 50)
+})
+
+test('editing late in a long source reuses earlier structure and matches a complete scan', async () => {
+  const cache = scanCache(), signal = new AbortController().signal
+  const lines = Array.from({length:4096},(_,i)=>'Text '+i+' 试验。')
+  lines[1] = '\\begin{document}'
+  lines[8] = '\\input{intro}\\label{sec:early}'
+  lines[120] = '\\begin{verbatim}'
+  lines[233] = '\\end{verbatim}'
+  lines[3700] = '\\begin{align}'
+  lines[3810] = '\\end{align}'
+  lines[3900] = '\\textit{open $'
+  lines[4095] = '\\end{document}'
+  let read
+  async function compare() {
+    read = 0
+    const result = await analyze(n=>{ read++; return lines[n] },lines.length,signal,cache)
+    assert.deepEqual(result,scan(lines.join('\n')))
+    return result
+  }
+  assert.ok((await compare()).issues.length)
+  cache.invalidate(4077)
+  lines[4077] = 'x$} \\label{sec:late}'
+  assert.deepEqual((await compare()).issues,[])
+  assert.ok(read < 250,read)
+  cache.invalidate(225)
+  lines.splice(225,12,'\\end{verbatim}','\\section{New}')
+  await compare()
+  cache.invalidate(0)
+  lines.splice(0,lines.length,'\\section{Other}','Another paper.')
+  assert.deepEqual((await compare()).labels,[])
+})
+
+test('stats batch reachable children, prefer unsaved text and fall back for skipped files',async()=>{
+  const files = Array.from({length:40},(_,i)=>'chapter'+i+'.tex')
+  const owner = {main:'main.tex',files:['main.tex','orphan.tex',...files]}
+  const reads = [], batches = []
+  const main = scan(files.map(f=>'\\input{'+f+'}').join('\n'))
+  const {analyses} = await otherFiles(owner,owner.main,main,async name=>{
+    reads.push(name)
+    return 'One more chapter'
+  },new AbortController().signal,{reachableOnly:true,batch:async paths=>{
+    batches.push(paths)
+    return {entries:Object.fromEntries(paths.filter(p=>p !== 'chapter7.tex').map(p=>[p,{text:'Hello'}]))}
+  }})
+  assert.deepEqual(batches.map(g=>g.length),[32,8])
+  assert.deepEqual(reads,['chapter7.tex'])
+  assert.equal(analyses.size,40)
+  assert.equal(analyses.get('chapter7.tex').total,3)
 })

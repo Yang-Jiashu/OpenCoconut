@@ -87,10 +87,11 @@ Later edits to this document without BibTeX can reuse a longer source prefix. Th
 
 Automatic timing starts at a simulated voice edit and includes the save and scheduling delay. No model is called. Manual timing starts at the build click. Both timers stop after the first page of the new full PDF paints. The script then checks the revision text. There is no added pause except where shown. Imports, first builds and pre-edit pauses are excluded. Individual runs vary. One consecutive manual build of the 26-page report still took 1,720 ms after optimization.
 
-With Playwright and Chromium installed, run the following against a trusted archive. Replace the phrase after `--before` with unique first-page prose in the main source. The tool uses a temporary copy. Omit `--auto` for manual builds or use `--pause-ms 1200` to pause for 1.2 seconds before each edit.
+Install Playwright and Chromium. The tool uses a temporary copy. Use `--auto` to simulate applying a voice suggestion or `--replace-one` to time a single Replace click. Both wait for the target page of the updated full PDF to paint. Omit both for manual builds. For a trusted archive, set `--before` to unique first-page prose in the main source.
 
 ```sh
 python3 tools/benchmark_ui.py --auto
+python3 tools/benchmark_ui.py --replace-one --body-page 3
 python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present the newest" --auto --pause-ms 0
 ```
 
@@ -197,8 +198,10 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and project archive upl
 
 ## Editing
 
+- Press `/` on the home page to search projects. Use ↑ and ↓ across pages and Enter to open. In the editor, `Cmd / Ctrl + P` shows recent files. Type a name or path to filter them. To print, download the PDF first.
+- Select **↩ 返回** to go back after a search. The editor keeps undo and redo histories for up to six recently edited files in this project, subject to a memory limit. Changes to the file on disk invalidate its cached history. Use version history after leaving a project.
 - Drag a divider to resize panes or double-click to reset it. Hide any pane using the toolbar. Page zoom runs from 70% to 150% and the PDF has separate zoom controls.
-- Autosave runs about 120 ms after typing stops or every 1.2 seconds during sustained typing. Auto-compile starts 200–400 ms after the last edit, depending on the previous build time. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
+- Autosave runs about 120 ms after typing stops or every 1.2 seconds during sustained typing. Auto-compile is scheduled after a 200–420 ms pause in typing or about 16 ms after a replacement, comment toggle or formatting action. Turning off auto-compile keeps autosave on. A failed build leaves the last good PDF visible along with the error log.
 - Type `\cite{` or `\citep{` for bibliography keys, or `\ref{` or `\eqref{` for labels. Use ↑ and ↓ to choose, Enter or Tab to insert, Esc to dismiss and Ctrl+Space to reopen suggestions.
 - Click **引用** to search BibTeX by author, title, year or key. Use the arrow keys and Enter to insert a citation. The search covers up to 24 files, about 4.2 million characters and 5,000 entries. When editing a `.bib` file, search includes unsaved changes and is read-only.
 - Local syntax checks mark common mismatched braces, math delimiters and environments in red in the active `.tex` file. Click **语法提示** in the footer to cycle through the marked lines. Compile to check the full document.
@@ -209,6 +212,8 @@ The editor accepts UTF-8 text up to 8 MiB per file. File and project archive upl
 | --- | --- | --- |
 | Compile now | ⌘ Enter | Ctrl Enter |
 | Force a full rebuild | ⌘ Shift Enter | Ctrl Shift Enter |
+| Quick open | ⌘ P | Ctrl P |
+| Search paper | ⌘ Shift F | Ctrl Shift F |
 | Find and replace | ⌘ F | Ctrl F |
 | Toggle comment | ⌘ / | Ctrl / |
 | Bold or italic | ⌘ B or ⌘ I | Ctrl B or Ctrl I |

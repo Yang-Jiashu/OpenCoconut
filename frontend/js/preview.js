@@ -271,6 +271,13 @@ window.Preview = class Preview {
   // stale text, PDF page objects or detached work in the replacement queue.
   invalidate(retain = true, replacement) {
     this.instant?.clear()
+    this.dragAnchor = null
+    this.fastScroll = false
+    if (replacement) {
+      for (const canvas of this.fallback.values()) {
+        if (canvas.dataset.state === 'resizing') canvas.dataset.state = 'fallback'
+      }
+    }
     this.root.dataset.renderId = String(++this.renderId)
     // Keep a single detached page only for a server-verified undo/redo.
     // Never carry this cache through a project switch, resize or collapse.
@@ -336,8 +343,9 @@ window.Preview = class Preview {
       if (slot.layer) node.appendChild(slot.layer)
       node.dataset.state = 'ready'
     } else if (this.fallback.has(node)) {
-      node.replaceChildren(this.fallback.get(node))
-      node.dataset.state = 'fallback'
+      const canvas = this.fallback.get(node)
+      node.replaceChildren(canvas)
+      node.dataset.state = canvas.dataset.state === 'resizing' ? 'resizing' : 'fallback'
     } else {
       node.replaceChildren()
       if (slot) node.dataset.state = slot.error ? 'error' : 'loading'
@@ -402,21 +410,43 @@ window.Preview = class Preview {
     const style = getComputedStyle(root)
     const width = Math.max(100, root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
     const paperWidth = Math.round(width * this.zoom * this.uiScale)
+    const dragging = (paperWidth !== this.width || this.dragAnchor) && !fresh && this.doc &&
+      !this.proof && root.closest?.('.workspace-panes.is-resizing')
+    if (!dragging || root.scrollTop !== this.lastTop) this.dragAnchor = null
     if (paperWidth !== this.width) {
-      anchor ||= this.anchor()
+      anchor ||= this.dragAnchor || this.anchor()
       if (!this.doc) {
         if (this.proof?.shown || this.proof?.paint) this.clearProof()
-      } else if (!fresh) {
+      } else if (!fresh && !this.dragAnchor) {
         this.clearProof()
         this.invalidate()
+        // Scale the current bitmap with CSS throughout a divider drag. Hold
+        // one precise anchor so rounding cannot accumulate at every width.
+        // Never present an earlier edition or a proof as a current page.
+        if (dragging && anchor && this.fallback.size &&
+            [...this.fallback.values()].every(c => c.dataset.documentId === root.dataset.documentId)) {
+          this.dragAnchor = anchor
+          for (const [node,canvas] of this.fallback) {
+            node.dataset.state = canvas.dataset.state = 'resizing'
+          }
+          dragging.addEventListener('lostpointercapture', this.schedule, {once:true})
+        }
       }
       this.width = paperWidth
       root.style.setProperty('--paper-width', paperWidth + 'px')
     }
     if (!this.doc) return
     this.restore(anchor)
+    if (this.dragAnchor) return
     if (this.proof && this.proofPage() !== this.proof.number) this.clearProof()
     const top = root.scrollTop, end = top + root.clientHeight
+    // Once multiple large displacements arrive on consecutive frames, draw
+    // visible pages only. Resume prefetch on the first stationary frame,
+    // even when no page paint is pending. Isolated jumps stay immediate.
+    const fast = Math.abs(top - this.lastTop) > root.clientHeight / 2
+    const moving = fast && this.fastScroll
+    this.fastScroll = fast
+    if (fast) this.schedule()
     if (top !== this.lastTop) this.direction = Math.sign(top - this.lastTop)
     this.lastTop = top
     const visible = []
@@ -457,6 +487,7 @@ window.Preview = class Preview {
     const limit = PDF_PARALLEL_PAINTS - (this.proof && !this.proof.shown ? 1 : 0)
     const queue = [...wanted].filter(n => {
       const slot = this.active.get(n)
+      if (moving && !slot && !visible.includes(n)) return false
       return !slot || (!slot.ready && !slot.error)
     }).slice(0, limit)
     for (const [node, slot] of this.active) {

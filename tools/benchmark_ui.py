@@ -40,7 +40,7 @@ def local_editor(root):
 
 # Require an entirely new full PDF and a painted frame. Neither the old PDF,
 # the temporary preview nor the server response alone can stop the clock.
-TRIAL = r"""async ({n, marker, auto, target}) => {
+TRIAL = r"""async ({n, marker, auto, target, single}) => {
   const button = document.querySelector('#compile')
   const root = document.querySelector('#pages')
   const sheet = () => root.children[target-1]
@@ -48,7 +48,13 @@ TRIAL = r"""async ({n, marker, auto, target}) => {
   const source = document.querySelector('.CodeMirror').CodeMirror
   let start
   function replace(value, from, to) {
-    if (auto) {
+    if (single) {
+      source.setSelection(from,to)
+      document.querySelector('#findText').value=source.getSelection()
+      document.querySelector('#replacement').value=value
+      start = performance.now()
+      document.querySelector('#replaceOne').click()
+    } else if (auto) {
       // Simulate applying an approved voice suggestion, including the
       // change handlers, auto-compile delay and save. No voice service.
       start = performance.now()
@@ -123,8 +129,11 @@ def main():
     parser.add_argument('--pause-ms', type=int, help='untimed pause between edits (archive default: 1200)')
     parser.add_argument('--body-page', type=int, choices=range(1, 21), metavar='1..20',
                         help='expand the synthetic paper and edit only this visible page in the body')
-    parser.add_argument('--auto', action='store_true',
-                        help='time a simulated voice edit through auto-compile and paint instead of clicking Compile')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--auto', action='store_true',
+                      help='time a simulated voice edit through auto-compile and paint instead of clicking Compile')
+    mode.add_argument('--replace-one', action='store_true',
+                      help='time one Replace action through autosave, auto-compile and the new page paint')
     args = parser.parse_args()
     if bool(args.archive) != bool(args.before) or (args.pause_ms is not None and args.pause_ms < 0):
         parser.error('Use --archive with --before and a nonnegative pause.')
@@ -141,7 +150,9 @@ def main():
             page = browser.new_page(viewport={'width': 1440, 'height': 900})
             page.goto(url)
             page.locator('.projectOpen').click()
-            page.locator('#auto').set_checked(args.auto)
+            page.locator('#auto').set_checked(args.auto or args.replace_one)
+            if args.replace_one:
+                print('Auto mode. Timed from the Replace button to the updated full PDF.')
             if args.auto:
                 print('Auto mode. Timed from source replacement (voice-edit), no model call.')
             sheet = page.locator(f'#pages [data-page-number="{target}"]')
@@ -158,7 +169,7 @@ def main():
                 if pause:
                     page.wait_for_timeout(pause)
                 elapsed = page.evaluate(TRIAL, dict(n=n, marker=bool(args.archive or args.body_page),
-                                                    auto=args.auto, target=target))
+                                                    auto=args.auto, target=target, single=args.replace_one))
                 # Validate the revision after timing so text indexing adds no delay.
                 layer.get_by_text(f'Revision {n}', exact=False).first.wait_for(timeout=5000)
                 if page.locator('#pages .pdf-sheet').count() != pages:

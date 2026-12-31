@@ -43,6 +43,9 @@ jobs:
           python -m pip install playwright==1.60.0
           python -m playwright install --only-shell chromium
           python tests/browser/layout.py
+          python tests/browser/home_catalogue.py
+          python tests/browser/preview_navigation.py
+          python tests/browser/editing_flow.py
           python tests/browser/writing.py
           python tests/browser/workspace.py
           python tests/browser/file_history.py
@@ -60,6 +63,7 @@ jobs:
           python tests/browser/voice_location.py
           python tests/browser/voice_explain.py
           python tests/browser/voice_long_document.py
+          python tests/browser/voice_source_batch.py
           python tests/browser/paper_search.py
           python tests/browser/voice_guard.py
           python tests/browser/voice_visual.py

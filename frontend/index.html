@@ -371,7 +371,9 @@
   </form>
 </dialog>
 <dialog id="paperSearch" aria-labelledby="paperSearchTitle">
-  <nav><strong id="paperSearchTitle">搜论文</strong><small>仅在本机搜索</small><i></i><button data-close aria-label="关闭论文搜索">×</button></nav>
+  <nav><strong id="paperSearchTitle">搜论文</strong><small>仅在本机搜索</small><i></i>
+    <button id="paperSwitch" type="button"></button><button data-close aria-label="关闭论文搜索">×</button>
+  </nav>
   <input type="search" id="paperQuery" role="combobox" aria-label="搜索论文" aria-autocomplete="list" aria-expanded="false" aria-controls="paperResults" placeholder="关键词、图号、章节、文件名或 PDF 页码" maxlength="160" autocomplete="off" spellcheck="false" autofocus>
   <div id="paperExamples" aria-label="搜索示例">
     <button>图 1</button><button>第 1 节</button><button id="paperLine"></button><button title="跳到 PDF 第 1 页">#1</button>

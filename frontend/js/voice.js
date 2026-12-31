@@ -1435,7 +1435,13 @@
       guarded:reading.enabled,
       onMicStream:stream => { if (call === session) guard?.attach(stream) },
       onSpeechStart:id => {
-        if (call !== session || !guard) return
+        if (call !== session) return
+        if (!guard) {
+          // A new utterance already makes the old locator's result invalid.
+          // Stop its reads immediately, even with the grounded reader off.
+          if (locating && locating.speech < id) source.cancel()
+          return
+        }
         // Cancel stale work once at the actual onset. A server-side yield
         // may arrive after the replacement request has already started.
         if (locating || (writing && !writing.source.automatic)) {

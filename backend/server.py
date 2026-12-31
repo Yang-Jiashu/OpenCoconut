@@ -47,13 +47,14 @@ def project(main):
     if main.parent == Path(main.anchor) or main.parent in {Path.home(), Path.home()/'Desktop', Path.home()/'Downloads',
                        Path.home()/'Documents', BASE}:
         raise ValueError('请将论文与相关材料放在单独的项目文件夹中')
-    files = workspace.tree(main)['editable']
+    listing = workspace.tree(main)
+    files = listing.pop('editable')
     if main.name not in files:
         raise ValueError('请选择非隐藏的主文件')
     record = library.register(main)
     key = record['id']
     projects[key] = main
-    return dict(id=key, files=files, main=main.name, title=record['title'])
+    return dict(id=key, files=files, main=main.name, title=record['title'], listing=listing)
 
 
 def preferences(name, data):

@@ -9,9 +9,18 @@
   const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
 
   // Keep only structural state. TeX macros are never executed or expanded.
-  function scanner() {
-    const braces = [], envs = [], issues = [], labels = [], inputs = [], blocks = []
-    let chars = 0, words = 0, glyphs = 0, math, verb, mute = 0, define, done, limited = false
+  function scanner(state = {}) {
+    // Entries are immutable. Copy the arrays because reading the suffix will
+    // pop open environments and finish() adds diagnostics for unclosed ones.
+    const braces = state.braces?.slice() || [], envs = state.envs?.slice() || []
+    const issues = state.issues?.slice() || [], labels = state.labels?.slice() || []
+    const inputs = state.inputs?.slice() || [], blocks = state.blocks?.slice() || []
+    let {chars = 0, words = 0, glyphs = 0, math, verb, mute = 0, define} = state
+    let done, limited = false
+    function checkpoint() {
+      return {chars,words,glyphs,math,verb,mute,define,braces:braces.slice(),envs:envs.slice(),
+        issues:issues.slice(),labels:labels.slice(),inputs:inputs.slice(),blocks:blocks.slice()}
+    }
     function issue(at, message) {
       if (issues.length < 50) issues.push({...at, message})
     }
@@ -106,23 +115,44 @@
       issues.sort((a,b) => a.line - b.line || a.ch - b.ch)
       return {words, glyphs, total:words + glyphs, labels, inputs, issues, blocks, limited}
     }
-    return {read, finish}
+    return {read, finish, checkpoint}
+  }
+
+  // Checkpoints describe the prefix *before* a line. After an insertion or
+  // deletion only earlier checkpoints are safe. Never retain source lines.
+  function scanCache() {
+    const saved = new Map()
+    return {
+      invalidate(line = 0) {
+        for (const n of saved.keys()) if (n > line) saved.delete(n)
+      },
+      keep(line,state) {
+        saved.set(line,state)
+        if (saved.size > 32) saved.delete(saved.keys().next().value)
+      },
+      resume() {
+        const line = Math.max(0,...saved.keys())
+        return {line,state:saved.get(line)}
+      }
+    }
   }
 
   // Slice long scans to keep cursor movement and rendering responsive.
-  async function analyze(getLine, count, signal) {
-    const scan = scanner()
+  async function analyze(getLine, count, signal, cache) {
+    const prefix = cache?.resume(), scan = scanner(prefix?.state)
+    const step = Math.max(128,Math.ceil(count/24))
     let started = performance.now()
-    for (let n = 0; n < count; n++) {
+    for (let n = prefix?.line || 0; n < count; n++) {
       if (signal.aborted) return
       const line = getLine(n)
       if (line == null || !scan.read(line, n)) break
+      if (cache && (n+1)%step === 0 && !signal.aborted) cache.keep(n+1,scan.checkpoint())
       if ((n % 128 === 127 || line.length > 4096) && performance.now() - started > 5) {
         await new Promise(resolve => setTimeout(resolve, 0))
         started = performance.now()
       }
     }
-    return scan.finish()
+    if (!signal.aborted) return scan.finish()
   }
 
   function resolve(files, source, value) {
@@ -165,17 +195,18 @@
 
   // Read the main document and reachable inputs first. Never send a path
   // found in the TeX to the server unless it is in the project listing.
-  async function otherFiles(owner, current, local, read, signal) {
+  async function otherFiles(owner, current, local, read, signal, {batch,reachableOnly = false} = {}) {
     const files = new Set(owner.files.filter(path => /\.tex$/i.test(path)))
-    const queue = new Set([owner.main, current]), analyses = new Map()
+    const queue = new Set([owner.main]), analyses = new Map()
+    if (!reachableOnly) queue.add(current)
     let count = 0, remaining = maxChars, labels = 0
-    async function visit(path) {
+    async function visit(path, entry) {
       if (!files.has(path) || signal.aborted) return
       let data = local
       if (path !== current) {
         if (++count > maxFiles || remaining <= 0) return
         let text
-        try { text = await read(path) } catch { return }
+        try { text = typeof entry?.text === 'string' ? entry.text : await read(path) } catch { return }
         if (signal.aborted) return
         remaining -= text.length
         if (remaining < 0) return
@@ -201,20 +232,49 @@
           labels:data.labels, inputs:data.inputs, limited:data.limited})
       }
     }
+    // Process a breadth-first group at a time, preserving source order.
+    // Missing or oversized batch entries still use the normal read path.
+    async function group(paths) {
+      const cold = paths.filter(p=>p !== current && files.has(p)).slice(0,maxFiles-count)
+      let entries
+      if (batch && cold.length > 1) {
+        try { ({entries} = await batch(cold)) } catch { /* older local server */ }
+      }
+      // A batch may contain many short files. Their individual scans can
+      // all finish under 5 ms without yielding to keyboard or close events.
+      let started = performance.now()
+      for (const path of paths) {
+        if (performance.now() - started > 5) {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          started = performance.now()
+        }
+        if (signal.aborted || count >= maxFiles || remaining <= 0) return
+        await visit(path,entries?.[path])
+      }
+    }
+    let start = 0
+    const order = []
     for (const path of queue) {
       if (signal.aborted) return
-      await visit(path)
+      if (count >= maxFiles || remaining <= 0) break
+      order.push(path)
+      if (order.length === queue.size || order.length-start === 32) {
+        await group(order.slice(start))
+        start = order.length
+      }
     }
-    const others = [...files].filter(path => !queue.has(path))
-    for (const path of others) {
-      if (signal.aborted || count >= maxFiles || remaining <= 0) break
-      await visit(path)
+    // Completion can also suggest labels in independent TeX files. The
+    // word-count dialog does not need to open those files.
+    if (!reachableOnly) {
+      const extras = [...files].filter(path => !queue.has(path)).slice(0,maxFiles-count)
+      for (let i=0;i<extras.length && !signal.aborted && remaining>0;i+=32)
+        await group(extras.slice(i,i+32))
     }
-    return {files, analyses}
+    if (!signal.aborted) return {files, analyses}
   }
 
   if (typeof module !== 'undefined') {
-    module.exports = {scanner, analyze, resolve, summary, otherFiles}
+    module.exports = {scanner, analyze, scanCache, resolve, summary, otherFiles}
     return
   }
 
@@ -236,8 +296,15 @@
   dialog.querySelector('button').onclick = () => dialog.close()
   document.body.appendChild(dialog)
   let local, timer, marks = [], current, next = 0
-  const remote = bib.cache((owner, signal) => otherFiles(owner, file, current,
-    path => api('read', {id:owner.id, file:path}, null, signal), signal))
+  const prefix = scanCache()
+  function loadIndex(owner,signal,reachableOnly = false) {
+    return otherFiles(owner, file, current,
+      path => api('read', {id:owner.id, file:path}, null, signal), signal,
+      {reachableOnly,batch:files=>api('voiceSourceBatch',{id:owner.id,files},null,signal)})
+  }
+  const remote = bib.cache(loadIndex)
+  let statsRequest
+  dialog.addEventListener('close',()=>{ if (!dialog.open) statsRequest?.abort() })
 
   function clearMarks() {
     if (marks.length) cm.operation(() => {
@@ -281,7 +348,7 @@
     if (!texFile()) return
     if (!local) {
       const controller = new AbortController()
-      const promise = analyze(i => cm.getLine(i), cm.lineCount(), controller.signal).then(data => {
+      const promise = analyze(i => cm.getLine(i), cm.lineCount(), controller.signal,prefix).then(data => {
         if (!data || controller.signal.aborted) return
         paint(data)
         return data
@@ -296,7 +363,14 @@
     const data = useRecent && current ? current : await getCurrent()
     const valid = () => owner === project && path === file && version === revision
     if (!owner || !valid()) return
-    const source = await remote.load(owner)
+    let source
+    if (useRecent) source = await remote.load(owner)
+    else {
+      if (!dialog.open) return
+      statsRequest?.abort()
+      statsRequest = new AbortController()
+      source = await loadIndex(owner,statsRequest.signal,true)
+    }
     if (!source || !valid()) return
     const analyses = new Map(source.analyses)
     if (data) analyses.set(path, data)
@@ -454,6 +528,7 @@
     if (dialog.open) dialog.close()
     clearTimeout(timer)
     local?.controller.abort()
+    prefix.invalidate(change.origin === 'setValue' ? 0 : change.from?.line)
     local = null
     clearMarks()
     if (change.origin === 'setValue') {

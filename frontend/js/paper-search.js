@@ -13,11 +13,11 @@
     button.setAttribute('role','option')
     button.tabIndex = -1
     button.id = 'paperResult'+index
-    title.textContent = row.page ? 'PDF 第 '+row.page+' 页' :
+    title.textContent = row.quick ? row.label : row.page ? 'PDF 第 '+row.page+' 页' :
       [row.label,row.path,'第 '+row.line+' 行'].filter(Boolean).join(' · ')
     button.append(title)
     const text = row.detail.replace(/\s+/g,' ').trim()
-    const at = text.toLowerCase().indexOf(query.toLowerCase())
+    const at = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1
     const start = Math.max(0,at-40), end = start+Math.max(155,query.length+70)
     if (start) button.append('…')
     if (at < 0) button.append(text.slice(start,end))
@@ -31,7 +31,31 @@
   }
 
   function setup({documents,find,page,blocked,move}) {
-    let job, timer, active = 0, origin, jumping = false, mark, expiry
+    let job, timer, active = 0, origin, jumping = false, mark, expiry, quick = false
+    const paperPrompt = input.placeholder
+    // File mode uses only the existing inventory. Open the chosen path once,
+    // through the guarded load() path, even for non-TeX sources.
+    function fileRows(task) {
+      const {doc,path,query} = task
+      const q = query.toLowerCase(), terms = q.split(/\s+/)
+      const recent = new Set(Array.from(doc.positions?.keys() || []).reverse())
+      const available = new Set(doc.files), buckets = [[],[],[],[]]
+      let count = 0
+      for (const name of new Set([...recent,doc.main,...doc.files])) {
+        if (!available.has(name) || (!query && name === path && doc.files.length > 1)) continue
+        const key = name.toLowerCase()
+        if (!terms.every(term=>key.includes(term))) continue
+        const leaf = name.slice(name.lastIndexOf('/')+1)
+        const rank = !q || key === q ? 0 : leaf.toLowerCase() === q ? 1 :
+          leaf.toLowerCase().startsWith(q) ? 2 : 3
+        count++
+        if (buckets[rank].length >= 20) continue
+        const tag = name === path ? '当前' : name === doc.main ? '主文件' : recent.has(name) ? '最近打开' : ''
+        buckets[rank].push({path:name,quick:true,label:tag ? leaf+' · '+tag : leaf,detail:name})
+      }
+      task.more = count > 20
+      return buckets.flat().slice(0,20)
+    }
     function clearMark() {
       clearTimeout(expiry)
       mark?.clear()
@@ -55,6 +79,7 @@
       }
     }
     async function search(task) {
+      if (quick) return fileRows(task)
       const {doc,path,signal,query} = task
       const target = window.VoiceIntent.visual(query)?.target
       const get = documents.open(doc,path,signal)
@@ -157,7 +182,7 @@
       try {
         const current = () => live(t) && !blocked()
         if (!current() || file !== t.path || cm.getOption('readOnly')) throw Error(stale)
-        const text = row.page ? null : row.text ?? (await documents.open(t.doc,file,t.signal)(row.path)).text
+        const text = row.page || row.quick ? null : row.text ?? (await documents.open(t.doc,file,t.signal)(row.path)).text
         if ((t.verify && !await t.verify()) || !current()) throw Error(stale)
         if (row.page) {
           const result = page(row.page)
@@ -165,19 +190,24 @@
           modal.close()
           return
         }
-        const saved = {doc:project,path:file,selections:cm.listSelections(),scroll:cm.getScrollInfo(),text:cm.getValue()}
-        if (row.path !== file) {
-          saved.history = cm.getHistory()
-          await load(project,row.path,current)
+        if (row.quick && row.path === file) {
+          window.showPane('sourcePane')
+          modal.close()
+          cm.focus()
+          return
         }
-        if (!current() || file !== row.path || cm.getOption('readOnly') || cm.getValue() !== text) throw Error(stale)
+        const saved = {doc:project,path:file,selections:cm.listSelections(),scroll:cm.getScrollInfo(),text:cm.getValue()}
+        if (row.path !== file) await load(project,row.path,current)
+        if (!current() || file !== row.path || cm.getOption('readOnly') || (!row.quick && cm.getValue() !== text))
+          throw Error(stale)
         move()
         origin = saved
         back.hidden = false
         back.title = '返回 '+saved.path+' 第 '+(saved.selections[0].head.line+1)+' 行'
         window.showPane('sourcePane')
         modal.close()
-        reveal(row,text,t.query)
+        if (row.quick) cm.focus()
+        else reveal(row,text,t.query)
       } catch (err) { fail(t,err) }
       finally { jumping = false }
     }
@@ -192,10 +222,8 @@
         if (switched) await load(project,saved.path,current)
         if (!current() || file !== saved.path) return
         move()
-        if (saved.text === cm.getValue()) {
-          if (switched && saved.history) cm.setHistory(saved.history)
-          cm.setSelections(saved.selections)
-        } else cm.setCursor(saved.selections[0].head)
+        if (saved.text === cm.getValue()) cm.setSelections(saved.selections)
+        else cm.setCursor(saved.selections[0].head)
         cm.scrollTo(saved.scroll.left,saved.scroll.top)
         cm.focus()
         origin = null
@@ -218,7 +246,8 @@
         list.style.height = ''
         const report = note => {
           feedback.textContent = (t.partial ? '部分文件未检索。' : '') + (rows.length ?
-            (t.more ? '显示前 ' : '') + rows.length+' 个结果' : '没有匹配，试试原文关键词或文件名。') +
+            (t.more ? '显示前 ' : '') + rows.length+(quick ? ' 个可编辑文件' : ' 个结果') :
+            quick ? '没有匹配的可编辑文件。' : '没有匹配，试试原文关键词或文件名。') +
             (note ? ' · '+note : '')
         }
         report(t.pdf ? '正在核对 PDF 页码…' : t.note)
@@ -254,12 +283,12 @@
     function update(immediate = false) {
       const query = input.value.trim()
       reset(!!query)
-      $('paperExamples').hidden = !!query
-      if (!query) { feedback.textContent = '输入正文关键词，或试试上面的示例。'; return }
+      $('paperExamples').hidden = quick || !!query
+      if (!quick && !query) { feedback.textContent = '输入正文关键词，或试试上面的示例。'; return }
       feedback.textContent = '正在检索…'
       const controller = new AbortController()
       const t = job = {doc:project,path:file,files:project.files,version:revision,query,controller,signal:controller.signal}
-      if (immediate) run(t)
+      if (immediate || quick) run(t)
       else timer = setTimeout(()=>run(t),query.length === 1 ? 100 : 45)
     }
     input.oninput = e => e.isComposing ? reset(true) : update()
@@ -287,23 +316,35 @@
       input.focus()
       update(true)
     }
-    function open() {
-      if (!project || jumping || document.querySelector('dialog[open]')) return
-      const selected = cm.getSelection().trim()
+    function open(files = false) {
+      if (!project || jumping || document.querySelector('dialog[open]:not(#paperSearch)')) return
+      quick = files
+      $('paperSearchTitle').textContent = quick ? '快速打开' : '搜论文'
+      const switcher = $('paperSwitch'), hint = document.createElement('span')
+      hint.textContent = '  '+modifier+(quick ? ' Shift F' : ' P')
+      switcher.replaceChildren(quick ? '搜论文' : '找文件',hint)
+      input.placeholder = quick ? '输入文件名或路径，按回车打开' : paperPrompt
+      input.setAttribute('aria-label',quick ? '查找项目文件' : '搜索论文')
+      const selected = modal.open ? input.value : quick ? '' : cm.getSelection().trim()
       input.value = selected.length <= 80 && !selected.includes('\n') ? selected : ''
       $('paperLine').textContent = file+':'+(cm.getCursor().line+1)
-      modal.showModal()
+      if (!modal.open) modal.showModal()
+      input.focus()
       input.select()
       update(true)
     }
-    $('paperSearchOpen').onclick = open
+    $('paperSwitch').onclick = () => open(!quick)
+    $('paperSearchOpen').onclick = () => open()
+    $('files').title = '快速打开文件（'+modifier+' P）'
     modal.onclose = () => { if (!modal.open) { reset(); input.value = ''; $('paperLine').textContent = '' } }
     document.addEventListener('keydown',e=>{
-      if (!project || e.isComposing || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey ||
-          e.key.toLowerCase() !== 'f' || document.querySelector('dialog[open]')) return
+      if (!project || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey ||
+          document.querySelector('dialog[open]:not(#paperSearch)')) return
+      const key = e.key.toLowerCase()
+      if (e.shiftKey ? key !== 'f' : key !== 'p') return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat) open()
+      if (!e.repeat) open(key === 'p')
     },true)
   }
   window.PaperSearch = {setup}

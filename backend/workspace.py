@@ -55,18 +55,37 @@ def editable(path):
 def tree(main):
     root = main.parent
     files, dirs, text = [], [], []
-    for current, children, names in os.walk(root):
-        folder = Path(current)
-        children[:] = [d for d in children if not d.startswith('.') and not is_link(folder/d)]
-        dirs.extend((folder/d).relative_to(root).as_posix() for d in children)
-        for name in names:
-            p = folder/name
-            if name.startswith('.') or is_link(p) or not p.is_file():
+    # Retain DirEntry's cached type information. Asset-heavy projects need
+    # file sizes only for potential editor inputs, never for every image.
+    pending = [(root, '')]
+    while pending:
+        folder, prefix = pending.pop()
+        try:
+            # A queued directory may have been replaced since its parent
+            # was enumerated. Recheck links before descending, as os.walk does.
+            if is_link(Path(folder)):
                 continue
-            rel = p.relative_to(root).as_posix()
-            files.append(rel)
-            if editable(p):
-                text.append(rel)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name.startswith('.'):
+                        continue
+                    try:
+                        if entry.is_symlink() or (os.name == 'nt' and is_link(Path(entry.path))):
+                            continue
+                        rel = prefix + name
+                        if entry.is_dir(follow_symlinks=False):
+                            dirs.append(rel)
+                            pending.append((entry.path, rel + '/'))
+                        elif entry.is_file(follow_symlinks=False):
+                            files.append(rel)
+                            if (os.path.splitext(name)[1].lower() in TEXT and
+                                    entry.stat(follow_symlinks=False).st_size <= MAX_TEXT):
+                                text.append(rel)
+                    except OSError:
+                        continue  # A file may disappear during a refresh.
+        except OSError:
+            continue
     trash = []
     for bin_dir in (root / TRASH, root / _LEGACY_TRASH):
         if not bin_dir.is_dir() or is_link(bin_dir):

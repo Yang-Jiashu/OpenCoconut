@@ -51,6 +51,10 @@ body.is-editor header>i{display:none}
 .projectLabel b{font-size:15px;font-weight:600}
 .projectLabel small{font:12px Menlo,monospace;margin-top:5px}
 .projectDate{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.projectPager{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px;border-top:1px solid #e7edef}
+.projectPager small{font-size:13px;font-variant-numeric:tabular-nums}
+.projectPager button{padding:4px 10px;font-size:13px}
+#home .projectOpen:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .projectRow .pinAction,.projectRow .moreAction{height:34px;width:34px;display:grid;place-items:center;color:var(--muted)}
 #home .pinAction[aria-pressed=true]{color:var(--accent);background:#e7f7f2}
 #home .pinAction[aria-pressed=true] svg{fill:#8edcc2}

@@ -63,6 +63,11 @@
         if (index.error) return {error:index.error}
         files = index.paths
         incomplete = index.partial
+      } else if (files.length > 1 && get.prime) {
+        // A voice command has to check *all* possible matches before
+        // offering a unique edit. Batch only that same bounded scan. A
+        // file-qualified query never expands to the surrounding project.
+        await get.prime(files.slice(0,96))
       }
       incomplete ||= files.length > 96
       // Bound fan-out and memory on archives containing many independent papers.
@@ -104,6 +109,9 @@
         }
       }
       await Promise.all(Array.from({length:3}, scan))
+      // A sibling may have changed during a cold scan, making what looked
+      // like a unique formula ambiguous. Check before selecting or sharing.
+      if (!paperOnly && files.length > 1 && !await get.verify()) return {error:'定位期间文件已变化，请重新定位。'}
       hits.sort((a,b) => b.score - a.score || a.order - b.order || a.start - b.start)
       return {hits:hits.filter(h => h.score === hits[0].score).slice(0,limit), incomplete,
         verify:() => get.verify(true)}
