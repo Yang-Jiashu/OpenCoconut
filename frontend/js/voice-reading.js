@@ -194,7 +194,7 @@
       lock()
       return true
     }
-    return {start,end,clear,position,explain,check,beginVisual, get enabled() { return grant }}
+    return {start,end,clear,position,explain,check,beginVisual,documents,jump, get enabled() { return grant }}
   }
   window.VoiceReading = {create}
 })()

@@ -26,7 +26,7 @@
       if (!toggle.checked) return
       const requested = reason.checked || vision.value === 'assistant'
       $('voiceReasonInfo').textContent = reason.checked ? '正在核对文字助手…' : consent
-      visionNote.textContent = vision.value === 'local' ? '图号、页码和可提取的文字在本机查找。识别图标或 logo 请选择看图模型。' :
+      visionNote.textContent = vision.value === 'local' ? '优先查 LaTeX 源码、图注和正文引用。识别画面中的图标或 logo 请选择看图模型。' :
         vision.value === 'voice' ? '看图时向本次语音服务发送问题和对应的 PDF 区域。只发一帧，可能计费。模型识别结果请自行核对。' : '正在核对看图模型…'
       const [status,current] = await Promise.all([
         api('voiceAsrStatus').catch(() => null),
@@ -68,7 +68,7 @@
     const idle = useASR ? '本机识别 · 原文问答' : '工具识别 · 原文问答'
     let turn,verification,utterance,narration,closed = false,previous = '',sequence = 0
     let recognizing = Promise.resolve()
-    const visual = window.VoiceVisual.create({session,reading,live,report,state,answer,
+    const visual = window.VoiceVisual.create({session,reading,live,report,state,answer,turnId:()=>sequence,
       mode:vision.value,model:vision.value === 'assistant' ? model : null})
     function stopVoice() {
       if (narration) {
@@ -309,7 +309,7 @@
       return execute(t,name,perform)
     }
     async function answer(packet,question,page,trusted = true,verify) {
-      if (!page) {
+      if (!page && packet.scope !== 'figure') {
         invalidate()
         visual.forget()
       }

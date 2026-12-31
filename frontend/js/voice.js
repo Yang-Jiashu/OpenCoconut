@@ -133,8 +133,11 @@
   })
   const reading = window.VoiceReading.create({
     documents,
-    jump:span => source.run(span.path+':'+span.line,false,false,undefined,null,span)
-      .then(result=>message(result.error || result.status)),
+    jump:(span,live) => source.run(span.path+':'+span.line,false,false,live,null,span)
+      .then(result => {
+        if (!live || live()) message(result.error || result.status)
+        return result
+      }),
     invalidate:moved => guard?.invalidate(moved),
     answer:(packet,question,verify) => guard?.answer(packet,question,null,true,verify),
     active:() => call?.ready && !muted && !codex && !useDesktop && !plan.state && !pending && !writing &&

@@ -37,7 +37,7 @@ Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download
 
 Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. After confirming, say **“Show page two”** to check the raw data. Nine of the 21 updates took more than a second.
 
-Enable [source-based answers](docs/guide.en.md#finding-passages-in-long-papers) before the call. Ask “Explain section 3.2 paragraph 2” or “What does page 78 cover?” and click a citation to jump back. Ask “Where is Figure 2?” to highlight it. To identify icons or logos, [choose a vision model](docs/guide.en.md#ask-about-a-figure). Images stay local by default.
+Enable [source-based answers](docs/guide.en.md#finding-passages-in-long-papers) before the call. Ask “Explain section 3.2 paragraph 2” or “Where is Figure 2?” Say “Open the source of Figure 2” to select its LaTeX definition. Images stay local by default. To identify icons or logos, [choose a vision model](docs/guide.en.md#ask-about-a-figure).
 
 ## Run locally
 

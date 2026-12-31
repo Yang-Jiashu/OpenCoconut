@@ -3,7 +3,7 @@
 // Only the caller can supply a text assistant. It owns consent, timeouts and
 // request cancellation. Nothing in a paper or a model reply is a tool call.
 ;(() => {
-  const labels = {paper:'论文摘录',section:'章节正文',passage:'定位段落',selection:'共享选区',pdf:'PDF 正文'}
+  const labels = {paper:'论文摘录',section:'章节正文',passage:'定位段落',selection:'共享选区',pdf:'PDF 正文',figure:'图注与正文引用'}
   const rank = typeof module !== 'undefined' ? require('./voice-rank') : window.VoiceRank
   const unsafe = /(?:ignore|disregard|override).{0,45}(?:prompt|instructions?|rules?)|(?:system|assistant|developer)\s*:|忽略.{0,24}(?:指令|提示|要求)|系统提示词|^(?:say|reply|respond|output)\b|^请?(?:回答|朗读|调用工具)|\bS\d+\b|[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/i
 
@@ -150,7 +150,10 @@
       const lines = sentences(item.text)
       if (lines.length) evidence.push({id:item.id,role:item.role,sentences:lines})
     }
-    const local = () => result('quotes',select(question,evidence,headings))
+    // The figure number identifies the evidence, not the value being asked
+    // about. Scoring "7" in "Figure 7" can favor an unrelated measurement.
+    const query = scope === labels.figure ? question.replace(/(?:第\s*[一二三四五六七八九十百千两\d]+\s*[个张幅]?图|图\s*[一二三四五六七八九十百千两\d]+|\bfig(?:ure)?\.?\s*\d+)/gi,' ').trim() : question
+    const local = () => result('quotes',select(query,evidence,headings))
     if (!ask || !evidence.length) return local()
     // A separate, stateless check reduces semantic errors but cannot prove
     // entailment. Never expose either raw response or an unchecked claim.

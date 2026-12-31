@@ -1,6 +1,6 @@
 'use strict'
-// A visual turn is read-only. Its crop, page, model and answer must all
-// belong to one edition of the PDF. Model output never becomes an editor tool.
+// Figure questions are read-only. Resolve the TeX definition first. Only
+// questions about appearance need a crop from the same edition of the PDF.
 ;(() => {
   const regions = {'top-left':'左上角','top-right':'右上角','bottom-left':'左下角','bottom-right':'右下角',
     top:'上方',bottom:'下方',left:'左侧',right:'右侧',center:'中间'}
@@ -26,6 +26,17 @@
       sheet.offsetTop+sheet.offsetHeight*(y+bottom)/2-root.clientHeight/2)
     preview.schedule()
     return sheet
+  }
+
+  // A SyncTeX point is a baseline, not the geometry of an entire drawing.
+  // Highlight the caption line without trying to infer an image boundary.
+  async function focusLine(doc,{page,points}) {
+    const view = (await doc.getPage(page)).getViewport({scale:1})
+    const xy = points.map(([x,y]) => view.convertToViewportPoint(view.viewBox[0]+x,view.viewBox[3]-y))
+    const xs = xy.map(([x])=>x/view.width), ys = xy.map(([,y])=>y/view.height)
+    const box = !points.length ? [.04,.04,.96,.96] :
+      [Math.min(...xs)-.03,Math.min(...ys)-.022,Math.max(...xs)+.08,Math.max(...ys)+.01]
+    return {page,box:box.map(x => Math.min(1,Math.max(0,x)))}
   }
 
   // Render the vector page directly into a bounded crop, independent of
@@ -56,7 +67,7 @@
     }
   }
 
-  function create({session,reading,live,report,state,mode,model,answer}) {
+  function create({session,reading,live,report,state,mode,model,answer,turnId}) {
     const panel = $('voiceVisual'), title = $('voiceVisualTitle'), details = $('voiceVisualText')
     const img = $('voiceVisualImage'), caption = $('voiceVisualStatus'), send = $('voiceVisualSend')
     const locate = $('voiceVisualLocate'), pages = $('pages')
@@ -68,7 +79,7 @@
       return page && page !== last.viewer
     }
     function context() {
-      if (!same(last) || !fresh() || moved()) return null
+      if (!same(last) || !last.sourceOnly && !fresh() || moved()) return null
       return last.target
     }
     function clear(moved = false) {
@@ -96,8 +107,8 @@
     }
     pages.addEventListener('scroll',navigated,{passive:true})
     const changed = new MutationObserver(() => {
-      if (job && (!same(job) || !fresh())) reading.clear(true)
-      else if (last && (!same(last) || !fresh())) last = null
+      if (job && (!same(job) || !job.sourceOnly && !fresh())) reading.clear(true)
+      else if (last && (!same(last) || !last.sourceOnly && !fresh())) last = null
     })
     changed.observe(pages,{attributes:true,attributeFilter:['data-document-id']})
     changed.observe($('status'),{attributes:true,attributeFilter:['class']})
@@ -144,21 +155,129 @@
         if (verdict?.supported === true) return result
       } finally { clearTimeout(timer) }
     }
+    async function sourceFigure(item,target,intent,trusted,located) {
+      const {active,owner,controller,token} = item
+      const lookup = window.VoiceFigureLookup
+      const found = await lookup.read({documents:reading.documents,doc:owner,path:file,
+        signal:controller.signal,target,token})
+      if (!active()) return true
+      if (found?.error) {
+        if (!target.page || !found.ambiguous) {
+          report(found.error,'未确认插图源码')
+          return true
+        }
+        return false
+      }
+      if (!found) return false
+      const {source,printed,number,verify} = found
+      const {ask} = target
+      const position = ask === 'page' || ask === 'locate'
+      const pixels = ask === 'visual' || ask === 'above'
+      let hit = located
+      if (!hit && token && (position || pixels || target.page && !target.followup)) {
+        if (!printed) return false
+        const map = await window.sourceMapForBuild(token).catch(()=>null)
+        if (!active()) return true
+        const location = lookup.physical(source,map,item.doc.numPages)
+        if (!location || target.page && location.page !== target.page) return false
+        if (pixels) {
+          // Constrain the crop search to this page, never substitute a whole
+          // page for an unresolved figure or guess the ordinal on the page.
+          if (number) Object.assign(target,{figure:number,page:location.page,ordinal:undefined})
+          return false
+        }
+        hit = await focusLine(item.doc,location)
+        if (!active()) return true
+      }
+      if (pixels || position && !hit) return false
+      if (ask === 'caption' && !source.caption && token) return false
+      const page = hit?.page || (target.followup ? target.page : undefined)
+      const name = printed ? '图 '+printed : '源码第 '+target.ordinal+' 张图'
+      const where = (page ? 'PDF 第 '+page+' 页 · ' : '')+name
+      const address = span => span.path+' 第 '+span.line+' 行'
+      const back = number ? {figure:number,page} : {ordinal:target.ordinal}
+      const remember = () => {
+        last = {doc:item.doc,owner,version:item.version,sourceOnly:item.sourceOnly,
+          viewer:page && preview.proofPage(),target:back}
+      }
+      const go = async (span,announce = false) => {
+        if (!active()) return
+        const ok = await verify().catch(()=>false)
+        if (!active()) return
+        if (!ok) { reading.clear(true); return report('源码已变化，请重新指定插图。') }
+        // Changing the file or selection intentionally clears the current
+        // evidence. Only restore the pointer after a successful, live jump.
+        const turn = turnId()
+        const allowed = () => live() && turn === turnId() && same(item) && session.lastAudioId === item.turn
+        const result = await reading.jump(span,allowed)
+        if (!allowed()) return
+        if (result.error) return report(result.error)
+        if (span === source) remember()
+        if (announce) report('已定位到'+name+'的源码，'+address(source)+'。','本机源码定位')
+      }
+      if (ask === 'source' && trusted && /定位|跳到|打开|转到|找到|\b(?:jump|open|go to|locate)\b/i.test(intent.question)) {
+        await go(source,true)
+        return true
+      }
+      if (hit) sheet = focus(hit)
+      remember()
+      title.textContent = where+' · LaTeX'
+      const assets = source.assets.join('、')
+      details.textContent = [source.label,assets,source.caption].filter(Boolean).join('\n')
+      caption.textContent = '点按跳回源码 · '+(hit ? '已定位 PDF · ' : '')+'未发送图片'
+      panel.hidden = false
+      const evidence = []
+      function add(span,role,text) {
+        const button = document.createElement('button')
+        const id = 'S'+(evidence.length+1)
+        if (text) evidence.push({id,role,text})
+        button.type = 'button'
+        button.textContent = (text ? id+' · ' : '')+role+' · '+address(span)+(span === source ? '' : '\n'+text)
+        button.onclick = () => go(span)
+        $('voicePassages').append(button)
+      }
+      add(source,'插图定义',source.caption)
+      // Only substitute a printed number when every reference in the
+      // paragraph names this figure, never an equation or a different float.
+      for (const ref of source.refs.slice(0,3)) add(ref,'正文引用',
+        printed && ref.single ? ref.text.replace(/\\(?:[Aa]uto|[cCvV]|[Ff]ig)?ref\b/g,printed) : ref.text)
+      let response
+      if (ask === 'asset') response = assets ? '图片路径为 '+assets : '没有找到明确的图片文件路径。'
+      else if (ask === 'references') response = source.refs.length ?
+        '正文引用见 '+source.refs.slice(0,3).map(address).join('、') : '未找到可核对的正文引用。'
+      else if (ask === 'caption') response = source.caption || '未找到明确的图注。'
+      else if (ask === 'explain' && evidence.length) {
+        await answer({scope:'figure',partial:true,evidence},intent.question,page,trusted,verify)
+        return true
+      } else response = '插图定义在 '+address(source)+'。'
+      report(where+'。'+response,hit ? '源码与 PDF 定位' : '本机源码定位')
+      return true
+    }
+
     async function run(intent,trusted) {
       const target = {...intent.target}
       if (!reading.beginVisual()) return report('请先处理当前改稿任务，再查看插图。')
       last = null
       if (target.error) return report(target.error,'请明确看图位置')
-      if (!fresh()) return report('请先等当前版本编译成功，再问图或页码。','未使用旧 PDF')
+      const sourceOnly = !fresh()
+      const code = ['source','asset','caption','explain','references'].includes(target.ask)
+      if (sourceOnly && !(code && target.ordinal && !target.page && !target.currentPage))
+        return report('请先等当前版本编译成功，再问印刷图号或页码。也可按源码顺序问“第一张图的代码在哪”。','未使用旧 PDF')
       if (target.currentPage) {
         target.page = preview.proofPage()
         if (!target.page) return report('请打开预览或指定 PDF 页码。')
       }
-      const item = job = {doc:preview.doc,owner:project,version:revision,turn:session.lastAudioId,controller:new AbortController()}
+      const item = job = {doc:preview.doc,owner:project,version:revision,sourceOnly,token:!sourceOnly && preview.sync,
+        turn:session.lastAudioId,controller:new AbortController()}
       const current = () => job === item && live() && same(item) && !moved() && session.lastAudioId === item.turn
-      const active = item.active = () => current() && fresh() && !item.controller.signal.aborted
-      state.textContent = '正在本机查找 PDF 页码和图注…'
+      const active = item.active = () => current() && (sourceOnly || fresh()) && !item.controller.signal.aborted
+      const byNumber = target.figure || target.ordinal && !target.page
+      state.textContent = byNumber ? '正在本机核对 LaTeX 插图定义…' : '正在本机查找 PDF 页码和图注…'
       try {
+        if (byNumber && await sourceFigure(item,target,intent,trusted)) return
+        if (!active()) return
+        const missing = () => report('没有找到唯一的插图定义，请指定源码标签或文件与行号。','未确认插图源码')
+        if (sourceOnly || byNumber && ['source','asset','references'].includes(target.ask)) return missing()
         // A request about page text never rasterizes the page or invokes the
         // vision model. Only the cited passages use the text answer policy.
         if (target.ask === 'text') {
@@ -190,6 +309,10 @@
           return report(result.error+hint,'未确认图的位置')
         }
         const {page,figure,labels,above} = result
+        if (!byNumber && code && figure &&
+            await sourceFigure(item,{...target,figure,ordinal:undefined},intent,trusted,result)) return
+        if (!active()) return
+        if (['source','asset','references'].includes(target.ask)) return missing()
         const where = 'PDF 第 '+page+' 页'+(figure ? ' · 图 '+figure : '')+
           (target.region ? ' · '+regions[target.region] : '')
         const line = result.caption.slice(0,400)
@@ -215,18 +338,18 @@
         locate.onclick = () => { if (current() && fresh()) focus(result) }
         const needPixels = target.ask === 'visual' || target.ask === 'above' && !above
         const fallback = () => describe('这次没能核实图片内容。'+local(),'仅展示 PDF 文字')
-        if (!needPixels) describe(local(),result.partial ? 'PDF 定位 · 文字不完整' : 'PDF 定位')
-        else if (mode === 'local') describe(local()+'未发送图像，无法核实画面内容。请在通话前选择看图模型。','本机提取 · 未识别图像')
-        const limit = mode === 'voice' && needPixels ? session.pageBudget()-3500 : 1200000
+        if (!needPixels) return describe(local() || '没有可核对的图注和文字。',result.partial ? 'PDF 定位 · 文字不完整' : 'PDF 定位')
+        if (mode === 'local') describe(local()+'未发送图像，无法核实画面内容。请在通话前选择看图模型。','本机提取 · 未识别图像')
+        const limit = mode === 'voice' ? session.pageBudget()-3500 : 1200000
         const url = await raster(item.doc,result,limit,item.controller.signal)
         if (!active()) return
         if (!url) {
-          if (needPixels && mode !== 'local') fallback()
+          if (mode !== 'local') fallback()
           return
         }
         img.src = url
         locate.hidden = false
-        if (!needPixels || mode === 'local') return
+        if (mode === 'local') return
         const ask = async () => {
           if (!active() || item.sent) return
           item.sent = true
@@ -251,7 +374,7 @@
           state.textContent = '请核对识别的区域后发送'
         }
       } catch {
-        if (active()) report('未能读取该 PDF 区域，请核对页码或重新编译。','无法看图')
+        if (active()) report('未能核对该处源码或 PDF，请检查位置或重新编译。','未完成定位')
       }
     }
     return {run,receive,context,clear,forget:() => { last = null },

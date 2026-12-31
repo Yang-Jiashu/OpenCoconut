@@ -62,6 +62,7 @@ jobs:
           python tests/browser/voice_long_document.py
           python tests/browser/voice_guard.py
           python tests/browser/voice_visual.py
+          python tests/browser/voice_figure_source.py
           python tests/browser/voice_visual_ai.py
           python tests/browser/voice_agent.py
           python tests/browser/voice_tasks.py

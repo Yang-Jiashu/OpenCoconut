@@ -21,7 +21,7 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank',
-       'voice-evidence', 'voice-reading',
+       'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
        'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-visual',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
@@ -178,6 +178,8 @@ def action(data, displayed=None):
             return snapshots.action(main, data)
     if op == 'sync':
         return compiler.sync_map(main, data.get('token'))
+    if op == 'voiceFigureLabels':
+        return compiler.figure_labels(main, data.get('token'))
     if op == 'tree':
         return workspace.tree(main)
     if op == 'manage':

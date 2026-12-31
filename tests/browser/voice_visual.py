@@ -92,8 +92,10 @@ def exercise(browser, url, mode):
         assert not page.is_visible('#voiceVisual')
     else:
         say('请问第一张图在哪一夜？')
-        page.locator('#voiceVisualLocate').wait_for()
+        page.locator('#voicePassages button').first.wait_for()
         assert '第 2 页 · 图 1' in page.inner_text('#voiceAnswer')
+        assert 'main.tex' in page.inner_text('#voicePassages')
+        assert not page.is_visible('#voiceVisualLocate')
         assert page.locator('#pages .voice-region').get_attribute('data-page-number') == '2'
         page.locator('#pages .voice-region[data-state=ready]').wait_for()
         assert page.locator('#pages .voice-region').evaluate(

@@ -63,10 +63,9 @@
     const q = raw.normalize('NFKC').trim().toLowerCase()
       .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
       .replace(/([哪这那上下每另])一页/g,'$1页') // 哪一页 and 这一页 must never imply page 1.
-    // A source search or an instruction to edit a caption is not a request
-    // to inspect a PDF. The caller retains its normal approval checks.
+    // Named paths, labels and edits retain their own routing and review.
     if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) ||
-        /源码|源文件|图注定义|\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
+        /\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
         /修改|改成|改为|改一下|换成|替换|润色|重写|删除|移除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|insert|translate)\b/.test(q)) return null
     const target = {ask:'visual'}
     const result = {kind:'visual',question:raw.trim(),target}
@@ -78,6 +77,9 @@
       if (target[field] === 0) return clarify('请指定有效的图号或页码。')
     }
     const hasFigure = target.figure || target.ordinal
+    const source = /代码|源码|源文件|(?:la)?tex\s*文件|图注定义|哪一?行|第几行|源位置|\b(?:source|code|definition)\b/.test(q)
+    const asset = /图片?文件|哪[个张幅]文件|文件(?:名|在哪)|路径|素材|原图|图源|includegraphics|\b(?:asset|image file|file name|filename|path)\b/.test(q)
+    const refs = /引用|提[到及].{0,4}图|正文.{0,8}(?:提到|解释|描述|讨论)|\b(?:cited?|refer(?:s|enced?)?|mentions?)\b/.test(q)
     const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q)
     const pointing = /[那这该](?:一?[个张幅副])?图(?!标|例|注)|(?:刚才|前面)的?图|图[中里上]|(?:this|that|the) (?:figure|image|chart|diagram)\b/.test(q)
     const caption = /图注|图题|图的标题|caption\b/.test(q) || hasFigure && /标题|title\b/.test(q)
@@ -96,10 +98,12 @@
       target.query = q.replace(/^(?:那|它|所以|刚才|what about|how about)\s*/,'')
       return result
     }
-    const referenceBack = prior && (above || /上图|那张|上面.{0,8}(?:对应|写的|信息|内容)|它.{0,5}(?:表示|代表|说明|画了|展示|指什么|什么意思|颜色|形状)|what does it (?:show|mean|depict)|what colou?r is it/.test(q))
+    const sourceBack = (prior?.figure || prior?.ordinal) && (source || asset || refs) &&
+      /^(?:那|它|这个图|这张图|该图|对应|哪|what|where|which|its)/.test(q) && !/公式|表格|章节|当前|全文|整篇|论文/.test(q)
+    const referenceBack = sourceBack || prior && (above || /上图|那张|上面.{0,8}(?:对应|写的|信息|内容)|它.{0,5}(?:表示|代表|说明|画了|展示|指什么|什么意思|颜色|形状)|what does it (?:show|mean|depict)|what colou?r is it/.test(q))
     if (target.figure && target.ordinal || combinedFigure.test(q))
       return clarify('请一次指定一个完整的图号。')
-    if (/(?:第几|哪一?)[张幅个]图(?!标|例|注)/.test(q) && !hasFigure && !target.page)
+    if (/(?:第几|哪一?)[张幅个]图(?!标|例|注|片文件|文件)/.test(q) && !hasFigure && !target.page)
       return clarify('请指定图号或页码。')
     if (!hasFigure && !target.page && !currentPage && !pointing && !detail &&
         !(prior && (caption || pageQuestion || region || referenceBack))) return null
@@ -108,11 +112,18 @@
       if (!target.page && !currentPage && /论文|文章|\bpaper\b/.test(q)) return null
       if (/^(?:定位到?|找到|查找|locate |find )(?:图注|caption)$/.test(q)) return null
     }
-    if (pageQuestion && !detail && (hasFigure || pointing || prior)) target.ask = 'page'
+    const figureRequest = hasFigure || pointing || sourceBack
+    if (figureRequest && source) target.ask = 'source'
+    else if (figureRequest && asset) target.ask = 'asset'
+    else if (figureRequest && refs && !detail && !region && !above) target.ask = 'references'
+    else if (pageQuestion && !detail && (hasFigure || pointing || prior)) target.ask = 'page'
     else if (caption && !detail) target.ask = 'caption'
     else if (above && !detail && !region && (hasFigure || pointing || prior)) target.ask = 'above'
     else if (!detail && !region && /定位|找到|跳到|打开|翻到|转到|显示(?!了|的|出)|查找|\b(?:locate|find|show|go to)\b/.test(q) &&
         !/解释|介绍|分析|讲|什么|哪些|含义|告诉我|\b(?:what|why|explain|describe)\b/.test(q)) target.ask = 'locate'
+    else if ((hasFigure || pointing || prior?.figure && referenceBack) && !detail && !region && !above &&
+        !/画面|图片中|图[中里内]|颜色|形状|图案|标记|子图|[（(][a-z][)）]|\b(?:colou?r|shape|pixel)\b/.test(q) &&
+        !/下方|下面/.test(q) && (hasFigure || !prior?.region || !/上面/.test(q))) target.ask = 'explain'
     if (region && target.ask === 'visual') target.region = region
     if (!hasFigure && !detail && !region && !pointing && target.ask === 'visual' &&
         (target.page || currentPage) && !/画面|图片|插图|图像|截图|图表|表格|image|picture|table\b/.test(q)) {

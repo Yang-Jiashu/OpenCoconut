@@ -37,6 +37,9 @@
     return cache.data
   }
 
+  // Reuse the current build's line map for read-only figure lookups too.
+  window.sourceMapForBuild = index
+
   function nearest(map, point, line) {
     let best, distance = Infinity
     const editable = point && new Set(project.files)

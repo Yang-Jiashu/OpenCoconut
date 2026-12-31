@@ -340,15 +340,17 @@ Source retrieval stops at 96 files, 2.4 million characters or 6,000 blocks per q
 
 ### Ask about a figure
 
-Compile a complete PDF. Before connecting, select **PDF 看图** under source-based answers. Ask or type “Where is Figure 2?” followed by “What does the icon in the top right mean?” You can also specify a page and corner. Click the thumbnail to return to the highlighted area.
+Enable source-based answers before connecting. Ask “Where is Figure 2?” followed by “Which image file does it use?” or “Where is it referenced?” Click a source to select the definition or the referring paragraph. You can also say “Open the source of Figure 2.” These lookups require no vision model.
 
-- **本机定位和读图注** looks up captions, page numbers and selectable text locally. It sends no images and does not identify logos. “Figure 2” uses the printed number. “The first figure on page 3” uses numbered captions in reading order on the third physical PDF page.
+The local index follows literal includes and reads captions, labels and image paths from standard figure and figure* environments. The compiled list of figures and labels identifies the printed figure number. SyncTeX maps the source lines to physical PDF pages. For uncompiled edits, ask for “the first figure” in source order. Printed numbers and page locations require a successful build. Image paths reflect the literal LaTeX arguments and cannot establish the identity of a logo.
+
+- **本机定位和读图注** prefers captions and paragraphs that cite the figure. The optional text assistant can explain those excerpts. If a location cannot be resolved in source, the editor can search the PDF text layer. “The first figure on page 3” uses numbered captions in reading order on the third physical PDF page.
 - **用本次语音模型看图** sends the question and one image of the relevant area to the voice service. Check the model’s observations against the thumbnail. This mode has no independent verification.
 - **用 AI 助手看图并复核** uses the configured image-capable assistant for up to two requests with the same crop. The same model reviews its answer. A failed review falls back to available PDF text.
 
 Both model options can incur charges. Typed or locally transcribed visual questions send the image automatically under the selected setting. If the voice model alone supplied the question, review the thumbnail and click to send. Each new call defaults to local lookup.
 
-Document-wide searches check the first 256 pages. You can specify a later page directly. Scanned pages, missing captions, subfigures and multi-column layouts can defeat detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
+Document-wide PDF text searches for figures check the first 256 pages. You can specify a later page directly. Custom macros, missing captions, subfigures and multi-column layouts may prevent detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
 ### Switching passages
 

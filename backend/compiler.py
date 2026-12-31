@@ -50,6 +50,23 @@ class _LastBuild(NamedTuple):
 
 
 def sync_map(main: Path, token):
+    return _build_map(main, token, lambda entry, path: synctex.mapping(entry.metadata.sync, path))
+
+
+def figure_labels(main: Path, token):
+    from . import voice_figure_labels
+
+    def resolve(entry, path):
+        if entry.metadata.stamp is None:
+            return {}
+        if entry.figure_labels is None:
+            entry.figure_labels = voice_figure_labels.read(entry.seed, path.with_suffix('.aux').name)
+        return entry.figure_labels
+
+    return _build_map(main, token, resolve, stale={'stale': True})
+
+
+def _build_map(main: Path, token, resolve, *, stale=None):
     """Resolve the current project's opaque build token, independently of PDF bytes."""
     if not isinstance(token, str) or len(token) != 32:
         return {}
@@ -64,11 +81,11 @@ def sync_map(main: Path, token):
         index = entry and entry.metadata.sync
         if not index or token != index.token:
             return {}
-        result = synctex.mapping(index, main)
+        result = resolve(entry, main)
         if entry.metadata.stamp is not None and _stamp(main.parent) != entry.metadata.stamp:
-            return {}
+            return stale or {}
         with _CACHE_LOCK:
-            return result if _cache.lookup(main) is entry else {}
+            return result if _cache.lookup(main) is entry else (stale or {})
 
 
 def _stamp(root):

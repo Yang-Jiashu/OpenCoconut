@@ -77,10 +77,15 @@ test('local speech and a matching model operation must agree on history and revi
 
 test('figure numbers, reading order and physical page numbers are different visual requests', () => {
   for (const [q,expected] of [
-    ['第一个图',{ordinal:1}],
+    ['第一个图',{ordinal:1,ask:'explain'}],
     ['请把第一张图中的图标讲清楚',{ordinal:1}],
-    ['第二幅图上面对应的信息是什么？',{ordinal:2}],
-    ['图二显示了哪些结果？',{figure:2}],
+    ['第二幅图上面对应的信息是什么？',{ordinal:2,ask:'explain'}],
+    ['图二显示了哪些结果？',{figure:2,ask:'explain'}],
+    ['图七的图片路径是什么？',{figure:7,ask:'asset'}],
+    ['正文哪里引用了图7？',{figure:7,ask:'references'}],
+    ['定位到第一张图的源码',{ordinal:1,ask:'source'}],
+    ['找到图1的图注定义',{figure:1,ask:'source'}],
+    ['图7在哪个 TeX 文件？',{figure:7,ask:'source'}],
     ['图一在哪一页？',{figure:1,ask:'page'}],
     ['图一在哪一页，右上角是哪个 logo？',{figure:1,region:'top-right'}],
     ['第一张图上面那行写的什么？',{ordinal:1,ask:'above'}],
@@ -96,7 +101,7 @@ test('figure numbers, reading order and physical page numbers are different visu
     ['第一百零二页顶部标识是什么？',{page:102,region:'top'}],
     ['第一页中间的箭头指向什么',{page:1,region:'center'}],
     ['Where is Figure 5?',{figure:5,ask:'page'}],
-    ['What does the first diagram on page seven depict?',{page:7,ordinal:1}],
+    ['What does the first diagram on page seven depict?',{page:7,ordinal:1,ask:'explain'}],
     ['What is the logo in the top right of Fig. 2?',{figure:2,region:'top-right'}],
     ['Read the paragraph above Figure 3.',{figure:3,ask:'above'}],
     ['What is the caption of the 2nd figure on page 10?',{page:10,ordinal:2,ask:'caption'}]
@@ -132,13 +137,14 @@ test('followups keep the resolved figure and page until a new explicit target is
   for (const [q,target] of [
     ['那它右上角呢？',{followup:true,page:8,figure:5,region:'top-right'}],
     ['那它上面对应的信息呢？',{followup:true,page:8,figure:5,region:'bottom-left'}],
-    ['这张图主要讲什么？',{followup:true,page:8,figure:5}],
+    ['这张图主要讲什么？',{followup:true,page:8,figure:5,ask:'explain'}],
+    ['那它用的哪个图片文件？',{followup:true,page:8,figure:5,ask:'asset'}],
     ['那上面的那段文字呢',{followup:true,page:8,figure:5,ask:'above'}],
     ['它在第几页？',{followup:true,page:8,figure:5,ask:'page'}],
     ['这个图标代表什么？',{followup:true,page:8,figure:5,region:'bottom-left'}],
     ['这个图的图注呢',{followup:true,page:8,figure:5,ask:'caption'}],
     ['这页上的 logo 是什么？',{currentPage:true}],
-    ['第二张图呢？',{ordinal:2}],
+    ['第二张图呢？',{ordinal:2,ask:'explain'}],
     ['那第二页右边是什么呢？',{page:2,region:'right'}],
     ['What about the upper left corner?',{followup:true,page:8,figure:5,region:'top-left'}]
   ]) assert.deepEqual(route(q,'当前位置',prior).target,{ask:'visual',...target},q)
@@ -159,7 +165,7 @@ test('visual references never take over editor controls, source requests or unre
   const prior = {page:2,figure:4}
   for (const [q,kind] of [
     ['第三页','action'],['翻到第一百一十一页','action'],['定位到图注','action'],
-    ['定位到 logo.png','action'],['找到图1的图注定义','action'],['定位到 fig:overview','action'],
+    ['定位到 logo.png','action'],['定位到 fig:overview','action'],
     ['把图1的图注改成英文','editing'],['请删除第一张图','editing'],['重写第二张图的说明','editing'],
     ['别删除第三张图','unclear'],['确认','review'],['撤销','history'],
     ['这篇论文一共有几页？','question'],['请问这篇论文的摘要讲了什么？','question'],

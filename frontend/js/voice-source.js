@@ -23,8 +23,22 @@
       reset()
     }
 
-    async function find(query, signal, issue) {
+    async function find(query, signal, issue, allowFigure) {
       const doc = project, current = file
+      // Explicit local navigation only. Never expand a deletion, a repair
+      // request or a generic phrase into an entire figure environment.
+      const target = allowFigure && window.VoiceIntent.visual(query)?.target
+      if (target && (target.figure || target.ordinal) && !target.page && !target.currentPage &&
+          (target.ask === 'source' || target.ask === 'locate' ||
+            target.ask === 'explain' && /^(?:图\s*[\d零一二两三四五六七八九十百千]+|第\s*[\d零一二两三四五六七八九十百千]+\s*[张幅个]?图|fig(?:ure)?\.?\s*\d+)$/i.test(query))) {
+        const token = preview.doc && !preview.proof && compiled === revision && !busy && $('errors').hidden && preview.sync
+        const found = await window.VoiceFigureLookup.read({documents,doc,path:current,signal,target,token})
+        if (!found?.source) return {error:found?.error || '无法确认插图编号。请重新编译或指定源码标签。'}
+        const {path,at,end} = found.source
+        const {text} = await documents.open(doc,current,signal)(path)
+        if (!await found.verify()) return {error:'插图来源已变化，请重新定位。'}
+        return {hits:[{path,text,start:at,end,kind:'figure',label:query,score:100}]}
+      }
       const coordinate = !issue && window.VoiceIntent.coordinate(query)
       if (coordinate && coordinate.label === query) {
         const get = documents.open(doc,current,signal)
@@ -100,7 +114,7 @@
         if (!hit) {
           if (remove && window.VoiceIntent.coordinate(query))
             return {error:'请先定位并核对该段落，再明确指定删除范围。'}
-          const {hits, incomplete, error} = await find(query, active.signal, issue)
+          const {hits, incomplete, error} = await find(query, active.signal, issue,!remove && !issue && !citation)
           if (!current()) return stale
           if (error) return {error}
           if (!hits.length) return {error:incomplete ? '部分文件未检索，请打开目标文件后重试。' : '未找到目标，请换用原文关键词、标签或宏名。'}
@@ -142,7 +156,7 @@
         cm.scrollIntoView(from, 64)
         if (hit.kind === 'file') return {status:'已打开文件。请再指定章节、公式标签或关键词。', navigationOnly:true}
         if (hit.kind === 'unresolved') return {error:'已跳到报错行，无法安全提取源码。请选中相关代码后共享。'}
-        return select(hit, remove, spoken, previous)
+        return select(hit, remove, spoken && hit.kind !== 'figure', previous)
       } catch {
         return {error:'定位失败，请核对项目是否已保存、文件是否可读。'}
       } finally {

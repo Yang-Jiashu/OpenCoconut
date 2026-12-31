@@ -29,6 +29,7 @@ class _Entry:
     def __init__(self, seed, metadata):
         self.seed = seed
         self.metadata = metadata
+        self.figure_labels = None  # Parsed on first lookup, discarded with the seed.
         self.etag = None
         self._pdf = None
         self._size = 0
