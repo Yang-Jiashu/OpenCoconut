@@ -24,8 +24,14 @@
     const q = request(query)
     return diagnosticNumber(q.replace(repairVerb.test(q) ? repairVerb : /^定位(?:一下)?\s*/,'')) || trailingRepair(q)
   }
+  function explanation(instruction) {
+    const q = request(instruction)
+    return /^(?:[只仅]需?)?(?:解释|讲解|讲讲|讲一下|说说|介绍一下|概括|总结|解读|阐释|(?:explain|summari[sz]e|describe)\b)/.test(q) ||
+      /(?:讲|说|写|研究)(?:的|了)?(?:是|些)?什么|什么意思|核心(?:观点|贡献|结论)是什么/.test(q)
+  }
   function intent(instruction) {
     const q = request(instruction)
+    if (explanation(instruction)) return 'inspect'
     if (/^(?:先?(?:不要|别|暂不|不修|不用|无需)|[只仅](?:需要?)?(?:看|定位|解释|分析)|(?:do not|don['’]t|never)\b)|[？?]$/.test(q)) return 'inspect'
     if (trailingRepair(q)) return 'repair'
     if (/^(?:定位|查看|解释|检查|查找|找出|分析|为什么|如何修|怎么修|(?:just |only )?(?:explain|locate|inspect|why)\b)/.test(q) ||
@@ -134,7 +140,7 @@
       candidate = null
     }
   }
-  const api = {issueNumber,intent,category,direct,verify}
+  const api = {issueNumber,intent,explanation,category,direct,verify}
   if (typeof module !== 'undefined') module.exports = api
   else window.VoiceAgent = api
 })()

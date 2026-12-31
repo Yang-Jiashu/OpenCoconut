@@ -223,7 +223,7 @@
     return position <= start && /\\(?:part|chapter|section|subsection|paragraph|maketitle)\b/.test(inserted)
   }
 
-  const lib = {index,search,misplacedInsertion,deletionQuery}
+  const lib = {index,mask,search,misplacedInsertion,deletionQuery}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceLocate = lib
 })()

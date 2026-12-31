@@ -100,6 +100,18 @@
     }
   })
   const selectionName = /^(?:当前|共享|已共享的?)?(?:选区|选段|选中的内容|selection)$/i
+  let readingTurn = -1
+  const reading = window.VoiceReading.create({
+    active:() => call?.ready && !muted && !codex && !useDesktop && !plan.state && !pending && !writing &&
+      inProject() && !cm.getOption('readOnly') && !document.querySelector('dialog[open]') ? call : null,
+    shared:() => valid() ? target : null,
+    lock:() => {
+      readingTurn = lastCommand = call.lastAudioId
+      clearPage()
+      unshare()
+    },
+    locate, message
+  })
   const ordinal = /^第?[1-8一二三四五六七八](?:个|项|处|条)$/
   function planTarget(s) {
     return !selectionName.test(s.target) && !ordinal.test(s.target) &&
@@ -151,11 +163,12 @@
     $('voiceNotice').hidden = active
     $('voiceChoices').hidden = useDesktop
     $('voiceFind').hidden = useDesktop || !!codex || !!plan.state
+    $('voiceReading').hidden = !ready || useDesktop || !!codex || muted || !!plan.state || !!pending || !!writing
     $('voiceFix').hidden = !ready || !canFix() || !window.currentCompileIssues().length
     if (!target) $('voiceRange').textContent = privateRepair()
       ? '本机试修 · 不发送报错选段' : '尚未指定位置'
-    paragraphs.disabled = !!codex
-    if (codex) paragraphs.checked = false
+    paragraphs.disabled = $('voiceGrounding').disabled = !!codex
+    if (codex) paragraphs.checked = $('voiceGrounding').checked = false
     $('voicePrompt').hidden = !review || muted
     $('voiceExamples').hidden = !!pending || !!writing || !!$('voiceReply').textContent
   }
@@ -438,6 +451,7 @@
     followUp = null
     progress()
     target = next
+    reading.position(next)
     $('voiceRange').textContent = next ? file + ' · 第 ' + (next.from.line + 1) + ' 行 · ' +
       (next.text ? next.text.length + ' 字符' : '光标处插入') : '尚未指定位置'
     $('voiceExcerpt').textContent = next?.text || ''
@@ -459,7 +473,7 @@
       message(call ? '已切换改稿位置。' : '')
     } catch (e) { displayTarget(null); message(e.message) }
   }
-  let pageShare
+  let pageShare, pageEpoch = 0
   function clearPage() {
     if (!pageShare) return
     pageShare = null
@@ -488,6 +502,7 @@
     message('')
   }
   function unshare() {
+    pageEpoch++
     call?.clearPage?.()
     $('voiceFrame').hidden = true
   }
@@ -498,8 +513,11 @@
     if (!snapshot || !inProject() || !call || snapshot.session !== call ||
         snapshot.version !== revision || snapshot.id !== $('pages').dataset.documentId ||
         busy || compiled !== revision) return message('页面已变化，请重新预览。')
+    unshare()
+    reading.position(null)
+    const ticket = pageEpoch
     const sent = await call.sendPage(snapshot.url, snapshot.page)
-    if (snapshot.session !== call || !inProject()) return
+    if (ticket !== pageEpoch || snapshot.session !== call || !inProject()) return
     if (sent && useMini) {
       $('voiceFrame').querySelector('span').textContent = '正在共享 PDF 第 ' + snapshot.page + ' 页'
       $('voiceFrame').hidden = false
@@ -511,11 +529,13 @@
   // Unlike a guarded file switch, a restore or remote replacement changes
   // the source we indexed. Discard matches before locating across files.
   window.workspaceTools.sourceReplaced = path => {
+    reading.position(null)
     plan.stop()
     source.invalidate(path)
     followUp = null
   }
   cm.on('change', (_,change) => {
+    reading.position(null)
     if (plan.state && !['voice-edit','setValue'].includes(change.origin)) {
       plan.stop()
       message('源码已变动，已停止剩余步骤。')
@@ -805,9 +825,12 @@
       const known = matches(previous,cm,project,file,revision) &&
         cm.indexFromPos(previous.from) === hit.start && cm.indexFromPos(previous.to) === hit.end
       if (call && !(spoken && paragraphAccess) && !known) {
+        reading.position({from:cm.posFromIndex(hit.start),to:cm.posFromIndex(hit.end)})
         if (spoken && !remove && hit.analysis?.replacement)
           return {status:'已在本机定位，未共享源码。若用户要求修复，可调用修复工具，无需手动选区。',requestShare:true}
-        const hint = '已在本机选中，尚未共享。请点“共享当前选区或光标”后继续。'
+        const hint = reading.enabled && !remove
+          ? '已在本机选中。讲解请用 explain_paper，改稿需另行共享选区。'
+          : '已在本机选中，尚未共享。请点“共享当前选区或光标”后继续。'
         return remove ? {error:hint} : {status:hint,requestShare:true}
       }
       try { displayTarget(capture(cm,project,file,revision)) }
@@ -815,7 +838,8 @@
       if (spoken && ['equation','issue','line'].includes(hit.kind)) target.preflight = true
       if (hit.analysis) target.analysis = hit.analysis
       if (remove) return deleteTarget(hit.kind)
-      const status = '已定位到第 ' + (target.from.line+1) + ' 行。'
+      const status = '已定位到第 ' + (target.from.line+1) + ' 行。' +
+        (hit.kind === 'section' ? '这里只是标题，讲解正文需调用 explain_paper。' : '')
       return spoken ? {status,...actions.read()} : {status}
     }
   })
@@ -983,6 +1007,8 @@
 
   async function paperTask(destination, instruction) {
     const intent = agent.intent(instruction)
+    if (!plan.state && agent.explanation(instruction) && !agent.issueNumber(destination))
+      return reading.explain(destination,instruction)
     const requested = agent.issueNumber(instruction)
     if (requested && (intent === 'repair' && selectionName.test(destination) ||
         agent.issueNumber(destination) && !/第|[1-4]|\b(?:first|second|third|fourth)\b/i.test(destination)))
@@ -1110,6 +1136,7 @@
       if (n > cm.lineCount()) return {error:'行号超出文件范围。'}
       window.showPane('sourcePane')
       cm.setCursor({line:n-1,ch:0})
+      reading.position({from:cm.getCursor(),to:cm.getCursor()})
       cm.scrollIntoView(cm.getCursor(), 48)
       return {line:n, status:'已跳转，改稿位置未变。'}
     },
@@ -1133,6 +1160,7 @@
       if (line !== undefined && cm.indexFromPos({line:b,ch:cm.getLine(b).length}) -
           cm.indexFromPos({line:a,ch:0}) > 6000) return {error:'该段超过 6,000 个字符，请缩小选区。'}
       cm.setSelection({line:a,ch:0},{line:b,ch:cm.getLine(b).length})
+      reading.position({from:cm.getCursor('from'),to:cm.getCursor('to')})
       return {status:'已选中，用户点击共享后才能读取新选区。'}
     },
     page(n) {
@@ -1140,6 +1168,11 @@
       if (!$('pages').children[n-1] || !preview.numPages || n > preview.numPages)
         return {error:'请先编译或核对页码。'}
       window.showPane('previewPane')
+      if (!useDesktop && call) {
+        reading.position(null)
+        clearPage()
+        unshare()
+      }
       const pages = $('pages')
       pages.scrollTop = pages.children[n-1].offsetTop
       preview.schedule()
@@ -1176,13 +1209,13 @@
   // microphone. The grant never carries audio, page images or model keys.
   function codexControls() {
     const button = $('codexConnect')
-    button.disabled = !codex && (!valid() || (useDesktop && !!call) || paragraphAccess)
+    button.disabled = !codex && (!valid() || (useDesktop && !!call) || paragraphAccess || reading.enabled)
     button.textContent = codex ? '断开 Codex' : '允许 Codex 调用'
     button.classList.toggle('primary', !codex)
     const label = panel.classList.contains('codex-only') ? '本机连接' : 'Codex 插件'
     $('codexLabel').textContent = codex ? label + (codex.owner ? ' · 已授权' : ' · 连接中') : label
     $('codexTips').hidden = !!pending || !panel.classList.contains('codex-only')
-    const conflict = paragraphAccess ? '语音换段期间不可连接 Codex。' :
+    const conflict = reading.enabled ? '语音讲解期间不可连接 Codex。' : paragraphAccess ? '语音换段期间不可连接 Codex。' :
       useDesktop && call ? '请先断开 CPM-o Desktop。' : ''
     if (!codex && (conflict || $('codexLog').dataset.conflict)) {
       $('codexLog').textContent = conflict
@@ -1202,6 +1235,7 @@
   $('codexShowVoice').onclick = () => codexView(false)
 
   function interrupted(reason) {
+    reading.clear()
     // Do not allow a delayed rewrite, navigation or Codex edit to take over
     // after the user changed direction. Keep already visible diffs for review.
     if (['locating','checking','building','draft'].includes(plan.state)) plan.pause()
@@ -1256,7 +1290,7 @@
 
   $('codexConnect').onclick = () => {
     if (codex) return codex.stop()
-    if (!inProject() || !valid() || (useDesktop && call) || paragraphAccess) return
+    if (!inProject() || !valid() || (useDesktop && call) || paragraphAccess || reading.enabled) return
     const info = $('codexLog')
     const connection = new window.DesktopBridge({
       projectId:project.id, codex:true,
@@ -1330,6 +1364,8 @@
     const model = config
     handsFree = !useDesktop && $('voiceConfirm').checked
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
+    readingTurn = -1
+    reading.start(!useDesktop && !codex)
     versionTurn = lastCommand = historyBaseline = 0
     if (!reconnecting) {
       autoChecked = -1
@@ -1342,6 +1378,7 @@
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
       paragraphAccess && '可定位并共享项目选段',
+      reading.enabled && '讲解时可共享原文摘录',
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
@@ -1365,6 +1402,7 @@
       onProgress:text => { if (call === session) message(text) },
       onTranscript:text => {
         if (call !== session) return
+        reading.check(text,session.lastAudioId)
         const reply = $('voiceReply')
         reply.textContent = text.slice(0,6000)
         if (reply.hidden) { reply.hidden = false; controls() }
@@ -1389,7 +1427,7 @@
         // rejected attempts. The provider cannot retry with different words.
         const sensitive = (name === 'cancel_rewrite' && writing?.source.localRepair) ||
           ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
-          'locate_source','propose_delete','history_edit','file_version','paper_task','fix_compile_error','paper_plan','plan_control'].includes(name)
+          'locate_source','explain_paper','propose_delete','history_edit','file_version','paper_task','fix_compile_error','paper_plan','plan_control'].includes(name)
         if (sensitive && !takeSpeech(meta)) {
           const error = '未执行，请等提示出现后，单独再说一次指令。'
           message(error)
@@ -1412,6 +1450,8 @@
         // loading, or after a failed lookup. Never offer it for confirmation.
         if (versionTurn && versionTurn === session.lastAudioId && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'本轮只操作文件版本，请另说一次改稿指令。'}
+        if (readingTurn === session.lastAudioId && ['propose_edit','rewrite_selection'].includes(name))
+          return {error:'本轮只讲解，请另说一次改稿指令。'}
         if ((writing?.checked || pending?.checked || pending?.fileRestore || pending?.localRepair) && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
@@ -1423,7 +1463,7 @@
             task:taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
             review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
-          history:direction => restore(direction,true), version:fileVersion,
+          history:direction => restore(direction,true), version:fileVersion, explain:reading.explain,
           task:(target,instruction) => {
             if (!plan.state) return paperTask(target,instruction)
             const item = {target,instruction}
@@ -1440,7 +1480,7 @@
           },
           review:reviewEdit, shareParagraph, endCall:() => session.stop()
         }, name, args, tools)
-        if (['locate_source','paper_task','fix_compile_error','propose_delete','paper_plan','plan_control'].includes(name) && result?.then) {
+        if (['locate_source','explain_paper','paper_task','fix_compile_error','propose_delete','paper_plan','plan_control'].includes(name) && result?.then) {
           const scope = locating = {done:result, epoch:taskEpoch, speech:session.lastAudioId}
           const clear = () => { if (locating === scope) locating = null }
           result.then(clear,clear)
@@ -1467,6 +1507,8 @@
         taskStatus = ''
         progress()
         source.invalidate()
+        if (reconnecting) reading.clear()
+        else reading.end()
         clearPage()
         unshare()
         if (!reconnecting) resetWriter()
@@ -1490,6 +1532,7 @@
   }
   $('voiceStop').onclick = () => call?.stop()
   $('voiceMute').onclick = () => {
+    reading.clear()
     plan.pause()
     source.cancel()
     taskEpoch++
@@ -1536,6 +1579,7 @@
     $('codexLog').textContent = ''
     call?.stop()
     paragraphs.checked = false
+    reading.end()
     resetWriter()
     owner = config = null
     displayTarget(null)

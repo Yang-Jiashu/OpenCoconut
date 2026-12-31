@@ -104,6 +104,44 @@ test('microphone repair starts one fixed diagnostic task without sharing or gran
   }
 })
 
+test('only the microphone can request a fresh, read-only paper explanation', () => {
+  const name = 'explain_paper'
+  const args = {target:' 当前位置 ',question:' 这里讲什么？ '}
+  const response = {scope:'section',evidence:[{id:'S1',text:'准确率为 85%。'}]}
+  const events = []
+  const actions = {explain(...fields) { events.push(fields); return response }}
+  assert.ok(dispatch(actions,name,args).error)
+  for (const writer of [false,true]) {
+    const ordinary = protocol(writer,{confirm:true,paragraphs:true})
+    assert.ok(dispatch(actions,name,args,ordinary.tools).error)
+    assert.doesNotMatch(ordinary.instructions,/explain_paper/)
+    const live = protocol(writer,{microphone:true})
+    assert.match(live.instructions,/explain_paper/)
+    assert.match(live.instructions,/evidence.*S1/)
+    const spec = live.tools.find(t => t.name === name).parameters
+    assert.deepEqual(spec.required,['target','question'])
+    assert.equal(spec.additionalProperties,false)
+    assert.equal(dispatch(actions,name,args,live.tools),response)
+    assert.deepEqual(events.splice(0),[['当前位置','这里讲什么？']])
+  }
+})
+
+test('explanation targets and questions are bounded and cannot add permissions or edits', () => {
+  const live = protocol(true,{microphone:true,confirm:true,paragraphs:true})
+  const args = {target:'全文',question:'总结这篇论文'}
+  const run = input => dispatch({explain:(...fields) => fields},'explain_paper',input,live.tools)
+  for (const bad of [null,[],{}, {target:'全文'},{question:'讲讲这段'},{...args,share:true},{...args,replacement:'x'},
+    {...args,target:'x'.repeat(121)},{...args,question:'x'.repeat(601)}]) assert.ok(run(bad).error)
+  for (const key of ['target','question']) {
+    for (const value of [0,null,{},['摘要'],'','　 ','x\ny','\t字','\0x','x\x7f','x\x80'])
+      assert.ok(run({...args,[key]:value}).error)
+  }
+  for (const target of ['全文','本节','选区','公式:eq:power','文'.repeat(120)]) {
+    const question = '问'.repeat(600)
+    assert.deepEqual(run({target,question}),[target,question])
+  }
+})
+
 test('valid calls pass only explicit primitive arguments to each action', () => {
   const events = []
   const actions = new Proxy({}, {get:(_,key) => (...args) => events.push([key,...args])})

@@ -313,6 +313,14 @@ Click **断开 Codex** to keep talking without Codex. Closing the panel also end
 
 You can always click **确认应用** or **放弃**. If you edit a suggestion by hand, only the buttons work. You can undo applied changes in the editor. External tools in Codex and CPM-o Desktop cannot approve suggestions or turn on the editor’s microphone.
 
+### Ask about the paper
+
+Before a call, enable **允许语音讲解章节和整篇论文**. Try “Explain the Methods section and cite your evidence” or ask “What does this mean?” after locating a passage. For a paper overview, the editor samples the abstract, introduction, methods, results and conclusions from the main TeX file and its literal includes. The edit range stays separate.
+
+Expand **讲解依据** to match S1, S2 and other excerpts to local file names and line numbers. If you see no evidence or prefer one-time sharing, use **预览此处依据** or **预览全文依据**. Review the local preview and choose **发送这些摘录并讲解** to send up to 6,000 source characters to the voice model. Turning a page does not share its image.
+
+The overview scans up to 64 files and 2.4 million characters. It may miss figures, tables, macros or computed includes. The panel flags unknown source IDs and some numbers missing from the excerpts when a transcript is available. Check the actual passages for context and meaning.
+
 ### Switching passages
 
 After you apply an edit, only text revised directly by the voice model during this call stays shared. The editor never automatically expands the selection. To switch passages, select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.

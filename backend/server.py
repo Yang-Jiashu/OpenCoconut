@@ -20,7 +20,7 @@ TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
        'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
-       'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan',
+       'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-evidence', 'voice-reading',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}

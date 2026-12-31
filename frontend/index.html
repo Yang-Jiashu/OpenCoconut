@@ -179,6 +179,8 @@
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
         <small>开启后可按语音指令向模型共享命中选段。仅在本机试修报错无需开启。</small>
         <small>同时开启语音确认后，可一次指定 2–8 处修改。每步独立确认，编译通过后再继续。</small>
+        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 允许语音讲解章节和整篇论文</label>
+        <small>提问时可向语音模型发送相关原文摘录，每次最多 6,000 字符，可跨文件。关闭时可先预览再单次发送。</small>
       </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
       <small id="voiceWriterInfo" hidden></small>
@@ -232,6 +234,15 @@
         <button type="submit">定位</button>
       </form>
       <div id="voiceMatches" hidden></div>
+      <div id="voiceReading" hidden>
+        <div class="row"><button id="voiceHere" type="button">预览此处依据</button><button id="voicePaper" type="button">预览全文依据</button></div>
+        <details id="voiceEvidence" hidden>
+          <summary id="voiceEvidenceTitle"></summary>
+          <div id="voiceSources"></div>
+          <button id="voiceExplain" type="button" class="primary" hidden>发送这些摘录并讲解</button>
+        </details>
+        <small id="voiceEvidenceNote" role="status" hidden></small>
+      </div>
       <button type="button" id="voiceVersions">查看历史版本</button>
       <div id="voicePage" hidden>
         <img id="voicePageImage" alt="准备发送的整页 PDF 缩略图">
@@ -262,6 +273,7 @@
       <p>“打断语音回答，翻回第 1 页。”</p>
     </div>
     <div id="voiceExamples"><b>试着说</b>
+      <p>“讲讲方法这一节，依据在哪？” “这篇论文解决了什么问题？”</p>
       <p>“修复第一个编译错误。”</p>
       <p>“把第二个公式里的平方改成立方。”</p>
       <p>“定位论文标题定义。” “删除选区。”</p>
@@ -458,6 +470,7 @@
 <script src="desktop-bridge.js"></script>
 <script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-targets.js"></script>
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
+<script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
 <script src="voice-plan.js"></script><script src="voice.js"></script>
 <script src="updates.js"></script>

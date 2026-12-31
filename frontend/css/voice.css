@@ -78,6 +78,11 @@ body.is-editor.voice-open {
 #voiceFind { display:flex; gap:6px; margin-top:9px; flex-wrap:wrap }
 #voiceQuery { min-width:0; flex:1 1 130px; width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:7px }
 #voiceMatches { margin-top:8px; max-height:24vh; overflow:auto }
+#voiceEvidence { margin-top:8px }
+#voiceEvidence summary { cursor:pointer; color:var(--accent); font-weight:600 }
+#voiceSources { max-height:30vh; overflow:auto; margin-block:8px; font-size:.95em }
+#voiceSources p { white-space:pre-wrap; margin:3px 0 10px }
+#voiceEvidenceNote { display:block; margin-top:6px; color:#864223 }
 #voicePanel #voiceVersions { margin-top:8px; border:0; padding:0; background:transparent; color:var(--accent) }
 #voiceMatches button { width:100%; display:block; margin-top:4px; text-align:left; white-space:normal; overflow-wrap:anywhere }
 #voicePanel.codex-only :is(#voiceFind,#voiceMatches,#voiceRecovery) { display:none }

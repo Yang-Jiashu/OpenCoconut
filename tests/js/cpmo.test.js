@@ -11,6 +11,12 @@ const next = () => new Promise(resolve => setImmediate(resolve))
 
 function setup(t, overrides = {}, clock = Date) {
   const sent = [], played = [], progress = [], ended = [], timers = new Map()
+  const images = []
+  class Image {
+    decode() {
+      return new Promise((resolve,reject) => images.push({resolve,reject}))
+    }
+  }
   class Socket {
     readyState = 1
     bufferedAmount = 0
@@ -28,7 +34,7 @@ function setup(t, overrides = {}, clock = Date) {
   }
   const window = {CPMoCore,MiniAudio}
   vm.runInNewContext(source, {
-    window, WebSocket:Socket, URL, btoa, Date:clock,
+    window, WebSocket:Socket, Image, URL, btoa, Date:clock,
     setTimeout(fn,ms) { timers.set(fn, ms); return fn },
     clearTimeout(id) { timers.delete(id) }
   })
@@ -50,7 +56,7 @@ function setup(t, overrides = {}, clock = Date) {
     receive('session.created')
     assert.equal(await ready, true)
   }
-  return {client, connect, receive, sent, played, ended, timers}
+  return {client, connect, receive, sent, played, ended, timers, images}
 }
 
 test('self-hosting accepts secure gateways and loopback without embedded credentials', t => {
@@ -82,6 +88,59 @@ test('queued units never re-share an old page or audio muted while stalled', asy
   assert.equal(atob(sent[2].input.audio_base64), '\0'.repeat(64000))
   assert.equal(client.sendText('新选区'), true)
   assert.equal(sent.at(-1).content, '新选区')
+})
+
+async function pageSession(t) {
+  const session = setup(t,{omni:true,server:'',apiKey:'fake'})
+  const {client,connect,sent} = session
+  client.frame = image => image ? image.src.split(',')[1] : 'blank'
+  await connect()
+  return {...session,
+    share:n => client.sendPage('data:image/jpeg;base64,' + btoa(String(n)),n),
+    frame:() => {
+      client.chunk(unit)
+      return sent.at(-1).input.video_frames[0]
+    }
+  }
+}
+
+test('switching pages blanks pending frames and only announces the newest successful decode', async t => {
+  const {share,frame,images,sent} = await pageSession(t)
+  const first = share(1)
+  images[0].resolve()
+  assert.equal(await first,true)
+  assert.equal(frame(),btoa('1'))
+  const second = share(2)
+  assert.equal(frame(),'blank')
+  const third = share(3)
+  images[2].resolve()
+  assert.equal(await third,true)
+  images[1].resolve()
+  assert.equal(await second,false)
+  assert.equal(frame(),btoa('3'))
+  const notices = sent.filter(event => event.type === 'input.standalone_event')
+  assert.equal(notices.length,2)
+  assert.match(notices.at(-1).content,/第 3 页/)
+})
+
+test('a failed, cancelled or unannounced page stays out of subsequent frames', async t => {
+  const {client,share,frame,images,sent} = await pageSession(t)
+  client.page = 'old'
+  const failed = share(1)
+  images[0].reject(new Error('decode'))
+  assert.equal(await failed,false)
+  assert.equal(frame(),'blank')
+  const cancelled = share(2)
+  client.clearPage()
+  images[1].resolve()
+  assert.equal(await cancelled,false)
+  assert.equal(frame(),'blank')
+  assert.ok(!sent.some(event => event.type === 'input.standalone_event'))
+  client.sendText = () => false
+  const rejected = share(3)
+  images[2].resolve()
+  assert.equal(await rejected,false)
+  assert.equal(frame(),'blank')
 })
 
 test('manual interruption silences the old reply but a passive listen keeps the buffered tail', async t => {
