@@ -4,11 +4,14 @@ import json
 import os
 import re
 import secrets
-import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+
+from . import remembered_keys
+from .credentials import account
+from .remembered_keys import Secret
 
 
 _DEFAULT = 'gpt-realtime-mini'
@@ -21,12 +24,16 @@ _SESSIONS = {}
 @dataclass(frozen=True)
 class _Session:
     model: str
-    key: str = field(repr=False)
+    key: Secret
     raw: Optional[bytes] = field(repr=False)
+    disable_env: bool = False
     revision: str = field(default_factory=lambda: secrets.token_hex(16))
 
-    def public(self):
-        return dict(model=self.model, revision=self.revision, hasKey=bool(self.key))
+    def public(self, data):
+        result = dict(model=self.model, revision=self.revision, hasKey=bool(self.key.value))
+        if data.get('includeStorage') is True:
+            result.update(self.key.storage())
+        return result
 
 
 def _model(value):
@@ -36,13 +43,7 @@ def _model(value):
     return value
 
 
-def _key(value):
-    if not isinstance(value, str) or not re.fullmatch(r'[!-~]{0,8192}', value):
-        raise ValueError('语音密钥格式无效，请检查空格或换行。')
-    return value
-
-
-def _load(path):
+def _load(path, *, retry=False):
     previous = _SESSIONS.get(path)
     try:
         if path.is_symlink() or (path.exists() and not path.is_file()):
@@ -53,14 +54,25 @@ def _load(path):
                 raw = src.read(1025)
             if len(raw) > 1024:
                 raise ValueError
-        if previous and previous.raw == raw:
+        if previous and previous.raw == raw and not (retry and previous.key.error):
             return previous
-        model = _model(json.loads(raw)['model']) if raw is not None else _DEFAULT
+        doc = json.loads(raw) if raw is not None else {'model': _DEFAULT}
+        model = _model(doc['model'])
+        saved, disable_env = doc.get('remembered', False), doc.get('disableEnvironment', False)
+        if not isinstance(saved, bool) or not isinstance(disable_env, bool):
+            raise ValueError
         # The destination is fixed. Never borrow a text provider's credential.
-        key = previous.key if previous else _key(os.environ.get('OPENCOCONUT_AI_VOICE_KEY', ''))
+        if saved:
+            key = Secret.restore(account(path.parent, 'openai-realtime'))
+            if key.error and previous and previous.raw == raw:
+                return previous
+        elif disable_env or previous:
+            key = Secret()
+        else:
+            key = Secret.environment(os.environ.get('OPENCOCONUT_AI_VOICE_KEY', ''))
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         raise ValueError('无法读取语音设置，请检查本机配置和语音环境密钥。') from None
-    current = _Session(model, key, raw)
+    current = _Session(model, key, raw, disable_env)
     _SESSIONS[path] = current
     return current
 
@@ -68,32 +80,33 @@ def _load(path):
 def settings(state_dir, data):
     path = state_dir / 'voice-model.json'
     with _LOCK:
-        current = _load(path)
+        current = _load(path, retry=data.get('command') == 'get')
         if data.get('command') == 'get':
-            return current.public()
+            return current.public(data)
         if data.get('command') != 'save':
             raise ValueError('未知语音设置操作。')
         if 'revision' in data and data['revision'] != current.revision:
             raise ValueError(_STALE)
         model = _model(data.get('model', current.model))
-        key = _key(data.get('apiKey', current.key))
+        key, secret_change = current.key.edit(data)
+        disable_env = current.disable_env or data.get('apiKey') == ''
         raw = current.raw
-        if model != current.model:
-            raw = json.dumps(dict(model=model)).encode()
+        if model != current.model or secret_change is not None or disable_env != current.disable_env:
+            doc = dict(model=model)
+            if key.remembered:
+                # Rotate the marker even if only the secret has changed.
+                doc.update(remembered=True, change=secrets.token_hex(16))
+            if disable_env:
+                doc['disableEnvironment'] = True
+            raw = json.dumps(doc).encode()
+            slot = account(path.parent, 'openai-realtime')
             try:
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-                try:
-                    with tmp:
-                        tmp.write(raw)
-                    os.replace(tmp.name, path)
-                finally:
-                    Path(tmp.name).unlink(missing_ok=True)
+                remembered_keys.write(path, raw, slot, secret_change)
             except OSError:
                 raise ValueError('无法保存语音模型设置，请检查本机数据目录。') from None
-        session = _Session(model, key, raw)
+        session = _Session(model, key, raw, disable_env)
         _SESSIONS[path] = session
-        return session.public()
+        return session.public(data)
 
 
 def _valid_sdp(value):
@@ -119,7 +132,7 @@ def _exchange(session, offer):
         f'Content-Type: application/json\r\n\r\n{json.dumps(config)}\r\n'
         f'--{boundary}--\r\n'
     ).encode('ascii')
-    headers = {'Authorization': 'Bearer ' + session.key, 'Accept': 'application/sdp',
+    headers = {'Authorization': 'Bearer ' + session.key.value, 'Accept': 'application/sdp',
                'Content-Type': 'multipart/form-data; boundary=' + boundary}
     # HTTPConnection does not forward credentials on redirects. Discard all
     # error bodies, which may quote request details or carry sensitive SDP.
@@ -139,7 +152,9 @@ def connect(state_dir, data):
         session = _load(path)
         if data.get('revision') != session.revision:
             raise ValueError(_STALE)
-    if not session.key:
+    if session.key.error:
+        raise ValueError(session.key.error)
+    if not session.key.value:
         raise ValueError('请先设置 OpenAI 实时语音 API 密钥。')
     offer = data.get('sdp')
     if not _valid_sdp(offer):

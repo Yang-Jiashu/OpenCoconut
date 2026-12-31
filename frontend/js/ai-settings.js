@@ -1,7 +1,45 @@
 'use strict'
+// Only show key presence. Never populate a password field with stored data.
+window.credentialChoice = prefix => {
+  const key = $(prefix+'Key'), forget = $(prefix+'Forget'), remember = $(prefix+'Remember')
+  let stored, available, problem
+  function describe() {
+    remember.disabled = !available || forget.checked
+    $(prefix+'KeyInfo').textContent = forget.checked ? '保存后清除当前服务的密钥。'
+      : problem || (!available ? '系统凭据存储不可用，无法记住新密钥。'
+        : stored && !remember.checked ? '保存时会删除系统中该服务的密钥。'
+        : stored ? '密钥已存入系统凭据库，留空可继续使用。'
+        : remember.checked ? '保存到系统凭据库，重启后自动使用。'
+        : '未勾选时仅临时使用。')
+  }
+  remember.onchange = describe
+  forget.onchange = () => {
+    key.value = ''
+    key.disabled = forget.checked
+    describe()
+  }
+  return {
+    reset(config) {
+      available = !!config.canRemember
+      stored = remember.checked = !!config.remembered
+      problem = config.storageError
+      forget.checked = key.disabled = false
+      key.value = ''
+      key.placeholder = config.hasKey ? '已设置，留空保留原密钥' : '如服务要求，请输入密钥'
+      $(prefix+'Remove').hidden = !config.hasKey && !stored
+      describe()
+    },
+    fields() {
+      if (forget.checked) return {apiKey:'',remember:false}
+      const value = key.value.trim()
+      return {...(value ? {apiKey:value} : {}),remember:remember.checked}
+    }
+  }
+}
 ;(() => {
   const panel = $('aiSettings'), fields = $('aiFields'), service = $('aiProvider')
-  const address = $('aiBaseUrl'), model = $('aiModel'), key = $('aiKey'), forget = $('aiForget')
+  const address = $('aiBaseUrl'), model = $('aiModel'), key = $('aiKey')
+  const choice = window.credentialChoice('ai')
   const error = $('aiSettingsError')
   const presets = {
     codex: {name:'Codex', url:''},
@@ -20,7 +58,7 @@
   // Resolve the destination from the server's normalized configuration, never
   // from unsaved form controls. A read only contacts the local editor.
   async function read() {
-    const config = await api('aiSettings', {command:'get'})
+    const config = await api('aiSettings', {command:'get',includeStorage:true})
     if (!config?.revision || !['codex','compatible','ollama'].includes(config.provider)) {
       throw Error('无法读取模型设置，请重新启动 OpenCoconut。')
     }
@@ -34,12 +72,10 @@
   }
 
   function resetKey() {
-    const keep = saved.hasKey && saved.provider === provider() &&
-      saved.baseUrl === address.value.trim().replace(/\/+$/, '')
-    key.value = ''
-    key.placeholder = keep ? '已设置，留空保留原密钥' : '如服务要求，请输入密钥'
-    $('aiRemove').hidden = !keep
-    forget.checked = false
+    const base = address.value.trim().replace(/\/+$/, '').replace(/^[a-z]+:\/\/[^/]+/i,s => s.toLowerCase())
+    const matches = item => item.provider === provider() && item.baseUrl === base
+    const stored = saved.savedTargets?.some(matches)
+    choice.reset(matches(saved) ? saved : {canRemember:saved.canRemember,hasKey:stored,remembered:stored})
     key.disabled = provider() === 'codex'
   }
   function changeService() {
@@ -60,7 +96,6 @@
   }
   service.onchange = changeService
   address.oninput = resetKey
-  forget.onchange = () => { key.value = ''; key.disabled = forget.checked }
 
   async function open() {
     if (panel.open || saving) return
@@ -85,8 +120,7 @@
     if (!panel.open || !saved || fields.disabled) return
     const data = {command:'save', revision:saved.revision, provider:provider(),
       baseUrl:address.value.trim(), model:model.value.trim()}
-    if (forget.checked) data.apiKey = ''
-    else if (!key.disabled && key.value.trim()) data.apiKey = key.value.trim()
+    if (provider() !== 'codex') Object.assign(data,choice.fields())
     fields.disabled = $('aiSave').disabled = $('aiCancel').disabled = saving = true
     error.textContent = ''
     try {

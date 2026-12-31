@@ -260,7 +260,9 @@ python3 -X utf8 tools/benchmark.py --pages 20 --runs 7 --replay
 
 **发送和密钥**　保存设置、选中文字和编译都不会请求模型。确认发送时，助手把指令、选段或日志及补充要求发到显示的目标，云端服务可能收费。发送前请核对未公开材料和会议政策。
 
-服务、地址和模型名保存在本机应用数据目录。手填密钥仅保存在服务进程内存中，退出后失效。切换服务或基地址时请重新填写密钥。也可先保存目标，再设置 `OPENCOCONUT_AI_KEY` 并重启服务。环境密钥绑定原服务和地址，勾选清除密钥并保存后不再自动加载。
+想在重启后继续用同一把密钥，在模型或语音设置里输入密钥，勾选 **在本机记住密钥** 并保存。下次输入框会留空，直接使用即可。需要删除时选回对应服务，勾选 **清除密钥** 并保存。未勾选记住时，手填密钥只供本次使用。
+
+密钥保存在 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service（需安装 `secret-tool`）。系统存储不可用时不会改存明文。文字助手按服务和基地址分开保存，与语音密钥相互独立。也可先保存目标，再通过 `OPENCOCONUT_AI_KEY` 启动。环境变量中的密钥不会自动写入凭据库。
 
 ## Codex 插件
 
@@ -372,7 +374,7 @@ codex plugin add opencoconut@opencoconut-local
 
 在「语音 → 设置」选「CPM-o 内置双工」。编辑器内置了 [CPM-o Desktop 的协议编解码和音频队列](../third_party/cpmo/README.md)。无需安装桌面客户端，也不需要 Codex。模型服务需另行配置。
 
-- **ModelBest**　填写有 MiniCPM-o 5.5 权限的密钥。密钥只保留在页面内存。切换并保存其他服务或刷新页面会清除密钥。
+- **ModelBest**　填写有 MiniCPM-o 5.5 权限的密钥。勾选「在本机记住密钥」并保存，下次打开会自动选回该站点。中国站和国际站各保存一把密钥。临时密钥只保留在当前页面。
 - **自托管**　先启动兼容 semantic-v5 的双工模型服务，再填它的 WebSocket 地址，例如 `ws://127.0.0.1:8000/v1/realtime`。该地址仅为示例。直连 worker 时保持「使用排队网关」关闭。使用会发送 `session.queue_done` 的网关时勾选它。远程地址须使用 WSS。当前浏览器直连要求端点支持无额外鉴权头的连接。只使用受信任的服务，勿将密钥放进地址。编辑器不会向它转发 ModelBest 密钥。
 
 保存后点「开始对话」。通话面板显示收音和播放电平。展开收发计数可查看发送间隔、最近一包从发出到收到处理回执的时间，以及本机待发送的数据量。回执代表输入已处理，每包不一定都有语音回复。这些诊断数据只保留在本次通话的内存中。
@@ -397,8 +399,8 @@ codex plugin add opencoconut@opencoconut-local
 
 麦克风音频及授权的材料会发送给所选服务，可能产生费用。模型不能自行截图、共享页面或操作其他应用。结束通话、关闭面板、切换文件或返回主页都会关闭麦克风。浏览器模式需本机地址或 HTTPS。
 
-- **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** 默认模型为 `gpt-realtime-mini`，可更换。密钥保留到本地服务退出，也可用 `OPENCOCONUT_AI_VOICE_KEY` 启动时加载。
-- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** 为实验性接入。按密钥的签发站点选择中国站（.cn）或[国际站（.ai）](https://platform.modelbest.ai/console/docs/api/o5_5)。切换站点需重新输入密钥，请确认有模型权限和可用额度。使用官方本地浏览器 WebSocket 鉴权，默认纯语音。需要看图时，通话前勾选「允许手动分享 PDF 单页」。确认后每秒发送同一张已选页面图像，停止共享后改为发送空白画面。静音时仍会发送静音数据，点「结束」断开。未使用摄像头。
+- **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** 默认模型为 `gpt-realtime-mini`，可更换。可勾选「在本机记住密钥」，也可用 `OPENCOCONUT_AI_VOICE_KEY` 启动时加载。
+- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** 为实验性接入。按密钥的签发站点选择中国站（.cn）或[国际站（.ai）](https://platform.modelbest.ai/console/docs/api/o5_5)。请确认有模型权限和可用额度。使用已记住的密钥时，浏览器凭一次性票据连接本机服务，由本机服务向所选站点发起 WebSocket 连接。临时密钥由浏览器直连。默认纯语音。需要看图时，通话前勾选「允许手动分享 PDF 单页」。确认后每秒发送同一张已选页面图像，停止共享后改为发送空白画面。静音时仍会发送静音数据，点「结束」断开。未使用摄像头。
 - **验证与录屏**　已在 Edge 中用 ModelBest 中国站的 MiniCPM-o 5.5 实测两页示例。说“确认”后，源码和正式 PDF 中的 x² 均变为 x³。按麦克风活动估算，从开口到新版 PDF 首页显示约 1.57 秒，从说完算约 1.28 秒。仅测了一次，耗时会随语音分帧、网络、模型负载和稿件而变化。HTTP 401 表示鉴权失败，请核对平台与密钥。安装 Playwright 1.60+ 和 Chromium 后，在仓库根目录执行 `python3 tools/record_minicpm.py --check` 可离线检查示例、编译及录屏，需已缓存示例宏包。运行 `python3 tools/record_minicpm.py --output demo.webm` 可在隔离示例里自行通话。工具在输入密钥后开始录制浏览器页面，收到真实改稿调用并确认应用后才导出无声 WebM。录制期间请勿打开私人材料。
 
 **想试试边听边改图？** [审稿人追问示例](../tools/demo/reviewer)包含三轮实测、分步提词和录制命令。用 `--scene reviewer --with-audio` 可以录下麦克风和助手声音，需要 FFmpeg。默认录屏保持静音。

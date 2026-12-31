@@ -134,6 +134,9 @@ def action(data, displayed=None):
     if op in ('voiceAsrStatus', 'voiceTranscribe'):
         from . import voice_asr
         return voice_asr.status() if op == 'voiceAsrStatus' else voice_asr.transcribe(data)
+    if op == 'modelbest':
+        from . import modelbest
+        return modelbest.settings(STATE, data)
     if op in ('voiceSettings', 'voiceConnect'):
         from . import voice
         if op == 'voiceSettings':
@@ -252,6 +255,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host') != host:
             return self.send_error(403)
+        if self.path == '/modelbest':
+            from . import voice_relay
+            return voice_relay.upgrade(self, host, STATE)
         if self.path == '/':
             page = (paths.FRONTEND/'index.html').read_text(encoding='utf-8').replace('SESSION_TOKEN', TOKEN)
             page = page.replace('PROJECTS_DIRECTORY', paths.projects_dir().name)

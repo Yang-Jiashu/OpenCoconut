@@ -337,9 +337,13 @@
     <input id="voiceModel" required maxlength="128" dir="ltr" spellcheck="false" placeholder="gpt-realtime-mini">
     <label for="voiceKey">OpenAI API Key</label>
     <input id="voiceKey" type="password" dir="ltr" autocomplete="off" spellcheck="false">
-    <label id="voiceRemove" hidden><input type="checkbox" id="voiceForget"> 保存时清除本次密钥</label>
-    <small id="voiceMiniHint" hidden>仅在本页内存中保存。请使用对应站点的密钥。</small>
-    <small id="voiceOpenAIHint">密钥仅在当前本地服务进程中有效。也可在启动前设置环境变量 <code>OPENCOCONUT_AI_VOICE_KEY</code>。</small>
+    <div class="keyOptions" id="voiceKeyOptions">
+      <label><input type="checkbox" id="voiceRemember" autocomplete="off"> 在本机记住密钥</label>
+      <label id="voiceRemove" hidden><input type="checkbox" id="voiceForget" autocomplete="off"> 清除密钥</label>
+      <small id="voiceKeyInfo" role="status"></small>
+    </div>
+    <small id="voiceMiniHint" hidden></small>
+    <small id="voiceOpenAIHint">也可在启动前设置环境变量 <code>OPENCOCONUT_AI_VOICE_KEY</code>。</small>
     </div>
     <div id="voiceSettingsError" role="alert"></div>
     <div class="row"><small>保存不会开启麦克风。</small><i></i><button class="primary" id="voiceSave" disabled>保存语音设置</button></div>
@@ -436,9 +440,14 @@
       <label for="aiModel">模型名称</label>
       <input id="aiModel" maxlength="256" dir="ltr" spellcheck="false" autocapitalize="off">
       <div id="aiSecret">
-        <div><label for="aiKey">API Key</label><label id="aiRemove" hidden><input type="checkbox" id="aiForget"> 保存时清除密钥</label></div>
+        <label for="aiKey">API Key</label>
         <input id="aiKey" type="password" dir="ltr" autocomplete="off" spellcheck="false">
-        <small>手填密钥仅在当前服务进程中有效。重启时可通过 <code>OPENCOCONUT_AI_KEY</code> 加载。</small>
+        <div class="keyOptions">
+          <label><input type="checkbox" id="aiRemember" autocomplete="off"> 在本机记住密钥</label>
+          <label id="aiRemove" hidden><input type="checkbox" id="aiForget" autocomplete="off"> 清除密钥</label>
+          <small id="aiKeyInfo" role="status"></small>
+        </div>
+        <small>也可在启动前设置环境变量 <code>OPENCOCONUT_AI_KEY</code>。</small>
       </div>
     </fieldset>
     <div id="aiSettingsError" role="alert"></div>

@@ -57,7 +57,7 @@
     async open() {
       const o = this.options
       if (o.server && !validServer(o.server)) return this.finish('双工服务地址无效。')
-      if (!o.server && !validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
+      if (!o.server && !o.ticket && !validKey(o.apiKey)) return this.finish('请填写有效的 ModelBest 密钥。')
       this.audio = new window.MiniAudio({
         duck:o.duck, bufferMs:70,
         onMeter:data => { this.stats.meter = data; this.stats.meterAt = Date.now() },
@@ -88,9 +88,18 @@
       const url = new URL(o.server || endpoint(o.international))
       url.searchParams.set('mode', mode)
       if (!url.searchParams.has('ref_audio_lang')) url.searchParams.set('ref_audio_lang','zh')
-      // Cloud subprotocol credentials must never be copied to another server.
-      const ws = this.ws = o.server ? new WebSocket(url.href) :
-        new WebSocket(url.href, ['map.realtime','map-api-key.' + o.apiKey])
+      // Request a short-lived ticket only after microphone permission. The
+      // authenticated relay is pinned to this editor, not the settings URL.
+      let ws
+      if (o.server) ws = new WebSocket(url.href)
+      else if (o.ticket) {
+        let ticket
+        try { ticket = (await o.ticket()).ticket } catch { /* stale settings */ }
+        if (this.closed) return
+        if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) return this.finish('请重新打开语音设置，核对已保存的密钥。')
+        ws = new WebSocket('ws://'+location.host+'/modelbest',['map.realtime','oc-ticket.'+ticket])
+      } else ws = new WebSocket(url.href, ['map.realtime','map-api-key.' + o.apiKey])
+      this.ws = ws
       delete o.apiKey
       // A direct worker expects init immediately. MiniCPM-o-Demo gateways
       // attach a worker only after queue_done and can discard an early init.
@@ -110,6 +119,7 @@
         else this.init()
       }
       ws.onerror = () => this.finish(o.server ? '无法连接双工服务，请检查地址和模型状态。' :
+        o.ticket ? '连接失败，请检查系统凭据库是否解锁、站点密钥和网络。' :
         'ModelBest 连接失败，请检查网络、密钥、余额和 5.5 模型权限。')
       ws.onclose = () => this.finish('双工服务已断开连接。')
       ws.onmessage = e => {

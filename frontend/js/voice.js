@@ -28,12 +28,36 @@
   let writer, writing, codex, lookup = 0
   const states = {connecting:'连接中', listening:'正在听', hearing:'听你说', speaking:'回答中', thinking:'思考中', available:'已允许调用'}
   let config, settings, settingsError, owner, target, pending, call, state, muted, request = 0, saving = false
-  // The local-only ModelBest credential never enters the OpenAI settings API.
+  // A temporary ModelBest key stays on this page. For remembered keys the
+  // browser gets a single-use ticket, never the contents of the OS keychain.
   const provider = $('voiceProvider')
+  const choice = window.credentialChoice('voice')
   let useMini = false, useDesktop = false, miniKey = '', miniServer = '', gateway = false, omni = false, duck = true
   let miniProvider = 'modelbest'
   const isCloud = () => ['modelbest', 'modelbest-ai'].includes(provider.value)
-  const miniConfig = () => ({model:'MiniCPM-o-5.5',hasKey:!!(miniServer || miniKey)})
+  let profile, loadingProfile
+  const miniConfig = () => ({model:'MiniCPM-o-5.5',hasKey:!!(miniServer || miniKey || profile?.active === miniProvider)})
+  async function loadProfile(reload = false) {
+    if (profile && !reload) return
+    if (!loadingProfile) {
+      loadingProfile = api('modelbest',{command:'get'}).then(value => {
+        if (!Array.isArray(value?.saved) || typeof value.revision !== 'string') throw Error()
+        if (!profile && value.active) {
+          useMini = true
+          miniProvider = value.active
+        }
+        profile = value
+      }).catch(() => {
+        // A problem with the key store must not disable session-only use.
+        profile = {saved:[],active:'',canRemember:false,storageError:'无法读取 ModelBest 密钥设置，目前仅可临时使用。'}
+      }).finally(() => { loadingProfile = null })
+    }
+    await loadingProfile
+  }
+  async function selectSite(site = '', value) {
+    if (site === profile.active && value === undefined) return
+    profile = await api('modelbest',{command:'save',provider:site,revision:profile.revision,apiKey:value})
+  }
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
   // A private repair is never a shared target, even after it passes a trial.
@@ -178,7 +202,7 @@
   }
 
   async function openAISettings() {
-    const data = await api('voiceSettings', {command:'get'})
+    const data = await api('voiceSettings', {command:'get',includeStorage:true})
     if (typeof data?.revision !== 'string' || !data.revision || typeof data.model !== 'string' ||
         !data.model || typeof data.hasKey !== 'boolean') throw Error('OpenAI 语音设置无效。')
     return data
@@ -191,6 +215,8 @@
     $('voiceWriterChoice').hidden = useDesktop
     $('voiceDestination').textContent = '正在读取语音设置…'
     controls()
+    await loadProfile()
+    if (id !== request || !inProject()) return
     if (useDesktop) {
       $('voiceDestination').textContent = 'CPM-o Desktop · 本机工具'
       $('voicePrivacy').textContent = '授权后，本机工具可读取下方选区、提出修改、编译、查询状态、翻页和缩放。选区可能发给桌面端模型。写入需你确认。与 Codex 插件共用本机连接，请先断开另一端。'
@@ -319,15 +345,15 @@
     $('voiceServerBox').hidden = $('voiceServer').disabled = !custom
     $('voiceServer').value = custom ? miniServer : ''
     $('voiceGateway').checked = custom && !!miniServer && gateway
-    dialog.querySelector('label[for=voiceKey]').hidden = key.hidden = key.disabled = custom
-    const current = mini ? {...miniConfig(), hasKey:provider.value === miniProvider && !!miniKey} : settings
-    key.placeholder = current.hasKey ? '已设置，留空保留现有密钥' : '请输入密钥'
-    $('voiceForget').checked = false
-    $('voiceRemove').hidden = custom || !current.hasKey
+    const remembered = profile.saved.includes(provider.value)
+    const current = mini ? {...miniConfig(),remembered,canRemember:profile.canRemember,
+      storageError:profile.storageError,hasKey:remembered || provider.value === miniProvider && !!miniKey} : settings
+    choice.reset(current)
+    dialog.querySelector('label[for=voiceKey]').hidden = key.hidden = key.disabled = $('voiceKeyOptions').hidden = custom
     $('voiceMiniHint').hidden = !isCloud()
     if (isCloud()) {
       const host = provider.value === 'modelbest-ai' ? 'api.modelbest.ai' : 'api.modelbest.cn'
-      $('voiceMiniHint').textContent = '浏览器直连 ' + host + '。密钥只保存在本页内存中，切换站点后需重新填写。'
+      $('voiceMiniHint').textContent = '仅用于 ' + host + '。记住后由本机服务连接，临时密钥由浏览器直连。'
     }
     $('voiceMiniOptions').hidden = !mini
     $('voiceOpenAIHint').hidden = mini
@@ -353,6 +379,8 @@
     if (call) call.stop()
     settings = null
     const id = ++request
+    await loadProfile(true)
+    if (id !== request || dialog.open || saving) return
     settingsError = '正在读取 OpenAI 语音设置…'
     provider.value = useDesktop ? 'desktop' : miniServer ? 'cpmo' : useMini ? miniProvider : 'openai'
     dialog.showModal()
@@ -373,53 +401,48 @@
     }
   }
 
-  $('voiceForget').onchange = () => { key.value = ''; key.disabled = $('voiceForget').checked }
   $('voiceForm').onsubmit = async event => {
     event.preventDefault()
     if (saving || !dialog.open) return
-    if (provider.value === 'desktop') {
-      useDesktop = true
-      useMini = false
-      miniServer = miniKey = ''
-      dialog.close()
-      return
-    }
-    if (isCloud() || provider.value === 'cpmo') {
-      const custom = provider.value === 'cpmo'
-      const server = custom ? $('voiceServer').value.trim() : ''
-      if (custom && !window.MiniCPMVoice.validServer(server)) {
-        $('voiceSettingsError').textContent = '请填写本机 ws:// 或远程 wss:// 模型地址，勿包含密钥或账号。'
-        return
-      }
-      // A blank field can retain a credential only on the same origin.
-      const saved = provider.value === miniProvider ? miniKey : ''
-      const next = custom || $('voiceForget').checked ? '' : key.value.trim() || saved
-      if (next && !window.MiniCPMVoice.validKey(next)) {
-        $('voiceSettingsError').textContent = '请检查 ModelBest 密钥格式。'
-        return
-      }
-      useDesktop = false
-      useMini = true
-      miniServer = server
-      gateway = custom && $('voiceGateway').checked
-      if (!custom) miniProvider = provider.value
-      miniKey = next
-      omni = $('voiceOmni').checked
-      duck = $('voiceDuck').checked
-      key.value = ''
-      dialog.close()
-      return
-    }
-    if (!settings || provider.value !== 'openai') return
-    const args = {command:'save', model:$('voiceModel').value.trim(), revision:settings.revision}
-    if ($('voiceForget').checked) args.apiKey = ''
-    else if (key.value.trim()) args.apiKey = key.value.trim()
+    const site = provider.value, cloud = isCloud(), custom = site === 'cpmo'
+    if (!settings && site === 'openai') return
+    const server = custom ? $('voiceServer').value.trim() : ''
+    const input = choice.fields()
     provider.disabled = $('voiceSave').disabled = $('voiceCancel').disabled = saving = true
     try {
-      await api('voiceSettings', args)
-      useDesktop = false
-      useMini = false
-      miniServer = miniKey = ''
+      if (custom && !window.MiniCPMVoice.validServer(server))
+        throw Error('请填写本机 ws:// 或远程 wss:// 模型地址，勿包含密钥或账号。')
+      let temporary = ''
+      if (cloud) {
+        const saved = profile.saved.includes(site)
+        const value = input.apiKey ?? (site === miniProvider ? miniKey : '')
+        if (value && !window.MiniCPMVoice.validKey(value)) throw Error('请检查 ModelBest 密钥格式。')
+        if (input.remember) {
+          if (!value && !saved) throw Error('请先输入要记住的密钥。')
+          await selectSite(site,value || undefined)
+        } else {
+          // Deselecting a site never sends a temporary key to the local API.
+          if (saved) await selectSite(site,'')
+          else await selectSite()
+          temporary = value
+        }
+        miniProvider = site
+      } else {
+        if (site === 'openai') {
+          await api('voiceSettings',{command:'save',model:$('voiceModel').value.trim(),revision:settings.revision,...input})
+        }
+        await selectSite()
+      }
+      useDesktop = site === 'desktop'
+      useMini = cloud || custom
+      miniKey = temporary
+      miniServer = server
+      gateway = custom && $('voiceGateway').checked
+      if (useMini) {
+        omni = $('voiceOmni').checked
+        duck = $('voiceDuck').checked
+      }
+      key.value = ''
       dialog.close()
     } catch (e) { $('voiceSettingsError').textContent = e.message }
     finally { provider.disabled = $('voiceSave').disabled = $('voiceCancel').disabled = saving = false }
@@ -1409,7 +1432,8 @@
         guard.begin(id)
       },
       onSpeechEnd:id => { if (call === session) guard?.end(id) },
-      ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni,gateway,duck} : {}),
+      ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni,gateway,duck,
+        ticket:!miniServer && !miniKey ? () => api('modelbest',{command:'ticket',provider:miniProvider,revision:profile.revision,omni}) : null} : {}),
       tools, instructions,
       connect:(sdp, signal) => api('voiceConnect', {revision:model.revision,sdp}, null, signal),
       onState:next => {
