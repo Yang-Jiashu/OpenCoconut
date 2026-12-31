@@ -185,7 +185,7 @@
           <label><input id="voiceLocalASR" type="checkbox" autocomplete="off" checked> 在本机识别我的问题</label>
           <small id="voiceAsrInfo">使用同一麦克风，语音片段交给本机识别，不另发云端。</small>
           <label><input id="voiceReason" type="checkbox" autocomplete="off"> 用文字助手讲解并复核</label>
-          <small id="voiceReasonInfo">默认只读原文。开启后会向选定的文字助手发送问题、摘录及待核对的回答，每次最多两次请求，可能计费。</small>
+          <small id="voiceReasonInfo">默认只读原文。开启后会向选定的文字助手发送问题、源码或 PDF 正文摘录及待核对的回答，每次最多两次请求，可能计费。</small>
           <label for="voiceVision">PDF 看图</label>
           <select id="voiceVision" autocomplete="off">
             <option value="local">本机定位和读图注，不发图</option>
@@ -211,7 +211,8 @@
       <div id="voiceAnswer" dir="auto" hidden></div>
       <section id="voiceVisual" hidden>
         <b id="voiceVisualTitle"></b>
-        <button type="button" id="voiceVisualLocate" title="在 PDF 中定位并高亮">
+        <div id="voicePassages"></div>
+        <button type="button" id="voiceVisualLocate" title="在 PDF 中定位并高亮" hidden>
           <img id="voiceVisualImage" alt="本次问答对应的 PDF 区域">
         </button>
         <small id="voiceVisualText" dir="auto"></small>
@@ -513,6 +514,7 @@
 <script src="desktop-bridge.js"></script>
 <script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-targets.js"></script>
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
+<script src="voice-documents.js"></script><script src="voice-rank.js"></script>
 <script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
 <script src="voice-intent.js"></script><script src="voice-asr.js"></script>
 <script src="voice-pdf.js"></script><script src="voice-visual.js"></script>

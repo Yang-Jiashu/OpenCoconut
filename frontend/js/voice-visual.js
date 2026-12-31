@@ -56,7 +56,7 @@
     }
   }
 
-  function create({session,reading,live,report,state,mode,model}) {
+  function create({session,reading,live,report,state,mode,model,answer}) {
     const panel = $('voiceVisual'), title = $('voiceVisualTitle'), details = $('voiceVisualText')
     const img = $('voiceVisualImage'), caption = $('voiceVisualStatus'), send = $('voiceVisualSend')
     const locate = $('voiceVisualLocate'), pages = $('pages')
@@ -83,8 +83,9 @@
         sheet = null
       }
       locate.onclick = send.onclick = null
+      $('voicePassages').replaceChildren()
       img.removeAttribute('src')
-      send.hidden = panel.hidden = true
+      locate.hidden = send.hidden = panel.hidden = true
       title.textContent = caption.textContent = details.textContent = ''
     }
     function navigated() {
@@ -158,6 +159,30 @@
       const active = item.active = () => current() && fresh() && !item.controller.signal.aborted
       state.textContent = '正在本机查找 PDF 页码和图注…'
       try {
+        // A request about page text never rasterizes the page or invokes the
+        // vision model. Only the cited passages use the text answer policy.
+        if (target.ask === 'text') {
+          const {page,paragraph} = target
+          const result = await window.VoicePDF.passage({doc:item.doc,page,paragraph,question:target.query,active})
+          if (!active()) return
+          if (result.error) return report(result.error,'找不到对应的 PDF 正文')
+          title.textContent = 'PDF 第 '+page+' 页 · '+(paragraph ? '推测第 '+paragraph+' 段，请核对高亮' : '讲解依据')
+          const evidence = result.blocks.map(({text,box},i) => {
+            const id = 'S'+(i+1), button = document.createElement('button')
+            button.textContent = id+' · '+text
+            button.onclick = () => { if (active()) sheet = focus({page,box}) }
+            $('voicePassages').append(button)
+            return {id,role:'PDF 正文',text}
+          })
+          panel.hidden = false
+          caption.textContent = '点按摘录定位原文 · 未发送页面图片'
+          sheet = focus({page,box:result.blocks[0].box})
+          last = {doc:item.doc,owner:item.owner,version:item.version,viewer:preview.proofPage(),target:{page,paragraph,prose:true}}
+          const packet = {scope:'PDF 正文',partial:result.partial,evidence}
+          // Provider tool arguments alone cannot authorize another provider.
+          await answer(packet,target.query || '概括本页内容',page,trusted)
+          return
+        }
         const result = await window.VoicePDF.resolve({doc:item.doc,target,active})
         if (!active()) return
         if (result.error) {

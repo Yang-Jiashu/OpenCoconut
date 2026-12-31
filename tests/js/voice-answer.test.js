@@ -12,6 +12,14 @@ const verdict = {sourceId:'S1',entailed:true}
 const ok = {verdicts:[verdict],inScope:true}
 const local = (evidence,q = question) => answer({question:q,packet:{...packet,evidence}})
 
+test('physical page overviews still quote the evidence after removing a page number', async () => {
+  for (const q of ['提到了什么？','What does   cover?', '那 的呢？']) {
+    const result = await answer({question:q,packet:{scope:'PDF 正文',evidence:[source]}})
+    assert.equal(result.kind,'quotes',q)
+    assert.equal(result.citations[0].quote,quote)
+  }
+})
+
 function assistant(...replies) {
   const calls = []
   async function ask(prompt) {

@@ -2,6 +2,7 @@
 // Search the compiled PDF, where TeX has already numbered and floated figures.
 // Keep only a small window of page text and a compact per-document index.
 ;(() => {
+  const rank = typeof module !== 'undefined' ? require('./voice-rank') : window.VoiceRank
   const documents = new WeakMap()
   const MAX_SCAN = 256, MAX_ITEMS = 6000, MAX_CHARS = 64000, MAX_PAGES = 6
   const cancelled = {error:'PDF 或提问已变化，请重新指定。'}
@@ -78,19 +79,156 @@
     return {lines,figures:lines.filter(line => line.number),partial}
   }
 
-  async function pageText(doc,page,cache,active) {
-    const data = cache.text.get(page)
-    if (data) return data
-    const sheet = await doc.getPage(page)
-    if (!active()) return
-    const content = await sheet.getTextContent()
-    if (!active()) return
-    const parsed = layout(content.items,sheet.getViewport({scale:1}))
-    if (!sheet.getOperatorList) parsed.graphics = []
-    if (cache.text.size >= MAX_PAGES) cache.text.delete(cache.text.keys().next().value)
-    cache.text.set(page,parsed)
-    if (page <= MAX_SCAN) cache.index.set(page,{numbers:parsed.figures.map(f => f.number),partial:parsed.partial})
-    return parsed
+  function cacheFor(doc) {
+    if (!documents.has(doc)) documents.set(doc,{index:new Map(),text:new Map(),pending:new Map(),locations:new Map()})
+    return documents.get(doc)
+  }
+
+  function remember(map,key,value,limit) {
+    map.delete(key)
+    if (map.size >= limit) map.delete(map.keys().next().value)
+    map.set(key,value)
+    return value
+  }
+
+  // A page question and a figure scan can overlap. Share the PDF.js read,
+  // while letting each caller abandon its own turn independently.
+  async function pageText(doc,page,cache,active,scan = false) {
+    const hit = cache.text.get(page)
+    if (hit) return scan ? hit : remember(cache.text,page,hit,MAX_PAGES)
+    let work = cache.pending.get(page)
+    if (!work) {
+      work = {readers:new Set([active])}
+      cache.pending.set(page,work)
+      const wanted = () => Array.from(work.readers).some(check => check())
+      work.ready = (async () => {
+        try {
+          const sheet = await doc.getPage(page)
+          if (!wanted()) return
+          const content = await sheet.getTextContent()
+          if (!wanted()) return
+          const parsed = layout(content.items,sheet.getViewport({scale:1}))
+          if (!sheet.getOperatorList) parsed.graphics = []
+          if (page <= MAX_SCAN) cache.index.set(page,{numbers:Uint16Array.from(parsed.figures,f => f.number),partial:parsed.partial})
+          return parsed
+        } finally { cache.pending.delete(page) }
+      })()
+    } else work.readers.add(active)
+    const data = await work.ready
+    if (!active() || !data) return
+    // Scanning the tail for duplicate figure numbers must not evict the
+    // current reading position or force another read of the page we found.
+    if (!scan) remember(cache.text,page,data,MAX_PAGES)
+    else if (cache.text.size < MAX_PAGES && !cache.text.has(page))
+      cache.text = new Map([[page,data],...cache.text])
+    return data
+  }
+
+  // Build paragraph-sized passages lazily on the requested page only.
+  // PDF.js emits rows from two columns interleaved, so compare each line
+  // to nearby blocks with a matching margin, baseline spacing and type size.
+  const MAX_BLOCK = 600, MAX_RESULTS = 4
+  function passages(lines) {
+    const rows = []
+    nextLine: for (const line of lines) {
+      if (!line.text || line.left >= line.right ||
+          (line.base<.1 || line.base>.88) && /^\d+$/.test(line.text)) continue
+      const box = [line.left,clamp(line.base-line.size),line.right,clamp(line.base+.25*line.size)]
+      for (let i=rows.length-1;i>=Math.max(0,rows.length-4);i--) {
+        const block = rows[i], prev = block.last
+        if (line.number || Math.abs(line.left-prev.left)>.035 ||
+            line.base-prev.base < .5*line.size || line.base-prev.base > 1.7*line.size ||
+            Math.abs(line.size-prev.size)>.2*line.size) continue
+        if (block.text.length+line.text.length+1 > MAX_BLOCK ||
+            /[。！？.?!]$/.test(block.text) &&
+            (block.text.length>320 || prev.right<block.box[2]-.06 || line.left>prev.left+.012)) break
+        const space = /[\u3400-\u9fff]$/.test(block.text) && /^[\u3400-\u9fff]/.test(line.text) ? '' : ' '
+        block.text += space+line.text
+        block.last = line
+        block.box[0] = Math.min(block.box[0],box[0])
+        block.box[2] = Math.max(block.box[2],box[2])
+        block.box[3] = box[3]
+        continue nextLine
+      }
+      // Some PDF generators put an entire paragraph into one text run.
+      // Keep its physical line as the anchor for each bounded piece.
+      let start = 0
+      while (start < line.text.length) {
+        let end = start+MAX_BLOCK
+        if (end < line.text.length) {
+          const part = line.text.slice(start,end)
+          let stop = Math.max(part.lastIndexOf('。'),part.lastIndexOf('. '))
+          if (stop <= MAX_BLOCK/2) stop = part.lastIndexOf(' ')
+          if (stop > MAX_BLOCK/2) end = start+stop+1
+        }
+        const text = line.text.slice(start,end).trim()
+        if (text) rows.push({text,box:box.slice(),last:line})
+        start = end
+      }
+    }
+    return rows.filter(row => /\p{L}/u.test(row.text)).map(({text,box},index,all) => {
+      // A standalone heading can identify the paragraph below it, but is
+      // never spliced into a quotation or another column's body text.
+      let heading = ''
+      for (let i=index-1;i>=Math.max(0,index-4);i--) {
+        const prev = all[i]
+        if (Math.abs(prev.box[0]-box[0])>.035) continue
+        if (prev.text.length<90 && !/[。！？.!?]$/.test(prev.text) && box[1]-prev.box[3]<.04 &&
+            prev.last.h>all[index].last.h && !prev.last.number) heading = prev.text+' '
+        break
+      }
+      const search = (heading+text).normalize('NFKC').toLowerCase().replace(/([a-z])-\s+(?=[a-z])/g,'$1')
+      return {text,box,search}
+    })
+  }
+
+  async function passage({doc,page,paragraph,question = '',active = () => true}) {
+    if (!active()) return cancelled
+    if (!positive(doc?.numPages)) return {error:'请先编译出完整 PDF。'}
+    if (!positive(page) || page > doc.numPages)
+      return {error:'页码超出范围，当前 PDF 共 '+doc.numPages+' 页。'}
+    try {
+      const data = await pageText(doc,page,cacheFor(doc),active)
+      if (!data || !active()) return cancelled
+      const rows = data.passages ||= passages(data.lines)
+      if (!rows.length) return {error:'第 '+page+' 页没有可提取的正文。请指定看图区域或查看源码。'}
+      const prose = row => /[。！？.!?](?:\s|$)/.test(row.text) || row.text.length >= 60
+      if (paragraph != null) {
+        const body = rows.filter(prose)
+        const multipleColumns = body.some(row=>row.box[2]<.51) && body.some(row=>row.box[0]>.49)
+        const row = body[paragraph-1]
+        if (!positive(paragraph) || data.partial || multipleColumns || !row)
+          return {error:'无法确认该页的段落顺序。请用页码加关键词，或指定源码的节和段。'}
+        return {page,partial:body.length>1,blocks:[{text:row.text,box:row.box.slice()}]}
+      }
+      const query = question.slice(0,600).normalize('NFKC').replace(
+        /(?:第?\s*[0-9零一二三四五六七八九十百千两]+|当前|这一?|本|该)\s*页|\bpage\b\s*\d*|大意|重点|文字/gi,' ')
+      const terms = rank.terms(query)
+      let selected
+      if (terms.length) {
+        // Build the same bilingual postings used by TeX retrieval only for
+        // pages with a targeted question. Never quote the search-only text.
+        const index = data.postings ||= rank.create(rows.map(row => ({text:row.search})))
+        let hits = index.search(query)
+        const numbers = terms.filter(term => /^\d/.test(term))
+        if (numbers.length) {
+          const exact = new Set(index.search(numbers.join(' ')).map(hit => hit.index))
+          hits = hits.filter(hit => exact.has(hit.index))
+        }
+        selected = hits.map(hit => rows[hit.index]).sort((a,b) => Number(prose(b))-Number(prose(a))).slice(0,MAX_RESULTS)
+        if (!selected.length) return {error:'第 '+page+' 页未找到匹配的文字，请核对关键词或页码。'}
+      } else {
+        // Sample across the page. Prefer prose to isolated headers or labels.
+        const body = rows.filter(prose)
+        const pool = body.length ? body : rows
+        selected = pool.length <= MAX_RESULTS ? pool : Array.from({length:MAX_RESULTS},
+          (_,i) => pool[Math.round(i*(pool.length-1)/(MAX_RESULTS-1))])
+      }
+      return {page,partial:data.partial || selected.length < rows.length,
+        blocks:selected.map(row => ({text:row.text,box:row.box.slice()}))}
+    } catch {
+      return active() ? {error:'无法读取 PDF 正文，请重新编译后再试。'} : cancelled
+    }
   }
 
   // Only inspect operators on the selected page, never during the caption
@@ -225,8 +363,7 @@
     if (region != null && !Object.hasOwn(regions,region) ||
         figure != null && !positive(figure) || ordinal != null && !positive(ordinal) ||
         figure && ordinal || !page && !figure && !ordinal) return {error:'请指定图号或 PDF 页码。'}
-    if (!documents.has(doc)) documents.set(doc,{index:new Map(),text:new Map()})
-    const cache = documents.get(doc)
+    const cache = cacheFor(doc)
     const limit = page || Math.min(MAX_SCAN,doc.numPages)
     let remaining = ordinal, partial = false, found
     try {
@@ -237,18 +374,19 @@
       const matches = []
       for (let n=page || 1;n<=limit;n++) {
         if (!active()) return cancelled
+        let data = cache.text.get(n)
         if (!cache.index.has(n)) {
-          const data = await pageText(doc,n,cache,active)
+          data = await pageText(doc,n,cache,active,true)
           if (!data || !active()) return cancelled
           if (n%5 === 0 && n<limit) await new Promise(resolve => setTimeout(resolve,0))
         }
         if (!active()) return cancelled
-        const entry = cache.index.get(n) || cache.text.get(n)
+        const entry = cache.index.get(n) || data
         const numbers = entry.numbers || entry.figures.map(f => f.number)
         for (let i=0;i<numbers.length;i++) {
           if (ordinal ? --remaining !== 0 : numbers[i] !== figure) continue
           matches.push(n)
-          if (!found) found = {page:n,idx:i}
+          if (!found) found = {page:n,idx:i,data}
           if (ordinal) break
         }
         if (ordinal && found) break
@@ -260,11 +398,19 @@
       if (!found) return {error:partial || !page && doc.numPages>limit
         ? '未能检查全部页面，请指定图所在的 PDF 页码。'
         : '未找到匹配的编号图注，请核对图号或直接指定 PDF 页码。'}
-      const data = await pageText(doc,found.page,cache,active)
+      const key = found.page+':'+found.idx
+      const location = !region && ['caption','page','locate'].includes(target.ask)
+      if (location && !found.data && cache.locations.has(key)) {
+        const hit = cache.locations.get(key)
+        return {...hit,partial:hit.partial || partial,box:hit.box.slice(),figureBox:hit.box.slice(),labels:hit.labels.slice()}
+      }
+      const data = found.data || await pageText(doc,found.page,cache,active)
       if (!data || !active()) return cancelled
+      remember(cache.text,found.page,data,MAX_PAGES)
       if (!['caption','page','locate'].includes(target.ask)) await graphics(doc,found.page,data,active)
       if (!active()) return cancelled
       const result = detail(found.page,data,found.idx,region)
+      if (!region) remember(cache.locations,key,{...result,box:result.box.slice(),labels:result.labels.slice()},64)
       result.partial ||= partial
       return result
     } catch {
@@ -272,7 +418,7 @@
     }
   }
 
-  const api = {resolve}
+  const api = {resolve,passage}
   if (typeof module !== 'undefined') module.exports = api
   else window.VoicePDF = api
 })()

@@ -20,7 +20,8 @@ TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
        'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
-       'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-evidence', 'voice-reading',
+       'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank',
+       'voice-evidence', 'voice-reading',
        'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-visual',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
@@ -152,6 +153,9 @@ def action(data, displayed=None):
     if op == 'desktopBridge' and data.get('command') == 'config':
         return desktop_bridge.config()
     main = projects[data['id']]
+    if op == 'voiceSourceStamps':
+        with file_lock:
+            return history.source_stamps(main, data.get('files'))
     if op in ('voiceCheck', 'cancelVoiceCheck'):
         from . import voice_check
         if op == 'cancelVoiceCheck':

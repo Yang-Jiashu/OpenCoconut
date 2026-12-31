@@ -59,6 +59,7 @@ jobs:
           python tests/browser/voice_recovery.py
           python tests/browser/voice_location.py
           python tests/browser/voice_explain.py
+          python tests/browser/voice_long_document.py
           python tests/browser/voice_guard.py
           python tests/browser/voice_visual.py
           python tests/browser/voice_visual_ai.py

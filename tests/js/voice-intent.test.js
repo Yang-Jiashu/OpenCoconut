@@ -40,6 +40,26 @@ test('narrow controls cannot become arbitrary edits, disclosures or approvals', 
   }
 })
 
+test('explicit structure, page prose and graphical regions go to separate readers', () => {
+  for (const [q,target] of [
+    ['第十二节第二段讲了什么？','第十二节第二段'],
+    ['解释第3.2节的内容','第3.2节'],
+    ['Explain section 7.1 paragraph 2','section 7.1 paragraph 2'],
+    ['解释study.tex第十行','study.tex:10'],
+    ['全文哪里提到了 calibration？','全文']
+  ]) assert.equal(route(q).target,target,q)
+  assert.equal(route('定位到第二节第二段').name,'locate_source')
+  assert.equal(route('第 73 页讲了什么？').target.ask,'text')
+  assert.equal(route('第 73 页讲了什么？').target.query,'讲了什么?')
+  assert.equal(route('第73页第二段讲了什么？').target.paragraph,2)
+  assert.equal(route('What does page 84 discuss?').target.ask,'text')
+  assert.deepEqual(route('那准确率是多少？','',{page:84,prose:true}).target,
+    {ask:'text',page:84,followup:true,query:'准确率是多少?'})
+  assert.equal(route('第 73 页有哪些图标？').target.ask,'visual')
+  assert.equal(route('图二在第几页？').target.ask,'page')
+  assert.equal(route('翻到第十二页').name,'show_page')
+})
+
 test('local speech and a matching model operation must agree on history and review direction', () => {
   for (const [said,op,yes,no] of [
     ['撤销','history_edit','请撤销','请重做'],['重做','history_edit','重做','撤销'],

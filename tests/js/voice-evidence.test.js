@@ -85,8 +85,10 @@ test('long papers keep coverage and relevant details within the excerpt budget',
   assert.ok(result.sources.length<=7)
   assert.ok(result.sources.reduce((n,s) => n+s.excerpt.text.length+(s.excerpt.heading || '').length,0)<=6000)
   assert.match(body(result),/zebrafish/)
-  assert.match(body(result),/limited/)
-  assert.match(body(result),/Short abstract/)
+  assert.doesNotMatch(body(result),/Short abstract|limited/)
+  const overview = await read({'main.tex':text},{question:'概括全文'})
+  assert.match(body(overview),/limited/)
+  assert.match(body(overview),/Short abstract/)
 })
 
 test('a separate abstract file supplies actual findings, never an input command as evidence', async () => {
@@ -132,4 +134,64 @@ test('mismatched numbers and source ids are explicit warnings, not hidden correc
   assert.equal(check('S1 提到 37 个传感器，灵敏度为 89.5%。',cited),'')
   assert.match(check('S1 说用了 99 个传感器。',cited),/99/)
   assert.match(check('见 S9。',cited),/S9/)
+})
+
+test('fixed sections and paragraphs respect source order and skip later dependencies',async () => {
+  const files = {
+    'main.tex':'\\section*{Front} Overview.\n\\section{A} A.\n\\input{b}\n\\input{later}',
+    'b.tex':'\\section{Second}\nFirst.\n\nExact text.\n\nThird.\n\\subsection{Details} Detail.\n\\section{New} Next.',
+    'later.tex':'Unwanted.'
+  }
+  const paths = []
+  for (const [parts,paragraph,expected] of [[[2],2,'Exact text.'],[[2,1],undefined,'Detail.']]) {
+    const result = await read(files,{scope:'section',coordinate:{parts,paragraph},
+      read:path=>{ paths.push(path); return files[path] }})
+    assert.equal(body(result),expected)
+    const [s] = result.sources
+    assert.equal(s.path,'b.tex')
+    assert.equal(files[s.path].slice(s.at,s.end).trim(),expected)
+    if (paragraph) assert.equal(s.line,4)
+  }
+  assert.ok(!paths.includes('later.tex'))
+  for (const paragraph of [0,4,90])
+    assert.ok((await read(files,{scope:'section',coordinate:{parts:[2],paragraph}})).error)
+})
+
+test('line anchors use unmasked source even after a multi-line verbatim block',async () => {
+  const text = '\\begin{verbatim}\na\nb\n\\end{verbatim}\n\\section{Method}\nA sentinel appears.'
+  const hit = await read({'main.tex':text},{question:'sentinel'})
+  assert.equal(hit.sources[0].line,6)
+  assert.equal(hit.sources[0].at,text.indexOf('A sentinel'))
+})
+
+test('a heading can retrieve a child block that omits the name from its body',async () => {
+  const files = {'main.tex':'\\section{Optimizer}\\input{training}\\section{Results} Control.',
+    'training.tex':'We used AdamW.'}
+  const result = await read(files,{question:'全文使用了什么优化器？'})
+  assert.equal(body(result),'We used AdamW.')
+  assert.equal(result.sources[0].path,'training.tex')
+})
+
+test('a targeted question beats role quotas and followups cannot cross a changed anchor', async () => {
+  const files = {'main.tex':String.raw`\title{Pilot}
+\abstract{A short abstract.}\begin{document}
+\section{Introduction} Background.
+\section{Method} Earlier method.
+\section{Results} One result.
+\section{Limitations} Limit only the other result.
+\section{Conclusion} Unrelated final remark.
+\section{Checks} The sentinel cohort used ice water.
+
+However, only 37 samples were available.
+\section{Control} Only 99 were excluded.
+\end{document}`}
+  const hit = await read(files,{question:'全文哪里提到了 sentinel？'})
+  assert.match(hit.sources[0].excerpt.text,/sentinel/)
+  assert.doesNotMatch(body(hit),/Unrelated|Background|99/)
+  const next = await read(files,{question:'那有多少样本？',follow:hit.anchor})
+  assert.match(body(next),/37/)
+  assert.doesNotMatch(body(next),/99/)
+  files['main.tex'] = files['main.tex'].replace('sentinel','updated')
+  assert.ok((await read(files,{question:'那有多少？',follow:hit.anchor})).error)
+  assert.ok((await read(files,{question:'全文的 xenograft 是什么？'})).error)
 })

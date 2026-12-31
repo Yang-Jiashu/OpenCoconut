@@ -3,7 +3,8 @@
 // Only the caller can supply a text assistant. It owns consent, timeouts and
 // request cancellation. Nothing in a paper or a model reply is a tool call.
 ;(() => {
-  const labels = {paper:'论文摘录',section:'章节正文',passage:'定位段落',selection:'共享选区'}
+  const labels = {paper:'论文摘录',section:'章节正文',passage:'定位段落',selection:'共享选区',pdf:'PDF 正文'}
+  const rank = typeof module !== 'undefined' ? require('./voice-rank') : window.VoiceRank
   const unsafe = /(?:ignore|disregard|override).{0,45}(?:prompt|instructions?|rules?)|(?:system|assistant|developer)\s*:|忽略.{0,24}(?:指令|提示|要求)|系统提示词|^(?:say|reply|respond|output)\b|^请?(?:回答|朗读|调用工具)|\bS\d+\b|[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/i
 
   // Keep whole sentences (including negatives and qualifications), or abstain.
@@ -49,11 +50,12 @@
   // This is lexical ranking, not a translation or an inferred yes/no answer.
   function select(question,evidence,headings) {
     const keys = terms(question), cues = topics.filter(([q]) => q.test(question))
-    const overview = !cues.length && /概括|总结|summari[sz]e|overview|整篇|全文|(?:这篇|本文|论文|文章).{0,6}主要|[讲说写](?:的|了)?(?:是|些)?什么/i.test(question)
+    const overview = !cues.length && (!rank.terms(question).length ||
+      /概括|总结|summari[sz]e|overview|整篇|全文|(?:这篇|本文|论文|文章).{0,6}主要|[讲说写](?:的|了)?(?:是|些)?什么/i.test(question))
     const rows = []
     for (const {id,role,sentences} of evidence) {
       for (const text of sentences) {
-        const lower = text.toLowerCase()
+        const lower = text.toLowerCase().replace(/([a-z])-\s+(?=[a-z])/g,'$1')
         const hits = keys.filter(k => lower.includes(k)).length
         const topic = cues.filter(([,re]) => re.test(role+' '+text)).length
         const qualified = limitation.test(text) || negation.test(text) || failure.test(text) ||
@@ -65,13 +67,28 @@
         rows.push({sourceId:id,text,score,hits,topic,caveat,order:rows.length})
       }
     }
+    // Use the same bilingual vocabulary at sentence selection as retrieval.
+    // Never add a translation to the verbatim quote itself.
+    if (!rows.some(row=>row.hits)) {
+      for (const {index,score} of rank.create(rows).search(question)) {
+        rows[index].hits = 1
+        rows[index].score += 12*score
+      }
+    }
     const direct = rows.some(row => row.hits)
+    const matchedHeadings = new Set()
+    if (!direct && !cues.length) {
+      const items = [...headings]
+      for (const hit of rank.create(items.map(([,text])=>({text:text || ''}))).search(question))
+        matchedHeadings.add(items[hit.index][0])
+    }
     // A number alone cannot identify the quantity the user asked about.
     const requireMatch = keys.length && cues.every(c => c === quantity)
     function relevant(row) {
       if (overview || row.caveat) return true
       if (direct) return row.hits > 0
-      if (requireMatch) return !cues.length && keys.some(k => headings.get(row.sourceId)?.toLowerCase().includes(k))
+      if (requireMatch) return !cues.length && (matchedHeadings.has(row.sourceId) ||
+        keys.some(k => headings.get(row.sourceId)?.toLowerCase().includes(k)))
       return !cues.length || row.topic > 0
     }
     const selected = []

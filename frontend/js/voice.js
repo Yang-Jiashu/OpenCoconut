@@ -126,9 +126,17 @@
   const selectionName = /^(?:当前|共享|已共享的?)?(?:选区|选段|选中的内容|selection)$/i
   let readingTurn = -1, guard
   window.VoiceGuard.setup(controls)
+  const documents = window.VoiceDocuments.create({
+    editor:() => cm.getValue(),
+    read:(doc,name,signal) => api('read',{id:doc.id,file:name},null,signal),
+    stamps:(doc,files,signal) => api('voiceSourceStamps',{id:doc.id,files},null,signal)
+  })
   const reading = window.VoiceReading.create({
+    documents,
+    jump:span => source.run(span.path+':'+span.line,false,false,undefined,null,span)
+      .then(result=>message(result.error || result.status)),
     invalidate:moved => guard?.invalidate(moved),
-    answer:(packet,question) => guard?.answer(packet,question),
+    answer:(packet,question,verify) => guard?.answer(packet,question,null,true,verify),
     active:() => call?.ready && !muted && !codex && !useDesktop && !plan.state && !pending && !writing &&
       inProject() && !cm.getOption('readOnly') && !document.querySelector('dialog[open]') ? call : null,
     shared:() => valid() ? target : null,
@@ -571,6 +579,7 @@
     // A guarded cross-file lookup itself triggers setValue. Its result is
     // rechecked against the entire loaded document before any selection.
     if (change.origin !== 'setValue') source.invalidate(file)
+    else documents.invalidate(file)
     recoveryControls()
     if (!inProject()) return
     buildStatus.hidden = true
@@ -833,6 +842,7 @@
     return result
   }
   const source = window.VoiceSource.create({
+    documents,
     choosePlan:i => {
       if (plan.state !== 'choice') return false
       lastCommand = call?.lastAudioId || 0

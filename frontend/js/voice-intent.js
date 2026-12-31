@@ -40,6 +40,7 @@
 
   // Limited to read-only PDF questions. Never correct an edit or confirmation.
   const glyphs = {圖:'图',頁:'页',標:'标',誌:'志',註:'注',張:'张',幾:'几',個:'个',這:'这',號:'号',
+    節:'节',論:'论',講:'讲',說:'说',總:'总',結:'结',預:'预',訓:'训',練:'练',數:'数',據:'据',樣:'样',
     兩:'两',軸:'轴',線:'线',當:'当',對:'对',應:'应',們:'们',側:'侧',裡:'里',裏:'里',寫:'写',麼:'么',處:'处',請:'请',問:'问'}
   function heard(raw,previous,prior) {
     if (typeof raw === 'string' && raw.length <= 600) {
@@ -50,7 +51,8 @@
         .replace(/图柱(?=是什么|写了什么|怎么写|[?？。]|$)/,'图注')
       if (normalized !== raw) {
         const intent = route(normalized,previous,prior)
-        if (intent.kind === 'visual') return intent
+        if (intent.kind === 'visual' || intent.kind === 'question' &&
+            (coordinate(intent.target) || ['全文','本节'].includes(intent.target))) return intent
       }
     }
     return route(raw,previous,prior)
@@ -83,6 +85,17 @@
     const detail = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵]轴|\b(?:icon|legend|symbol|axis|axes)\b/.test(q)
     const region = regions.find(([,pattern]) => pattern.test(q))?.[0]
     const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
+    const paragraph = q.match(new RegExp('第\\s*('+numeric+')\\s*段|\\bparagraph\\s+(\\d+)'))
+    if (prior?.prose && !target.page && !currentPage && !hasFigure && !detail && !region && !pointing &&
+        !caption && !pageQuestion && /^(?:那|它|所以|刚才|what about|how about|why )/.test(q) &&
+        !/论文|全文|整篇|第.+[章节段]|选区|当前位置|全篇|公式|section|paper\b/.test(q)) {
+      target.page = prior.page
+      if (prior.paragraph) target.paragraph = prior.paragraph
+      target.ask = 'text'
+      target.followup = true
+      target.query = q.replace(/^(?:那|它|所以|刚才|what about|how about)\s*/,'')
+      return result
+    }
     const referenceBack = prior && (above || /上图|那张|上面.{0,8}(?:对应|写的|信息|内容)|它.{0,5}(?:表示|代表|说明|画了|展示|指什么|什么意思|颜色|形状)|what does it (?:show|mean|depict)|what colou?r is it/.test(q))
     if (target.figure && target.ordinal || combinedFigure.test(q))
       return clarify('请一次指定一个完整的图号。')
@@ -91,7 +104,7 @@
     if (!hasFigure && !target.page && !currentPage && !pointing && !detail &&
         !(prior && (caption || pageQuestion || region || referenceBack))) return null
     if (!hasFigure && !pointing && !detail) {
-      if (/公式|方程|章节|这一?节|摘要|引言|参考文献|\b(?:formula|equation|section)\b/.test(q)) return null
+      if (!target.page && !currentPage && /公式|方程|章节|这一?节|摘要|引言|参考文献|\b(?:formula|equation|section)\b/.test(q)) return null
       if (!target.page && !currentPage && /论文|文章|\bpaper\b/.test(q)) return null
       if (/^(?:定位到?|找到|查找|locate |find )(?:图注|caption)$/.test(q)) return null
     }
@@ -101,6 +114,15 @@
     else if (!detail && !region && /定位|找到|跳到|打开|翻到|转到|显示(?!了|的|出)|查找|\b(?:locate|find|show|go to)\b/.test(q) &&
         !/解释|介绍|分析|讲|什么|哪些|含义|告诉我|\b(?:what|why|explain|describe)\b/.test(q)) target.ask = 'locate'
     if (region && target.ask === 'visual') target.region = region
+    if (!hasFigure && !detail && !region && !pointing && target.ask === 'visual' &&
+        (target.page || currentPage) && !/画面|图片|插图|图像|截图|图表|表格|image|picture|table\b/.test(q)) {
+      target.ask = 'text'
+      target.query = q.replace(references.page,' ').replace(/本页|这个?页|当前页|\b(?:this|current) page\b|pdf/gi,' ').trim()
+      if (paragraph) {
+        target.paragraph = number(paragraph[1] || paragraph[2])
+        target.query = target.query.replace(paragraph[0],'').trim()
+      }
+    }
     if (currentPage && !target.page) target.currentPage = true
     if (hasFigure || target.page || currentPage) return result
     // An unparsed number may be a different figure or page. Never silently
@@ -119,8 +141,22 @@
     return result
   }
 
+  const sectionNumber = new RegExp('(?:第\\s*('+numeric+'(?:[.．]'+numeric+'){0,2})\\s*节(?:的?第\\s*('+numeric+')\\s*段)?|\\bsection\\s+(\\d+(?:\\.\\d+){0,2})(?:[ ,]+paragraph\\s+(\\d+))?)','i')
+  function coordinate(q) {
+    const match = sectionNumber.exec(q)
+    if (!match) return
+    const parts = (match[1] || match[3]).split(/[.．]/).map(number)
+    const paragraph = match[2] || match[4]
+    return {parts,paragraph:paragraph && number(paragraph),label:match[0]}
+  }
   function scope(q,previous) {
     q = q.replace(/^问[，,\s]*/,'')
+    const position = coordinate(q)
+    if (position) return position.label
+    const source = q.match(/(?:^|[\s「“]|讲解|解释|看看|告诉我)([a-z0-9_\-./]+\.l?tex)\s*(?:的?第\s*([0-9零一二两三四五六七八九十百千]+)\s*行|[:：]\s*(\d+))/i)
+    if (source) return source[1]+':'+number(source[2] || source[3])
+    if (/全文|整篇|(?:论文|文章|报告|文档)(?:中|里)|\b(?:across|in) (?:the |this )?(?:paper|document)\b/i.test(q) &&
+        !/这一?节|这一?段|本节|选区|当前位置|公式/.test(q)) return '全文'
     const pointed = q.match(/^(?:定位到?|找到|跳到)\s*(.{1,100}?)(?:[，,、]|然后|并|再)\s*(?:然后|再|并)?\s*(?:讲|解释|说明|介绍|概括|解读|分析|告诉我|说说)/)
     if (pointed) return pointed[1].trim()
     const named = q.match(/[《“「"]([^》”」"]{1,110})[》”」"]/)
@@ -162,6 +198,7 @@
     if (/^第[一二三四五六七八1-8]个$/.test(q)) return action('locate_source',{query:q})
     const image = visual(raw,priorVisual)
     if (image) return image
+    if (coordinate(q)?.label === q) return action('locate_source',{query:q})
     const locate = q.match(/^(?:定位到?|跳转到|找到|查找|locate\b|find\b)\s*(.{1,120})$/i)
     if (locate && !/讲|解释|介绍|什么|概括|总结|修改|删除|改成|告诉我|说说|[，,？?]/.test(locate[1]))
       return action('locate_source',{query:locate[1].trim()})
@@ -197,7 +234,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard}
+  const lib = {route,allows,visual,heard,coordinate}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

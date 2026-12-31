@@ -68,7 +68,7 @@
     const idle = useASR ? '本机识别 · 原文问答' : '工具识别 · 原文问答'
     let turn,verification,utterance,narration,closed = false,previous = '',sequence = 0
     let recognizing = Promise.resolve()
-    const visual = window.VoiceVisual.create({session,reading,live,report,state,
+    const visual = window.VoiceVisual.create({session,reading,live,report,state,answer,
       mode:vision.value,model:vision.value === 'assistant' ? model : null})
     function stopVoice() {
       if (narration) {
@@ -302,23 +302,25 @@
             previous = ''
             // A provider-generated tool argument is never consent to upload.
             visual.run(intent,false)
-            return {status:'编辑器正在本机定位插图。不要代答或再调用改稿工具。'}
+            return {status:'编辑器正在本机定位 PDF 依据。不要代答或再调用改稿工具。'}
           }
         }
       }
       return execute(t,name,perform)
     }
-    async function answer(packet,question) {
-      invalidate()
-      visual.forget()
+    async function answer(packet,question,page,trusted = true,verify) {
+      if (!page) {
+        invalidate()
+        visual.forget()
+      }
       if (!live() || closed) return
       if (turn) { turn.answered = true; clearTimeout(turn.timer) }
       const controller = verification = new AbortController()
       const signal = controller.signal, id = session.lastAudioId
       const active = () => live() && !closed && !signal.aborted && id === session.lastAudioId
-      previous = packet.scope === '论文摘录' ? '全文' : packet.scope === '章节正文' ? '本节' : '当前位置'
-      state.textContent = writer ? '正在生成讲解并核对原文…' : '正在核对原文…'
-      const ask = writer && (async prompt => {
+      previous = page ? '' : packet.scope === '论文摘录' ? '全文' : packet.scope === '章节正文' ? '本节' : '当前位置'
+      state.textContent = writer && trusted ? '正在生成讲解并核对原文…' : '正在核对原文…'
+      const ask = writer && trusted && (async prompt => {
         if (!active()) throw Error()
         const request = new AbortController(), abort = () => request.abort()
         signal.addEventListener('abort',abort,{once:true})
@@ -329,10 +331,18 @@
       let result
       try { result = await window.VoiceAnswer.answer({packet,question,ask,active}) } catch {}
       if (!active()) return
+      if (ask && verify && !await verify().catch(()=>false)) {
+        if (active()) {
+          reading.clear(true)
+          report('原文已变化，请重新提问。','已放弃旧回答')
+        }
+        return
+      }
+      if (!active()) return
       const mode = result?.kind
       const label = mode === 'verified' ? '文字助手讲解 · 已复核引文' :
-        mode === 'quotes' ? (writer ? '讲解未通过核对 · 改读原文' : '原文摘录') : '依据不足'
-      report(result?.text || '没有找到足够的原文依据。',label)
+        mode === 'quotes' ? (ask ? '讲解未通过核对 · 改读原文' : '原文摘录') : '依据不足'
+      report((page ? 'PDF 第 '+page+' 页。' : '')+(result?.text || '没有找到足够的原文依据。'),label)
     }
     form.onsubmit = async event => {
       event.preventDefault()
@@ -350,7 +360,7 @@
       if (target.length > 120) return report('请指定章节或全文。')
       const reply = await reading.explain(target,text)
       if (closed || !live() || ticket !== sequence || reply.evidence) return
-      report(reply.candidates ? '请从候选列表指定一个位置。' : '没有找到足够的正文，请换个位置。')
+      report(reply.candidates ? '请从候选列表指定一个位置。' : reply.error || '没有找到足够的正文，请换个位置。')
     }
     replay.onclick = () => { if (!output.hidden) speak(output.textContent) }
     $('voiceGuard').hidden = false

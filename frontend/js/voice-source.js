@@ -5,9 +5,9 @@
   const {index} = window.VoiceLocate
   const {paths, scoped, search, isOrdinal} = window.VoiceTargets
   const limit = 8
-  function create({allowed, select, report, resetTarget, choosePlan}) {
+  function create({documents, allowed, select, report, resetTarget, choosePlan}) {
     const box = $('voiceMatches')
-    let task, choices = [], cache
+    let task, choices = []
     function cancel() {
       task?.abort()
       task = null
@@ -19,33 +19,35 @@
       box.replaceChildren()
     }
     function invalidate(path) {
-      if (path) cache?.entries.delete(path)
-      else cache = null
+      documents.invalidate(path)
       reset()
     }
 
     async function find(query, signal, issue) {
       const doc = project, current = file
-      // Reuse sibling files during one conversation. A hit in another file
-      // must still match a fresh load before it can be shared.
-      const now = performance.now()
-      if (cache?.doc !== doc || cache.files !== doc.files || now - cache.since > 30000)
-        cache = {doc, files:doc.files, since:now, entries:new Map()}
-      const {entries} = cache
+      const coordinate = !issue && window.VoiceIntent.coordinate(query)
+      if (coordinate && coordinate.label === query) {
+        const get = documents.open(doc,current,signal)
+        const result = await window.VoiceEvidence.collect({scope:'section',coordinate,main:doc.main,
+          files:doc.files,path:current,signal,get})
+        if (result.error) return {error:result.error}
+        const {path,at,end} = result.sources[0]
+        const {text} = await get(path)
+        return {hits:[{path,text,start:at,end,kind:'passage',label:coordinate.label,score:100}]}
+      }
       const pathHits = issue ? [{path:issue.name,line:issue.line}] : paths(doc.files,query)
       const scope = !pathHits && scoped(doc.files,query)
       const files = pathHits ? pathHits.map(h => h.path) : scope ? scope.files : isOrdinal(query) ? [current] :
         [...new Set([current, doc.main, ...doc.files])].filter(f => /\.(tex|ltx)$/i.test(f))
       const hits = []
+      const get = documents.open(doc,current,signal,files)
       let size = 0, next = 0, incomplete = files.length > 96
       // Bound fan-out and memory on archives containing many independent papers.
       async function scan() {
         while (!signal.aborted && next < Math.min(96, files.length)) {
           const order = next++, path = files[order]
           try {
-            let entry = entries.get(path)
-            const text = path === current ? cm.getValue() : (!issue ? entry?.text : null) ??
-              (await api('read', {id:doc.id, file:path}, null, signal)).replace(/\r\n?/g,'\n')
+            const entry = await get(path), {text} = entry
             if (signal.aborted) return
             size += text.length
             if (size > 3000000 || text.length > 1250000) { incomplete = true; continue }
@@ -71,10 +73,7 @@
               }
               continue
             }
-            if (entry?.text !== text) {
-              entry = {text, data:index(text)}
-              entries.set(path,entry)
-            }
+            entry.data ||= index(text)
             for (const hit of search(entry.data, scope?.query || query).slice(0,limit)) {
               hits.push({...hit, path, order, text})
             }
@@ -86,7 +85,7 @@
       return {hits:hits.filter(h => h.score === hits[0].score).slice(0,limit), incomplete}
     }
 
-    async function run(query, remove = false, spoken = false, live = () => true, issue = null) {
+    async function run(query, remove = false, spoken = false, live = () => true, issue = null, citation = null) {
       if (!allowed()) return {error:'请先处理当前建议或后台任务，再定位。'}
       const number = query.match(/^第?([1-8一二三四五六七八])(?:个|项|处|条)$/)
       const choice = number && choices[Number(number[1]) ? Number(number[1])-1 : '一二三四五六七八'.indexOf(number[1])]
@@ -99,8 +98,11 @@
         if (number && !choice) return {error:'没有这个候选，请先定位具体名称。'}
         let hit = choice
         if (!hit) {
-          const {hits, incomplete} = await find(query, active.signal, issue)
+          if (remove && window.VoiceIntent.coordinate(query))
+            return {error:'请先定位并核对该段落，再明确指定删除范围。'}
+          const {hits, incomplete, error} = await find(query, active.signal, issue)
           if (!current()) return stale
+          if (error) return {error}
           if (!hits.length) return {error:incomplete ? '部分文件未检索，请打开目标文件后重试。' : '未找到目标，请换用原文关键词、标签或宏名。'}
           if (hits.length > 1 || incomplete || (remove && hits[0].score === 80)) {
             choices = hits
@@ -126,8 +128,13 @@
         }
         if (!current() || hit.path !== file || cm.getOption('readOnly')) return stale
         if (cm.getValue() !== hit.text) {
-          cache?.entries.delete(file)
+          documents.invalidate(file)
           return stale
+        }
+        if (citation) {
+          if (spoken || remove || hit.path !== citation.path || citation.at < hit.start ||
+              citation.at > hit.end || citation.end > hit.text.length) return stale
+          hit = {...hit,start:citation.at,end:citation.end,kind:'passage'}
         }
         window.showPane('sourcePane')
         const from = cm.posFromIndex(hit.start), to = cm.posFromIndex(hit.end)

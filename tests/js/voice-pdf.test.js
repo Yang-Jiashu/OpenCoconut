@@ -1,7 +1,7 @@
 'use strict'
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
-const {resolve} = require('../../frontend/js/voice-pdf')
+const {resolve,passage} = require('../../frontend/js/voice-pdf')
 
 // Physical PDF coordinates use an upward y-axis. The mock crop starts at a
 // nonzero offset so a naive division by the page size gives the wrong crop.
@@ -20,6 +20,113 @@ function document(pages) {
   return doc
 }
 const find = (doc,target) => resolve({doc,target})
+
+test('ordinal page paragraphs highlight one candidate or abstain on ambiguous columns', async () => {
+  const doc = document([[text('Header',50,60),text('First sentence.',50,120),text('Second sentence.',50,175)],
+    [text('Left.',40,120),text('Right.',330,120)]])
+  const second = await passage({doc,page:1,paragraph:2})
+  assert.deepEqual(second.blocks.map(block=>block.text),['Second sentence.'])
+  for (const [page,paragraph] of [[1,0],[1,3],[2,1]]) assert.ok((await passage({doc,page,paragraph})).error)
+})
+
+test('a physical page lookup reads one page, keeps columns separate and ranks exact terms',async () => {
+  const pages = Array.from({length:400},() => [text('Private unrelated text.',50,100)])
+  pages[312] = [
+    text('Our calibration study measured',45,200,225),text('Another study involved',325,200,220),
+    text('37 instruments.',45,212,100),text('137 instruments.',325,212,110),
+    text('313',292,780,16)
+  ]
+  const doc = document(pages)
+  const result = await passage({doc,page:313,question:'How many instruments in the calibration study?'})
+  assert.equal(result.page,313)
+  assert.equal(result.blocks[0].text,'Our calibration study measured 37 instruments.')
+  assert.ok(result.blocks[0].box[2]<.5 && result.blocks[0].box[1]<200/800 && result.blocks[0].box[3]>212/800)
+  result.blocks[0].box.fill(0)
+  const exact = await passage({doc,page:313,question:'37 instruments'})
+  assert.equal(exact.blocks.length,1)
+  assert.equal(exact.blocks[0].box[0],45/600)
+  assert.ok(exact.partial)
+  const overview = await passage({doc,page:313,question:'What is this page about?'})
+  assert.equal(overview.blocks.length,2)
+  assert.equal(overview.partial,false)
+  assert.ok(overview.blocks.every(block => !block.text.includes('Private')))
+  assert.deepEqual(doc.reads,[313])
+})
+
+test('block selection follows headings and Chinese bigrams, bounded summaries cover the page',async () => {
+  const doc = document([[
+    text('Calibration',55,54,95,15),text('We first cooled the specimens.',55,77,200),
+    ...Array.from({length:15},(_,i) => text('We retained sample '+i+'. '+'Other material. '.repeat(28),55,102+i*30,430)),
+    text('模型的推理',50,670,90),text('速度提高了三倍。',50,682,120)
+  ]])
+  const first = await passage({doc,page:1,question:'第 1 页怎么校准？'})
+  assert.equal(first.blocks[0].text,'We first cooled the specimens.')
+  const topic = await passage({doc,page:1,question:'推理速度如何？'})
+  assert.equal(topic.blocks[0].text,'模型的推理速度提高了三倍。')
+  const summary = await passage({doc,page:1,question:'这一页主要讲了什么？'})
+  for (const question of ['','主要内容','讲了什么？'])
+    assert.deepEqual(await passage({doc,page:1,question}),summary)
+  assert.ok(summary.partial)
+  assert.equal(summary.blocks.length,4)
+  assert.ok(summary.blocks.reduce((size,block) => size+block.text.length,0)<=2400)
+  assert.match(summary.blocks[0].text,/cooled/)
+  assert.match(summary.blocks.at(-1).text,/推理/)
+  assert.deepEqual(doc.reads,[1])
+})
+
+test('a selected page is never replaced by another page, stale document or invented passage',async () => {
+  const doc = document([[],[text('The first document has a proper ending.',40,300)]])
+  for (const page of [0,-1,4,1.5,'2',null]) assert.ok((await passage({doc,page})).error)
+  assert.deepEqual(doc.reads,[])
+  assert.match((await passage({doc,page:1})).error,/没有可提取/)
+  assert.match((await passage({doc,page:2,question:'absentkeyword'})).error,/未找到/)
+  assert.ok((await passage({doc,page:2,active:() => false})).error)
+  const replacement = document([[],[text('The revised document is different.',40,300)]])
+  const revised = await passage({doc:replacement,page:2})
+  assert.equal(revised.blocks[0].text,'The revised document is different.')
+  assert.deepEqual(doc.reads,[1,2])
+  assert.deepEqual(replacement.reads,[2])
+})
+
+test('a figure scan retains the matching page once and reuses bounded caption locations after eviction',async () => {
+  const pages = Array.from({length:220},() => [text('The body of the report.',50,260)])
+  pages[22].push(text('Figure 12: An early illustration.',145,400,210))
+  const doc = document(pages)
+  await passage({doc,page:78})
+  const first = await find(doc,{figure:12,ask:'page'})
+  assert.equal(first.page,23)
+  assert.equal(doc.reads.length,220)
+  assert.equal(new Set(doc.reads).size,220)
+  await passage({doc,page:78})
+  await passage({doc,page:23})
+  await find(doc,{figure:12,ask:'caption'})
+  assert.equal(doc.reads.length,220)
+  for (let page=110;page<125;page++) await passage({doc,page})
+  const count = doc.reads.length
+  first.box.fill(0)
+  const hit = await find(doc,{figure:12,ask:'caption'})
+  assert.equal(hit.caption,'Figure 12: An early illustration.')
+  assert.ok(hit.box[3]>0)
+  assert.equal(doc.reads.length,count)
+  await passage({doc,page:23})
+  assert.equal(doc.reads.length,count+1)
+})
+
+test('a cancelled passage cannot publish or poison a simultaneous figure lookup on the same page',async () => {
+  let active = true, release, reads = 0
+  const ready = new Promise(resolve => { release = resolve })
+  const doc = {numPages:1,async getPage() {
+    return {getViewport:() => view,getTextContent:() => { reads++; return ready }}
+  }}
+  const old = passage({doc,page:1,active:()=>active})
+  const current = find(doc,{figure:1,ask:'page'})
+  active = false
+  release({items:[text('Figure 1: A shared extraction.',50,140)]})
+  assert.ok((await old).error)
+  assert.equal((await current).page,1)
+  assert.ok((await passage({doc,page:1})).blocks)
+  assert.equal(reads,1)
+})
 
 test('physical page, printed number and ordinal are distinct, probes are lazy and cached',async () => {
   const doc = document([

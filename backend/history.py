@@ -161,9 +161,33 @@ def _stamp(path):
         st = path.lstat()
     except FileNotFoundError:
         return ''
+    return _metadata_stamp(st)
+
+
+def _metadata_stamp(st):
     _regular(st)
     tag = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     return hashlib.sha256(str(tag).encode()).hexdigest()[:32]
+
+
+def source_stamps(main, files):
+    """Validate just the named TeX dependencies, without walking or reading the project."""
+    if not isinstance(files, list) or len(files) > 96 or any(
+            not isinstance(name, str) or len(name) > 4096 for name in files):
+        raise ValueError('一次最多核对 96 个项目内的 TeX 文件')
+    stamps = dict.fromkeys(files)
+    for name in stamps:
+        try:
+            path = workspace.location(main, name)
+            if path.suffix.lower() not in ('.tex', '.ltx'):
+                continue
+            st = path.lstat()
+            if st.st_size <= workspace.MAX_TEXT and os.access(path, os.R_OK):
+                stamps[name] = _metadata_stamp(st)
+        except (OSError, RuntimeError, ValueError):
+            # A vanished or unsafe path invalidates its own entry only.
+            continue
+    return stamps
 
 
 def _digest(raw):

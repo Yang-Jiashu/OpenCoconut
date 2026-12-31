@@ -53,7 +53,7 @@ def exercise(browser, url):
     assert 'weekly checks' in page.text_content('#voiceSources')
     assert not page.evaluate("JSON.stringify(mockMini.events).includes('weekly checks')")
     page.click('#voiceExplain')
-    assert page.evaluate("""() => mockMini.events.some(e => e.type === 'input.standalone_event' &&
+    page.wait_for_function("""() => mockMini.events.some(e => e.type === 'input.standalone_event' &&
         e.content.includes('weekly checks') && !e.content.includes('UnrelatedDraft'))""")
     assert not page.is_visible('#voiceExplain')
     assert 'error' in tool('propose_edit', replacement='Unrequested edit')
@@ -112,12 +112,14 @@ def exercise(browser, url):
     assert not page.is_visible('#voiceEvidence')
     speech(page)
     assert 'error' in tool('explain_paper', target='当前位置', question='这一部分讲什么')
-    # A delayed sibling read must not disclose a stale snapshot after an edit.
+    # Navigation may already have cached the sibling. Hold either the version
+    # check or a cold read, then edit locally before it is allowed to finish.
     page.evaluate("""() => {
         const original = api
         window.releaseRead = null
         api = async (action, options, ...rest) => {
-            if (action === 'read' && options.file === 'ending.tex')
+            if (action === 'read' && options.file === 'ending.tex' ||
+                action === 'voiceSourceStamps' && options.files.includes('ending.tex'))
                 await new Promise(resolve => { window.releaseRead = resolve })
             return original(action, options, ...rest)
         }

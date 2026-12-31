@@ -324,7 +324,19 @@ Before a call, turn on **依据原文问答 · 章节、全文和 PDF 插图**. 
 
 During a protected call, the editor suppresses all direct voice model audio and reads answers and action receipts with a local voice. Interrupt or select **再听一遍** to replay. If no local voice is available, read the panel. Ordinary calls retain unchecked duplex audio.
 
-Enabling this mode permits sharing up to 6,000 source characters per request with the voice service. For one-time sharing in an ordinary call, preview the excerpts and select **发送这些摘录并讲解**. The overview samples the abstract, introduction, methods, results and conclusions across up to 64 files and 2.4 million characters. It may miss figures, tables, macros and computed includes. This does not expand editing permissions or share PDF images when turning pages.
+Enabling this mode permits sharing up to 6,000 source characters per request with the voice service. For one-time sharing in an ordinary call, preview the excerpts and select **发送这些摘录并讲解**. Turning pages does not share PDF images. Asking questions grants no additional edit permissions.
+
+### Finding passages in long papers
+
+| Ask | Check the evidence |
+| --- | --- |
+| “Explain section 3.2 paragraph 2.” | The editor counts numbered sections and paragraphs in source order. Click S1 under **讲解依据** to select the original passage. |
+| “How does this paper set the learning rate?” | The index matches keywords and common Chinese and English research terms. Follow-ups can reuse the matching section. Specify a new scope to switch. |
+| “What does page 78 cover?” | Only that physical PDF page is searched. Click an excerpt to highlight it. No image is sent. If enabled, the text assistant can receive up to four excerpts totaling 2,400 characters for typed or locally transcribed questions. |
+
+The first paper-wide search follows literal TeX includes from the main file. Each subsequent search checks file metadata and reuses unchanged indexes. The editor buffer takes precedence for the open file. The source index lives in memory until the call ends. An overview samples multiple sections. A targeted match uses up to four excerpts totaling 2,700 characters.
+
+Source retrieval stops at 96 files, 2.4 million characters or 6,000 blocks per query. Dynamic macros, custom counters and appendices can affect coverage. PDF paragraph boundaries are estimated. When column order is ambiguous, use a page number and keywords.
 
 ### Ask about a figure
 
