@@ -32,6 +32,14 @@ test('reject ambiguous captions and duplicate labels, and never guess after a pa
   assert.equal(match(incomplete,[{...rows[0],caption:'Other'}],{figure:7}),null)
 })
 
+test('suppressing the first list entry cannot make the second float the first',() => {
+  const short = rows.slice(1)
+  assert.deepEqual(match(index,short,{ordinal:1}),{source:first})
+  assert.equal(match(index,short,{ordinal:2}).source,second)
+  assert.equal(match(index,short,{ordinal:2}).number,8)
+  assert.equal(match({...index,partial:true},short,{ordinal:1}),null)
+})
+
 test('float moves independently from body text, and conflicting physical pages abstain',() => {
   const map = {'img.tex':[[4,2,0,0],[6,3,70,90],[9,3,72,130],[12,2,0,0]]}
   assert.deepEqual(physical(first,map,3),{page:3,points:[[72,130]]})
@@ -39,4 +47,16 @@ test('float moves independently from body text, and conflicting physical pages a
   assert.equal(physical(first,{'img.tex':[[4,2,0,0]]},3),null)
   map['img.tex'].push([10,2,0,0])
   assert.equal(physical(first,map,3),null)
+})
+
+test('a repeated number needs a unique physical page, a global ordinal survives follow-up',() => {
+  const repeated = [rows[0],{...rows[1],number:'7'}]
+  const target = {figure:7,page:4}
+  const locate = f=>({page:f===first ? 2 : 4})
+  assert.equal(match(index,repeated,{figure:7},locate).ambiguous,true)
+  assert.equal(match(index,repeated,target,locate).source,second)
+  assert.equal(match(index,repeated,target,()=>({page:4})).ambiguous,true)
+  assert.equal(match(index,repeated,target,f=>f===second ? {page:4} : null).ambiguous,true)
+  assert.equal(match(index,repeated,{ordinal:2}).ordinal,2)
+  assert.equal(match(index,repeated,{ordinal:2}).source,second)
 })

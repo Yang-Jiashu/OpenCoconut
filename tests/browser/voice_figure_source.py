@@ -8,7 +8,7 @@ from backend import compiler
 
 
 MAIN = r"""\documentclass{article}
-\usepackage{graphicx}
+\usepackage{graphicx,caption}
 \begin{document}
 Cover
 \newpage
@@ -17,6 +17,25 @@ Cover
 As shown in Figure~\ref{fig:result}, accuracy improved by 37 percent.
 \newpage
 \input{study}
+\clearpage
+\setcounter{figure}{0}
+\begin{figure}[h]
+\rule{72pt}{32pt}
+\caption{First experiment.}\label{fig:main}
+\end{figure}
+\clearpage
+\setcounter{figure}{0}
+\begin{figure}[h]
+\rule{72pt}{32pt}
+\caption{Appendix experiment.}\label{fig:extra}
+\end{figure}
+\clearpage
+\begin{figure}[h]
+\caption[]{Excluded from the list.}\label{fig:unlisted}
+\end{figure}
+\begin{figure}[h]
+\caption{Last listed figure.}\label{fig:last}
+\end{figure}
 \end{document}
 """
 CHILD = r"""\begin{figure}[h]
@@ -52,7 +71,7 @@ def exercise(page, url):
     start(page, url, configure_writer=prepare)
     if not page.evaluate('busy || preview.numPages'):
         page.click('#compile')
-    page.wait_for_function('!busy && compiled===revision && preview.numPages===3', timeout=60000)
+    page.wait_for_function('!busy && compiled===revision && preview.numPages===6', timeout=60000)
     page.evaluate("""() => {
         ops.length=0
         for (const [obj,key] of [[VoicePDF,'resolve'],[VoicePDF,'passage'],[VoiceTools,'pageImage']]) {
@@ -70,9 +89,17 @@ def exercise(page, url):
         print(text, answer[:150])
         return answer
 
+    assert '多处' in ask('图1的代码在哪里？')
+    assert 'First experiment.' in ask('第4页图1的图注是什么？')
+    assert 'Appendix experiment.' in ask('第5页图1的图注是什么？')
+    assert 'main.tex' in ask('第三张图的代码在哪里？')
+    assert 'Appendix experiment.' in ask('它的图注呢？')
+    assert 'Excluded from the list.' in ask('第四张图的图注是什么？')
+    assert 'Last listed figure.' in ask('第五张图的图注是什么？')
     assert '第 3 页 · 图 7' in ask('第一张图在哪一页？')
     assert 'Calibration for the test set.' in ask('它的图注写了什么？')
-    assert 'plots/curve.pdf' in ask('那它用的哪个图片文件？')
+    assert 'plots/curve.pdf' in ask('请问它用的图片文件是哪个？')
+    assert 'Calibration for the test set.' in ask('图7的图注里有没有提到 Logo？')
     assert 'study.tex 第 1 行' in ask('图七的代码在哪里？')
     assert 'main.tex 第 8 行' in ask('正文哪里引用了图7？')
     assert '37 percent' in ask('图七显示了哪些结果？')

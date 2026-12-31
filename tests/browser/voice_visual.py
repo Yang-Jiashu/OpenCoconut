@@ -106,6 +106,10 @@ def exercise(browser, url, mode):
             window.blank = mockMini.frames()[0].input.video_frames[0]
             return !notices().length && mockMini.frames().every(e=>e.input.video_frames[0]===blank)
         }""")
+        say('图一右上角的图标是什么？不要发图')
+        page.wait_for_function("()=>$('voiceAnswer').textContent.includes('本次未发送图片')")
+        assert not page.is_visible('#voiceVisualLocate') and not page.is_visible('#voiceVisualSend')
+        assert page.evaluate("!notices().length && mockMini.frames().every(e=>e.input.video_frames[0]===blank)")
         say('那它右上角的图标是什么？')
         first = task(1)
         assert '图 1 · 右上角' in page.inner_text('#voiceVisualTitle')

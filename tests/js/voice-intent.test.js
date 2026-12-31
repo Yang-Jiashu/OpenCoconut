@@ -87,6 +87,9 @@ test('figure numbers, reading order and physical page numbers are different visu
     ['找到图1的图注定义',{figure:1,ask:'source'}],
     ['图7在哪个 TeX 文件？',{figure:7,ask:'source'}],
     ['图一在哪一页？',{figure:1,ask:'page'}],
+    ['图一在哪？',{figure:1,ask:'page'}],
+    ['图一的图注有没有提到 Logo？',{figure:1,ask:'caption'}],
+    ['图1的图注提到了哪些曲线？',{figure:1,ask:'caption'}],
     ['图一在哪一页，右上角是哪个 logo？',{figure:1,region:'top-right'}],
     ['第一张图上面那行写的什么？',{ordinal:1,ask:'above'}],
     ['这篇论文第十二个图在第几页？',{ordinal:12,ask:'page'}],
@@ -139,6 +142,10 @@ test('followups keep the resolved figure and page until a new explicit target is
     ['那它上面对应的信息呢？',{followup:true,page:8,figure:5,region:'bottom-left'}],
     ['这张图主要讲什么？',{followup:true,page:8,figure:5,ask:'explain'}],
     ['那它用的哪个图片文件？',{followup:true,page:8,figure:5,ask:'asset'}],
+    ['请问它用的图片文件是哪个？',{followup:true,page:8,figure:5,ask:'asset'}],
+    ['麻烦帮我打开它的源代码',{followup:true,page:8,figure:5,ask:'source'}],
+    ['请问它的代码在哪一行？',{followup:true,page:8,figure:5,ask:'source'}],
+    ['它的标题呢？',{followup:true,page:8,figure:5,ask:'caption'}],
     ['那上面的那段文字呢',{followup:true,page:8,figure:5,ask:'above'}],
     ['它在第几页？',{followup:true,page:8,figure:5,ask:'page'}],
     ['这个图标代表什么？',{followup:true,page:8,figure:5,region:'bottom-left'}],
@@ -158,6 +165,15 @@ test('unknown visual targets require a clarification instead of using the cursor
     assert.ok(turn.target.error,q)
     assert.equal(turn.target.page,undefined,q)
     assert.equal(turn.target.figure,undefined,q)
+  }
+})
+
+test('an explicit instruction to keep images local survives routing and local transcription', () => {
+  for (const q of ['图1右上角的logo是什么？不要发图','图1上方写了什么？不上传图片',
+    '图1的图例是什么？不要把图片发出去','图一右上角是什么？不要上传给模型','图2的Logo是什么？不用视觉模型',
+    '图1的图例呢？不要发这张图','图一中的图标是什么？只查源码','What is the logo in Fig. 1? Do not send the image.']) {
+    assert.equal(route(q).noImage,true,q)
+    assert.equal(heard(q).noImage,true,q)
   }
 })
 

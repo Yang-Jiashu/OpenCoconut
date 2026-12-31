@@ -50,6 +50,14 @@ class FigureAuxTests(unittest.TestCase):
         conflict = row + label.replace(b'figure.7', b'figure.caption.8')
         self.assertEqual(self.parse(conflict), {'figures': [dict(_FIRST, label='')]})
 
+    def test_subcaption_labels_sharing_the_float_anchor_do_not_change_ordinal(self):
+        sub = (br'\newlabel{fig:left}{{7a}{ii}{Training}{figure.caption.1}{}}' + b'\n'
+               br'\newlabel{sub@fig:left}{{a}{ii}{Training}{figure.caption.1}{}}' + b'\n')
+        parent = (_SIMPLE.splitlines(True)[0].replace(b'{ii}{}', b'{ii}{figure.caption.1}') +
+                  br'\newlabel{fig:first}{{7}{ii}{Example}{figure.caption.1}{}}' + b'\n')
+        for raw in (sub + parent, parent + sub):
+            self.assertEqual(self.parse(raw), {'figures': [_FIRST]})
+
     def test_malformed_external_or_incomplete_inputs_do_not_produce_partial_results(self):
         for extra in (br'\@input{paper.aux}', br'\@input{missing.aux}', br'\@input{../other.aux}',
                       br'\@input{/external.aux}', br'\@input{.hidden.aux}', br'\newlabel{open}{{7}',

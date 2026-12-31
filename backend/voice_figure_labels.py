@@ -8,6 +8,7 @@ _LOF = re.compile(r'\\@writefile\{lof\}\{\\contentsline\s*\{figure\}\s*')
 _NUMBER = re.compile(r'\\numberline\s*')
 _CHILD = re.compile(r'\\@input\{([^{}\\:\x00-\x1f]{1,512}\.aux)\}\s*')
 _LABEL = re.compile(r'\\newlabel\{([\w:./+,-]{1,160})\}\s*')
+_SUBLABEL = re.compile(r'\\newlabel\{sub@([\w:./+,-]{1,160})\}')
 _PRINTED = re.compile(r'[\w.-]{1,32}')
 _LIMIT = 512
 
@@ -72,6 +73,7 @@ def _caption(text):
 def read(seed, primary):
     """A .aux page is a printed label and may differ from a PDF page index."""
     figures, anchors, standalone = [], {}, set()
+    sublabels = set()
     previous = None
     try:
         for i, line in enumerate(_rows(seed, primary)):
@@ -105,6 +107,14 @@ def read(seed, primary):
                     anchors[key] = item if key not in anchors else None
                 continue
 
+            # subcaption writes both the ordinary label and a sub@ companion.
+            # Hyperref may use the parent's figure.* anchor on both records.
+            sub = _SUBLABEL.match(line)
+            if sub:
+                if len(sublabels) >= 4096:
+                    return {}
+                sublabels.add(sub[1])
+                continue
             match = _LABEL.match(line)
             if not match:
                 continue
@@ -140,4 +150,7 @@ def read(seed, primary):
                 item['label'] = match[1]
     except ValueError:
         return {}
+    if sublabels:
+        skip = {id(anchors[key]) for key in standalone if anchors[key]['label'] in sublabels}
+        figures = [f for f in figures if id(f) not in skip]
     return {'figures': figures} if 0 < len(figures) <= _LIMIT else {}

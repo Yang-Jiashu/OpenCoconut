@@ -195,7 +195,7 @@
       const name = printed ? '图 '+printed : '源码第 '+target.ordinal+' 张图'
       const where = (page ? 'PDF 第 '+page+' 页 · ' : '')+name
       const address = span => span.path+' 第 '+span.line+' 行'
-      const back = number ? {figure:number,page} : {ordinal:target.ordinal}
+      const back = number && !found.ordinal ? {figure:number,page} : {ordinal:target.ordinal}
       const remember = () => {
         last = {doc:item.doc,owner,version:item.version,sourceOnly:item.sourceOnly,
           viewer:page && preview.proofPage(),target:back}
@@ -339,6 +339,9 @@
         const needPixels = target.ask === 'visual' || target.ask === 'above' && !above
         const fallback = () => describe('这次没能核实图片内容。'+local(),'仅展示 PDF 文字')
         if (!needPixels) return describe(local() || '没有可核对的图注和文字。',result.partial ? 'PDF 定位 · 文字不完整' : 'PDF 定位')
+        // A per-turn refusal also overrides an opted-in vision provider
+        // for missing text above a figure. Do not even prepare a crop.
+        if (intent.noImage) return describe(local()+'本次未发送图片，无法核实画面内容。','仅使用本机文字')
         if (mode === 'local') describe(local()+'未发送图像，无法核实画面内容。请在通话前选择看图模型。','本机提取 · 未识别图像')
         const limit = mode === 'voice' ? session.pageBudget()-3500 : 1200000
         const url = await raster(item.doc,result,limit,item.controller.signal)

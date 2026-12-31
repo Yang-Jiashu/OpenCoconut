@@ -58,6 +58,13 @@
     return route(raw,previous,prior)
   }
 
+  // An explicit local-only request overrides the call's optional image
+  // provider. It must survive punctuation, polite wording and follow-ups.
+  function noImage(q) {
+    return /(?:别|禁止|无需|不)[^，。！？,.!?]{0,14}(?:[发传](?:这张|原|任何|页面|那张)?图|发送|[发传][给出到]|上传|共享|分享|截取|截图|看图|用图|视觉模型)/.test(q) ||
+      /只(?:看|查|读|用)(?:源码|代码|文字|图注)|仅限本机|仅在本地/.test(q) ||
+      /\b(?:don['’]?t|do not|never)\s+(?:send|upload|share|use)\b|\b(?:local|text|source) only\b/i.test(q)
+  }
   function visual(raw,prior) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
     const q = raw.normalize('NFKC').trim().toLowerCase()
@@ -69,6 +76,7 @@
         /修改|改成|改为|改一下|换成|替换|润色|重写|删除|移除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|insert|translate)\b/.test(q)) return null
     const target = {ask:'visual'}
     const result = {kind:'visual',question:raw.trim(),target}
+    if (noImage(q)) result.noImage = true
     const clarify = error => ({...result,target:{ask:target.ask,error}})
     for (const [field,pattern] of Object.entries(references)) {
       const values = new Set(Array.from(q.matchAll(pattern),reference))
@@ -82,11 +90,13 @@
     const refs = /引用|提[到及].{0,4}图|正文.{0,8}(?:提到|解释|描述|讨论)|\b(?:cited?|refer(?:s|enced?)?|mentions?)\b/.test(q)
     const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q)
     const pointing = /[那这该](?:一?[个张幅副])?图(?!标|例|注)|(?:刚才|前面)的?图|图[中里上]|(?:this|that|the) (?:figure|image|chart|diagram)\b/.test(q)
-    const caption = /图注|图题|图的标题|caption\b/.test(q) || hasFigure && /标题|title\b/.test(q)
+    const caption = /图注|图题|图的标题|caption\b/.test(q) ||
+      (hasFigure || pointing || (prior?.figure || prior?.ordinal) && /它的|its\b/.test(q)) && /标题|title\b/.test(q)
+    const captionText = /(?:图注|图题|caption\b).{0,16}(?:里|中|提到|提及|写|包含|mention|say|contain)|(?:mention|say|contain).{0,18}caption\b/.test(q)
     const above = /上方|(?:上面|前面|之前).{0,8}(?:段[落话]?|文字|那行|句子|正文|说了|写了|写的|写着)|\babove\b/.test(q)
     const detail = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵]轴|\b(?:icon|legend|symbol|axis|axes)\b/.test(q)
     const region = regions.find(([,pattern]) => pattern.test(q))?.[0]
-    const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
+    const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|在哪(?:呢|啊|呀)?[?。!]*$|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
     const paragraph = q.match(new RegExp('第\\s*('+numeric+')\\s*段|\\bparagraph\\s+(\\d+)'))
     if (prior?.prose && !target.page && !currentPage && !hasFigure && !detail && !region && !pointing &&
         !caption && !pageQuestion && /^(?:那|它|所以|刚才|what about|how about|why )/.test(q) &&
@@ -98,8 +108,9 @@
       target.query = q.replace(/^(?:那|它|所以|刚才|what about|how about)\s*/,'')
       return result
     }
+    const followText = q.replace(/^(?:请问|麻烦|请|帮我|你能不能|请帮我|打开|定位到?|跳到|转到|找到|please\b|open\b|locate\b|go to\b|[,，\s])+/,'')
     const sourceBack = (prior?.figure || prior?.ordinal) && (source || asset || refs) &&
-      /^(?:那|它|这个图|这张图|该图|对应|哪|what|where|which|its)/.test(q) && !/公式|表格|章节|当前|全文|整篇|论文/.test(q)
+      /^(?:那|它|这个图|这张图|该图|对应|哪|what|where|which|its)/.test(followText) && !/公式|表格|章节|当前|全文|整篇|论文/.test(q)
     const referenceBack = sourceBack || prior && (above || /上图|那张|上面.{0,8}(?:对应|写的|信息|内容)|它.{0,5}(?:表示|代表|说明|画了|展示|指什么|什么意思|颜色|形状)|what does it (?:show|mean|depict)|what colou?r is it/.test(q))
     if (target.figure && target.ordinal || combinedFigure.test(q))
       return clarify('请一次指定一个完整的图号。')
@@ -115,6 +126,7 @@
     const figureRequest = hasFigure || pointing || sourceBack
     if (figureRequest && source) target.ask = 'source'
     else if (figureRequest && asset) target.ask = 'asset'
+    else if (caption && captionText && !region) target.ask = 'caption'
     else if (figureRequest && refs && !detail && !region && !above) target.ask = 'references'
     else if (pageQuestion && !detail && (hasFigure || pointing || prior)) target.ask = 'page'
     else if (caption && !detail) target.ask = 'caption'
