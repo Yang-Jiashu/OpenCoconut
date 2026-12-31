@@ -74,9 +74,14 @@ def exercise(page, url):
     page.wait_for_function('!busy && compiled===revision && preview.numPages===6', timeout=60000)
     page.evaluate("""() => {
         ops.length=0
+        window.resolvedPages=[]
         for (const [obj,key] of [[VoicePDF,'resolve'],[VoicePDF,'passage'],[VoiceTools,'pageImage']]) {
             const original = obj[key]
-            obj[key] = (...args) => { ops.push(key); return original(...args) }
+            obj[key] = (...args) => {
+                ops.push(key)
+                if (key==='resolve') resolvedPages.push(args[0].target.page)
+                return original(...args)
+            }
         }
     }""")
 
@@ -90,8 +95,10 @@ def exercise(page, url):
         return answer
 
     assert '多处' in ask('图1的代码在哪里？')
+    assert page.evaluate("resolvedPages") == []
     assert 'First experiment.' in ask('第4页图1的图注是什么？')
     assert 'Appendix experiment.' in ask('第5页图1的图注是什么？')
+    assert page.evaluate("resolvedPages") == [4, 5]
     assert 'main.tex' in ask('第三张图的代码在哪里？')
     assert 'Appendix experiment.' in ask('它的图注呢？')
     assert 'Excluded from the list.' in ask('第四张图的图注是什么？')
@@ -112,7 +119,8 @@ def exercise(page, url):
     page.wait_for_function("file==='study.tex' && cm.getSelection().includes('fig:result')")
     assert page.evaluate('cm.getSelection()') == CHILD.strip()
     assert 'Calibration for the test set.' in ask('它的图注呢？')
-    assert page.evaluate("!ops.some(op=>['ai','pageImage','resolve','passage'].includes(op))"), page.evaluate('ops')
+    assert page.evaluate("resolvedPages.slice(2).every(n=>n===3)"), page.evaluate('resolvedPages')
+    assert page.evaluate("!ops.some(op=>['ai','pageImage','passage'].includes(op))"), page.evaluate('ops')
     assert page.evaluate("!mockMini.events.some(e=>e.type==='input.standalone_event')")
     assert not page.is_visible('#voiceVisualImage')
     # Uncompiled drafts may use source order but not obsolete printed numbers.

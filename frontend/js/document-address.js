@@ -1,0 +1,69 @@
+'use strict'
+// A document address names a rendered object, not an edit range. The caller
+// owns the document and edition IDs and any separate, verified source link.
+;(() => {
+  const positive = n => Number.isSafeInteger(n) && n > 0
+  const rect = box => Array.isArray(box) && box.length === 4 &&
+    box.every(n => Number.isFinite(n) && n >= 0 && n <= 1) && box[0] < box[2] && box[1] < box[3]
+  const inside = (box,parent) => box.every((n,i)=>i<2 ? n >= parent[i]-1e-6 : n <= parent[i]+1e-6)
+  const unit = [0,0,1,1]
+  const copy = box => Object.freeze(box.slice())
+  const regions = {'top-left':'左上角','top-right':'右上角','bottom-left':'左下角','bottom-right':'右下角',
+    top:'上方',bottom:'下方',left:'左侧',right:'右侧',center:'中间'}
+
+  function matchesRegion(box,parent,region) {
+    if (!Object.hasOwn(regions,region) || !inside(box,parent) || box.every((v,i) => v === parent[i])) return false
+    // Allow the crop to overlap the midline for context. Its centre must
+    // still fall in the requested part of this object, not of the sheet.
+    const x = ((box[0]+box[2])/2-parent[0])/(parent[2]-parent[0])
+    const y = ((box[1]+box[3])/2-parent[1])/(parent[3]-parent[1])
+    if (region === 'center') return Math.abs(x-.5)<.1 && Math.abs(y-.5)<.1
+    return (!region.includes('left') || x<.5) && (!region.includes('right') || x>.5) &&
+      (!region.includes('top') || y<.5) && (!region.includes('bottom') || y>.5)
+  }
+
+  // An explicit physical page always constrains retrieval before any source
+  // lookup. A compiled SyncTeX point may locate a caption, never a logo.
+  function plan(target) {
+    const figure = !!(target.figure || target.ordinal || target.pageFigure)
+    const scope = target.selection ? 'selection' : figure ? 'figure' : target.paragraph ? 'paragraph' : 'page'
+    const pixels = target.ask === 'visual' || !!target.region
+    const source = !pixels && ['source','asset','references','caption','explain'].includes(target.ask)
+    const pageBound = !!(target.page || target.currentPage || target.pageFigure || target.selection)
+    const sourceFirst = figure && !pageBound && (source || ['page','locate'].includes(target.ask))
+    return {scope,pixels,source,sourceFirst}
+  }
+
+  // Store only opaque version identity and normalized top-left coordinates.
+  // Never cache a canvas, user text, provider message or mutable PDF.js box.
+  function bind(edition,target,hit) {
+    const {scope,pixels} = plan(target)
+    if (!edition || !positive(hit?.page) || target.page && hit.page !== target.page ||
+        target.figure && hit.figure !== target.figure || !rect(hit.box)) return null
+    const figure = scope === 'figure'
+    if (figure && !['graphic','caption-estimate'].includes(hit.basis)) return null
+    if (!figure && (hit.figure || hit.basis === 'graphic' || hit.basis === 'caption-estimate')) return null
+    const parent = figure ? hit.objectBox : target.selection?.box || unit
+    if (!rect(parent)) return null
+    // The whole caption and its title may sit outside the figure body.
+    // A requested corner, however, must be strictly inside that body.
+    if (target.region && !matchesRegion(hit.box,parent,target.region)) return null
+    const basis = figure ? hit.basis : scope === 'page' ? 'page' : 'text'
+    return Object.freeze({edition,page:hit.page,scope,basis,
+      evidence:pixels ? 'pixels' : 'pdf-text',objectBox:copy(parent),box:copy(hit.box),
+      ...(positive(hit.figure) ? {figure:hit.figure} : {}),
+      ...(positive(target.ordinal) ? {ordinal:target.ordinal} : {}),
+      ...(target.region ? {region:target.region} : {})})
+  }
+  function describe(address) {
+    const {scope,page,figure,region} = address
+    const parts = ['PDF 第 '+page+' 页']
+    if (scope === 'figure') parts.push(figure ? '图 '+figure : '本页插图')
+    if (scope === 'selection') parts.push('选中文字')
+    if (region) parts.push(regions[region])
+    return parts.join(' · ')
+  }
+  const api = {plan,bind,describe}
+  if (typeof module !== 'undefined') module.exports = api
+  else window.DocumentAddress = api
+})()

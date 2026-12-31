@@ -110,9 +110,12 @@ test('a figure scan retains the matching page once and reuses bounded caption lo
   for (let page=110;page<125;page++) await passage({doc,page})
   const count = doc.reads.length
   first.box.fill(0)
+  first.objectBox.fill(0)
+  first.figureBox.fill(0)
   const hit = await find(doc,{figure:12,ask:'caption'})
   assert.equal(hit.caption,'Figure 12: An early illustration.')
-  assert.ok(hit.box[3]>0)
+  assert.ok(hit.box[3]>0 && hit.objectBox[3]>0 && hit.figureBox[3]>0)
+  assert.ok(hit.objectBox[3]<hit.figureBox[3])
   assert.equal(doc.reads.length,count)
   await passage({doc,page:23})
   assert.equal(doc.reads.length,count+1)
@@ -245,7 +248,7 @@ test('a bounded index reports incomplete scans and supports direct lookups beyon
   assert.equal(doc.reads.length,count+1)
 })
 
-test('only a chosen figure page requests graphic bounds, with text fallback on eviction or ambiguity',async t => {
+function mockGraphics(t) {
   const original = globalThis.pdfjsLib
   t.after(() => {
     if (original === undefined) delete globalThis.pdfjsLib
@@ -260,9 +263,9 @@ test('only a chosen figure page requests graphic bounds, with text fallback on e
   }
   globalThis.pdfjsLib = {OPS,Util}
   const calls = []
-  function withImage(list) {
-    const doc = document([[],[text('Chart title',245,388,110),text('Blue',212,420,40),
-      text('Green',350,420,40),text('Figure 7: Chart',235,525,130)],[]])
+  function withImage(list,items = [text('Chart title',245,388,110),text('Blue',212,420,40),
+      text('Green',350,420,40),text('Figure 7: Chart',235,525,130)]) {
+    const doc = document([[],items,[]])
     const get = doc.getPage
     doc.getPage = async n => ({
       ...await get(n),getViewport:() => ({...view,transform:'view'}),
@@ -276,6 +279,11 @@ test('only a chosen figure page requests graphic bounds, with text fallback on e
   }
   const photo = {fnArray:[1,2,3,4],argsArray:[null,[200,100,200,400],null,null]}
   const vector = {fnArray:[5,6],argsArray:[[[1,1,200,400],[0,0,200,100]],null]}
+  return {withImage,calls,photo,vector}
+}
+
+test('only a chosen figure page requests graphic bounds, with text fallback on eviction or ambiguity',async t => {
+  const {withImage,calls,photo,vector} = mockGraphics(t)
   for (const list of [photo,vector]) {
     const doc = withImage(list)
     calls.length = 0
@@ -297,4 +305,86 @@ test('only a chosen figure page requests graphic bounds, with text fallback on e
     assert.equal(result.box[2],1)
     assert.equal(result.caption,'Figure 7: Chart')
   }
+})
+
+test('the upper right of the page and of its sole figure are different physical regions',async t => {
+  const {withImage,calls,photo,vector} = mockGraphics(t)
+  for (const list of [photo,vector]) {
+    calls.length = 0
+    const doc = withImage(list)
+    const corner = {page:2,region:'top-right'}
+    const page = await find(doc,corner)
+    assert.equal(page.basis,'page')
+    assert.deepEqual(page.objectBox,[0,0,1,1])
+    assert.deepEqual(page.box,[.45,0,1,.55])
+    assert.deepEqual(calls,[])
+    const hit = await find(doc,{...corner,pageFigure:true})
+    assert.equal(hit.figure,7)
+    assert.equal(hit.basis,'graphic')
+    assert.equal(hit.estimated,false)
+    assert.deepEqual(hit.objectBox,[200/600,.5,400/600,.625])
+    assert.deepEqual(hit.labels,['Green'])
+    assert.ok(hit.box[0]>hit.objectBox[0] && hit.box[3]<hit.objectBox[3])
+    assert.deepEqual((await find(doc,{...corner,figure:7})).box,hit.box)
+    assert.deepEqual(await find(doc,corner),page)
+    assert.deepEqual(calls,[2])
+    assert.ok(doc.reads.every(n=>n===2))
+  }
+})
+
+test('a page figure can be unnumbered without inheriting a page logo, cached box or invented ID',async t => {
+  const {withImage,calls,photo} = mockGraphics(t)
+  const graphic = {fnArray:photo.fnArray,argsArray:[null,[170,105,65,515],null,null]}
+  const mark = {fnArray:photo.fnArray,argsArray:[null,[70,34,460,95],null,null]}
+  const both = {fnArray:[...mark.fnArray,...graphic.fnArray],argsArray:[...mark.argsArray,...graphic.argsArray]}
+  const doc = withImage(both,[text('Page icon',480,120,40),text('Inside',178,548,36)])
+  const pointer = {page:2,pageFigure:true,region:'top-right'}
+  const hit = await find(doc,pointer)
+  assert.equal(hit.figure,undefined)
+  assert.equal(hit.basis,'graphic')
+  assert.deepEqual(hit.objectBox,[65/600,515/800,235/600,620/800])
+  assert.deepEqual(hit.labels,['Inside'])
+  assert.deepEqual((await find(doc,{page:2,region:'top-right'})).labels,['Page icon'])
+  hit.objectBox.fill(0)
+  hit.figureBox.fill(0)
+  hit.box.fill(0)
+  const next = await find(doc,pointer)
+  assert.deepEqual(next.objectBox,[65/600,515/800,235/600,620/800])
+  assert.deepEqual(next.labels,['Inside'])
+  assert.deepEqual(calls,[2])
+  const scan = {fnArray:photo.fnArray,argsArray:[null,[600,800,0,0],null,null]}
+  const pair = {fnArray:[...graphic.fnArray,...photo.fnArray],argsArray:[...graphic.argsArray,...photo.argsArray]}
+  for (const list of [mark,scan,pair,null]) {
+    const result = await find(withImage(list,[]),pointer)
+    assert.ok(result.error && !result.box && !result.objectBox)
+  }
+  // If operator extraction failed, a lone caption cannot establish that
+  // there were no other images on the page.
+  assert.ok((await find(withImage(null),pointer)).error)
+})
+
+test('ambiguous, absent and incomplete page figures ask for clarification without scanning other pages',async () => {
+  const pages = Array.from({length:400},()=>[])
+  pages[398] = [text('Figure 2: A',55,300),text('Figure 8: B',55,560)]
+  pages[397] = [text('Figure 4: vector chart',55,300)]
+  pages[396] = [text('Figure 2: A',55,300),...Array(6000).fill({})]
+  const doc = document(pages)
+  const target = {pageFigure:true,region:'top-right'}
+  for (const invalid of [target,{page:399,pageFigure:'true'},{...target,ordinal:1}])
+    assert.ok((await find(doc,invalid)).error)
+  assert.deepEqual(doc.reads,[])
+  const ambiguous = await find(doc,{...target,page:399})
+  assert.deepEqual(ambiguous.figures,[2,8])
+  assert.match(ambiguous.error,/图 2.*图 8/)
+  assert.equal(ambiguous.box,undefined)
+  assert.equal((await find(doc,{page:399,ordinal:2})).figure,8)
+  const estimated = await find(doc,{...target,page:398})
+  assert.equal(estimated.figure,4)
+  assert.equal(estimated.basis,'caption-estimate')
+  assert.ok(estimated.estimated && estimated.box[3] < estimated.objectBox[3])
+  for (const page of [400,397]) {
+    const result = await find(doc,{...target,page})
+    assert.ok(result.error && !result.box)
+  }
+  assert.deepEqual(doc.reads,[399,398,400,397])
 })

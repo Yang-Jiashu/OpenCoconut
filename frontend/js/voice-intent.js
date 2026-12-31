@@ -25,6 +25,8 @@
     ordinal:new RegExp('(?:第\\s*('+numeric+')\\s*[张幅副个]?\\s*(?:插?图(?!标|注|例|题)|图片|figure)|\\b('+ordinal+')\\s+(?:figure|image|chart|diagram|fig)\\b)','gi')
   }
   const combinedFigure = new RegExp('(?:图|fig(?:ure)?s?\\.?)\\s*'+numeric+'\\s*(?:[.\\-–、和到至]|and|to)\\s*'+numeric)
+  const pickOrdinal = new RegExp('^(?:(?:就是|就选|就|选|是)?第\\s*('+numeric+')\\s*[张幅个](?:插?图片?)?|(?:the )?('+ordinal+')(?: (?:one|figure|image))?)[。.!！]?$')
+  const pickLabel = new RegExp('^(?:图|fig(?:ure)?\\.?)\\s*('+cardinal+')[。.!！]?$')
   function reference(match) {
     const word = match.slice(1).find(Boolean)
     return ordinalWords.indexOf(word)+1 || cardinalWords.indexOf(word)+1 || number(word.replace(/(st|nd|rd|th)$/,''))
@@ -39,6 +41,24 @@
   ]
   const appearance = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵xy]\s*(?:轴|坐标)|配色|颜色|形状|布局|排版|字体|字号|底色|背景色|\b(?:icon|legend|symbol|axis|axes|colou?rs?|layout|font|shape)\b/i
   const sourceWords = /代码|源码|源文件|(?:la)?tex\s*文件|图注定义|哪一?行|第几行|源位置|\b(?:source|code|definition)\b/i
+  // "页的右上角" and "页上那张图的右上角" use different coordinate
+  // systems. Do not parse the first character of 图标 as an illustration.
+  function withinFigure(q) {
+    const noun = /(?:插图|图[片像](?!文件)|图表|示意图|曲线图|流程图|配图|图(?=上|中|里|内|的|它|[左右]|[，,]|$)|(?:张|幅|个)图(?!标|例|案)|\b(?:figure|fig\.?|picture|illustration|plot|diagram|chart|image)\b)/.exec(q)
+    if (!noun) return false
+    // "页右上角的图片" addresses the page, "图片右上角" the image.
+    const before = q.slice(0,noun.index)
+    return !/页/.test(before) || !regions.some(([,pattern])=>pattern.test(before))
+  }
+  function figureAddress(q) {
+    const figures = Array.from(q.matchAll(references.figure),reference)
+    const ordinals = Array.from(q.matchAll(references.ordinal),reference)
+    if (figures.length+ordinals.length>1 || combinedFigure.test(q) ||
+        figures.includes(0) || ordinals.includes(0)) return null
+    if (figures.length) return {figure:figures[0]}
+    if (ordinals.length) return {ordinal:ordinals[0]}
+    return withinFigure(q) ? {pageFigure:true} : {}
+  }
   const edits = /修改|改成|改为|改一下|改掉|换成|替换|润色|重写|删除|移除|去掉|隐藏|拿掉|抹掉|去除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|hide|insert|translate)\b/i
 
   // Limited to read-only PDF questions. Never correct an edit or confirmation.
@@ -86,11 +106,14 @@
         /[一二三四五六七八九十0-9]\s*(?:和|、|到|至|[-–])\s*第?[一二三四五六七八九十0-9]/.test(text)) return refused
     const page = here ? null : reference(pages[0])
     if (!here && !page) return refused
-    const other = text.replace(references.page,' ').replace(corners[0][1],' ')
+    const address = figureAddress(text)
+    if (!address) return refused
+    const other = text.replace(references.page,' ').replace(references.figure,' ')
+      .replace(references.ordinal,' ').replace(corners[0][1],' ')
     const words = (other.match(/[a-z][a-z0-9]*/g) || []).filter(word =>
-      !/^(?:the|a|on|of|in|at|from|corner|logo|this|current|page|pdf|please|remove|delete|hide|only)$/.test(word))
+      !/^(?:the|a|on|of|in|at|from|corner|logo|this|current|page|pdf|please|remove|delete|hide|only|figure|image|picture|chart|diagram|inside)$/.test(word))
     if (words.length > 2) return refused
-    return {page,region:corners[0][0],brand:words.join('')}
+    return {page,...address,region:corners[0][0],brand:words.join('')}
   }
   function normalized(raw) {
     return raw.normalize('NFKC').trim().toLowerCase()
@@ -99,7 +122,7 @@
   }
   function visual(raw,prior,allowCurrent = false) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
-    const q = normalized(raw)
+    const q = normalized(raw).replace(/首页|封面页?/g,'第一页')
     // Named paths, labels and edits retain their own routing and review.
     if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) && !noImage(q) ||
         /\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
@@ -114,21 +137,25 @@
       if (values.size) target[field] = [...values][0]
       if (target[field] === 0) return clarify('请指定有效的图号或页码。')
     }
-    const hasFigure = target.figure || target.ordinal
     const source = sourceWords.test(q)
     const asset = /图片?文件|哪[个张幅]文件|文件(?:名|在哪)|路径|素材|原图|图源|includegraphics|\b(?:asset|image file|file name|filename|path)\b/.test(q)
     const refs = /引用|提[到及].{0,4}图|正文.{0,8}(?:提到|解释|描述|讨论)|\b(?:cited?|refer(?:s|enced?)?|mentions?)\b/.test(q)
     const pointing = /[那这该](?:一?[个张幅副])?图(?!标|例|注)|(?:刚才|前面)的?图|图[中里上]|(?:this|that|the) (?:figure|image|chart|diagram)\b/.test(q)
     const caption = /图注|图题|图的标题|caption\b/.test(q) ||
-      (hasFigure || pointing || (prior?.figure || prior?.ordinal) && /它的|its\b/.test(q)) && /标题|title\b/.test(q)
+      (target.figure || target.ordinal || pointing || (prior?.figure || prior?.ordinal) && /它的|its\b/.test(q)) && /标题|title\b/.test(q)
     const captionText = /(?:图注|图题|caption\b).{0,16}(?:里|中|提到|提及|写|包含|mention|say|contain)|(?:mention|say|contain).{0,18}caption\b/.test(q)
     const above = /上方|(?:上面|前面|之前).{0,8}(?:段[落话]?|文字|那行|句子|正文|说了|写了|写的|写着)|\babove\b/.test(q)
     const detail = appearance.test(q)
+    const corners = regions.slice(0,4).filter(([,pattern])=>pattern.test(q))
+    if (corners.length > 1) return clarify('请一次指定一个角落。')
     const region = regions.find(([,pattern]) => pattern.test(q))?.[0]
     const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|在哪(?:呢|啊|呀)?[?。!]*$|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
     const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q) ||
-      allowCurrent && !prior && !hasFigure && !target.page && !pageQuestion && (detail || !!region) &&
+      allowCurrent && !prior && !target.figure && !target.ordinal && !target.page && !pageQuestion && (detail || !!region) &&
       !/它|刚才|刚刚|那张|上图|页|第|另[一张幅个]|[上下]一?张|全文|全篇|整篇|公式|方程|\b(?:it|its|that|page|formula|equation|next|previous)\b/.test(q)
+    if (!target.figure && !target.ordinal && (target.page || currentPage) &&
+        (withinFigure(q) || caption && !detail && !region)) target.pageFigure = true
+    const hasFigure = target.figure || target.ordinal || target.pageFigure
     const paragraph = q.match(new RegExp('第\\s*('+numeric+')\\s*段|\\bparagraph\\s+(\\d+)'))
     if (prior?.prose && !target.page && !currentPage && !hasFigure && !detail && !region && !pointing &&
         !caption && !pageQuestion && /^(?:那|它|所以|刚才|what about|how about|why )/.test(q) &&
@@ -168,7 +195,12 @@
     else if ((hasFigure || pointing || prior?.figure && referenceBack) && !detail && !region && !above &&
         !/画面|图片中|图[中里内]|颜色|形状|图案|标记|子图|[（(][a-z][)）]|\b(?:colou?r|shape|pixel)\b/.test(q) &&
         !/下方|下面/.test(q) && (hasFigure || !prior?.region || !/上面/.test(q))) target.ask = 'explain'
-    if (region && target.ask === 'visual') target.region = region
+    // A region qualifies a visual observation even when its verb is
+    // "locate". Do not reduce a corner request to a caption lookup.
+    if (region && !source && !asset && !refs) {
+      target.ask = 'visual'
+      target.region = region
+    }
     if (!hasFigure && !detail && !region && !pointing && target.ask === 'visual' &&
         (target.page || currentPage) && !/画面|图片|插图|图像|截图|图表|表格|image|picture|table\b/.test(q)) {
       target.ask = 'text'
@@ -192,6 +224,7 @@
     if (prior.page) target.page = prior.page
     if (prior.figure) target.figure = prior.figure
     else if (prior.ordinal) target.ordinal = prior.ordinal
+    else if (prior.pageFigure || prior.pendingFigure || prior.page && withinFigure(q)) target.pageFigure = true
     if (!target.region && prior.region && target.ask === 'visual' && !pointing) target.region = prior.region
     return result
   }
@@ -250,6 +283,36 @@
     if (!local && /^(?:请|麻烦)?(?:别|先别|不要|不用|取消|停止|stop\b)/.test(q)) return null
     const command = route(question)
     if (!['question','visual','unclear'].includes(command.kind) && coordinate(question)?.label !== question) return null
+
+    // Resolve a clarification within the original page, not in global
+    // figure order. Never carry an edit or widen a local-only request.
+    const pending = prior?.pendingFigure
+    if (pending && prior.page) {
+      const order = q.match(pickOrdinal)
+      const choice = order || q.match(pickLabel)
+      if (choice) {
+        const n = reference(choice)
+        if (!n) return null
+        return {kind:'visual',question:pending.question,
+          target:{page:prior.page,ask:pending.ask,...(pending.region ? {region:pending.region} : {}),
+            ...(order ? {ordinal:n} : {figure:n})},
+          ...(local || pending.noImage ? {noImage:true} : {})}
+      }
+    }
+
+    // A physical address in the user's question outranks a separate
+    // tool hint, which may have guessed a label, filename or section.
+    const physical = q.match(references.page) || /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q)
+    const sameObject = prior && !prior.prose && !prior.selection &&
+      /^(?:那|它|这张图|该图|刚才的图|what about\b|how about\b|its\b)|\b(?:it|its|that figure)\b/.test(q)
+    const namedFigure = (q.match(references.figure) || q.match(references.ordinal)) && !h.match(references.page)
+    if (physical || sameObject || namedFigure) {
+      const direct = visual(question,prior,true)
+      if (direct && (physical || direct.target.followup || namedFigure)) {
+        if (local) direct.noImage = true
+        return direct
+      }
+    }
 
     const inferred = command.kind === 'question' ? command.target : scope(question.replace(/[。！？.!?]+$/,''))
     const generic = /^(?:当前位置|当前|选区|here|current|selection)$/.test(h)

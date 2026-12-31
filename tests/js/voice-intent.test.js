@@ -3,6 +3,43 @@ const {route,visual,allows,heard,logo,resolveQuestion} = require('../../frontend
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
+test('the parent of a corner survives tool hints and explicit changes of scope', () => {
+  const page = {page:1,ask:'visual',region:'top-right'}
+  const previous = {page:6,figure:1,region:'bottom-right'}
+  for (const q of ['第一页右上角的图标是什么','首页右上角的图片','第一页第一个图标在右上角吗'])
+    assert.deepEqual(resolveQuestion('图1',q,previous).target,page,q)
+  for (const q of ['第一页图上的右上角','第一页那张图右上角是啥','第一页图像右上角是什么',
+    '第一页那个图，它右上角什么颜色','What is in the upper right of the figure on page one?'])
+    for (const hint of ['图1','main.tex','本节','第三页左上角'])
+      assert.deepEqual(resolveQuestion(hint,q,previous).target,{...page,pageFigure:true},q)
+  assert.deepEqual(resolveQuestion('','第一页第二张图的右上角',previous).target,{...page,ordinal:2})
+  assert.deepEqual(resolveQuestion('','第一页图2右上角',previous).target,{...page,figure:2})
+  assert.deepEqual(resolveQuestion('图1','那它左上角呢？',previous).target,
+    {page:6,figure:1,ask:'visual',region:'top-left',followup:true})
+  assert.deepEqual(resolveQuestion('图9','那它的图注呢？',previous).target,
+    {page:6,figure:1,ask:'caption',followup:true})
+  assert.deepEqual(resolveQuestion('图9','图2的右上角呢？',previous).target,
+    {figure:2,ask:'visual',region:'top-right'})
+  assert.deepEqual(resolveQuestion('第一页','第二张图的右上角',previous).target,{...page,ordinal:2})
+  assert.ok(resolveQuestion('','第一页图的左上角和右上角各有什么？').target.error)
+  assert.equal(logo('去掉第一页图上右上角的 Meta logo').pageFigure,true)
+  assert.equal(logo('去掉第一页右上角的 Meta logo').pageFigure,undefined)
+  assert.equal(logo('去掉第一页第二张图右上角的 Meta logo').ordinal,2)
+})
+
+test('a pending clarification preserves the page, region and refusal to share pixels', () => {
+  const pendingFigure = {ask:'visual',region:'top-right',question:'第二页图的右上角？不要发图',noImage:true}
+  const prior = {page:2,pendingFigure}
+  for (const [q,choice] of [['第二张',{ordinal:2}],['就是第二张图',{ordinal:2}],['图九',{figure:9}],
+    ['the second one',{ordinal:2}],['Figure 9',{figure:9}]]) {
+    assert.deepEqual(resolveQuestion('图1',q,prior),{kind:'visual',question:pendingFigure.question,noImage:true,
+      target:{page:2,ask:'visual',region:'top-right',...choice}})
+  }
+  assert.equal(resolveQuestion('','第二张',null)?.target?.page,undefined)
+  assert.equal(resolveQuestion('','删除第二张',prior),null)
+  assert.deepEqual(resolveQuestion('','第三页右下角呢',prior).target,{page:3,ask:'visual',region:'bottom-right'})
+})
+
 test('logo removal is limited to a single explicit corner and never borrows a prior image', () => {
   for (const q of ['去掉第一页左上角的 Meta logo','帮我把首页左上角 Meta 的标志删掉',
       '隐藏第 1 页左上方的 Meta 徽标','Remove the Meta logo in the top left corner of page 1']) {

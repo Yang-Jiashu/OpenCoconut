@@ -77,6 +77,12 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
         return tool('get_status')['proposal_id']
 
     if pages == 2:
+        # The header mark matches the outer page corner but is too small
+        # to be a chart. Never use it for a request scoped inside a figure.
+        assert command('propose_delete',query='第一页图里左上角的 '+brand+' logo')['logoStarted']
+        page.wait_for_function("$('voiceWork').classList.contains('failed')",timeout=60000)
+        assert page.evaluate("!shots().length && $('voiceProposal').hidden")
+        assert (paper/cls).read_bytes() == original
         assert command('propose_delete',query='第 1 页右下角的标志')['logoStarted']
         page.wait_for_function("$('voiceWork').classList.contains('failed')",timeout=60000)
         assert page.evaluate("!shots().length && $('voiceProposal').hidden")

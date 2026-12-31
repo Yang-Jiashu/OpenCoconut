@@ -329,7 +329,10 @@ OpenCoconut chooses the evidence locally. In a built-in call, turn on **本次�
 | “Explain section 3.2 paragraph 2.” | The LaTeX passage and its source location. |
 | “What result appears on page 4?” | Highlighted text on the fourth physical PDF page. |
 | “Which logo is in the upper left?” | A crop from the current PDF page. Say “do not send an image” to restrict this question to text. |
+| “What is in the upper right of the figure on page one?” | Locate the figure on page one, then crop its upper right. If several numbered figures match, reply “the second one”. |
 | Highlight a sentence in the PDF and ask for a shorter version. | A unique match in the source. Review the change before confirming. |
+
+“Top right of page 1” uses the sheet as its frame. “Top right of the figure on page 1” uses the figure. “Figure 2” refers to the printed label, while “the second figure on page 1” counts captions on that page. The sidebar shows the page, any figure number, the region and how it was found. A follow-up such as “what about its upper left?” keeps the same figure. Specify the target again after switching projects, changing pages or recompiling.
 
 You can also specify a page and paragraph. Editing requires a current PDF, a unique plain-text match and a matching line and page when SyncTeX is available. An ambiguous range, a paragraph boundary mismatch, a macro or math may prevent the edit. Select a clearer passage or use **定位到源码**. Say “确认” to apply and rebuild or “回退” to undo.
 
@@ -377,6 +380,8 @@ Both model options can incur charges. With automatic sharing off, typed or local
 Document-wide PDF text searches for figures check the first 256 pages. You can specify a later page directly. Custom macros, missing captions, subfigures and multi-column layouts may prevent detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
 ### Removing a corner logo by voice
+
+When you specify a corner inside a figure, the difference must also lie within that corner of the figure. A boundary estimated from a caption cannot authorize a change. A logo baked into an image requires editing the original asset.
 
 After compiling with a current PDF, select MiniCPM-o and enable **本次允许自动共享论文依据** and voice confirmation before the call. Say “Remove the Meta logo at the top left of page 1.” No source selection or whole-page sharing is required.
 

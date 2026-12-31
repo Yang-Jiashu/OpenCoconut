@@ -327,18 +327,20 @@
       const box = [Math.min(x,caption.left,above ? head.left : 1)-.016,
         Math.min(y,above ? head.base-head.size : 1)-.016,
         Math.max(r,caption.right,above ? head.right : 0)+.016,end].map(clamp)
-      return {caption:label.slice(0,600),above,box,body:[x,y,r,b]}
+      return {caption:label.slice(0,600),above,box,body:[x,y,r,b],basis:'graphic'}
     }
-    return {caption:label.slice(0,600),above,body:[left,top,right,bodyEnd],
+    return {caption:label.slice(0,600),above,body:[left,top,right,clamp(bodyEnd)],basis:'caption-estimate',
       box:[left,clamp(top),right,end]}
   }
 
-  function detail(page,data,idx,region) {
+  function detail(page,data,idx,region,graphic) {
     const figure = data.figures[idx]
     const area = figure && figureArea(data,figure)
-    let box = area?.box || [0,0,1,1]
+    const basis = area?.basis || (graphic ? 'graphic' : 'page')
+    const objectBox = area?.body || graphic?.slice() || [0,0,1,1]
+    let box = (area?.box || objectBox).slice()
     if (region) {
-      const [x,y,right,bottom] = area?.body || box
+      const [x,y,right,bottom] = objectBox
       const width = right-x, height = Math.max(.001,bottom-y)
       box = regions[region].map((v,i) => clamp(i%2 ? y+height*v : x+width*v))
     }
@@ -352,9 +354,46 @@
       labels.push(line.text)
       length += line.text.length
     }
-    return {page,box,caption:area?.caption || '',above:area?.above || '',labels,partial,
+    return {page,box,objectBox,basis,estimated:basis==='caption-estimate',
+      caption:area?.caption || '',above:area?.above || '',labels,partial,
       textMissing:!data.lines.length,
-      ...(figure ? {figure:figure.number,figureBox:area.box,estimated:true} : {})}
+      ...(figure ? {figure:figure.number,figureBox:area.box} : graphic ? {figureBox:graphic.slice()} : {})}
+  }
+
+  // A bare "the figure on page N" can only identify a single object.
+  // Exclude small decorations, long thin rules and full-page backgrounds.
+  // Count ambiguity before cropping: a corner always belongs to its parent.
+  function illustration([x,y,r,b]) {
+    const w = r-x, h = b-y
+    return w >= .15 && h >= .075 && w*h >= .018 && w*h < .85
+  }
+  async function pageFigure(doc,page,data,region,active) {
+    const where = 'PDF 第 '+page+' 页'
+    if (data.partial) return {error:where+'的文字提取不完整，无法确认插图数量。请指定图号。'}
+    if (data.figures.length > 1) {
+      const figures = data.figures.slice(0,8).map(f => f.number)
+      return {figures,error:where+'有多张插图（'+figures.map(n=>'图 '+n).join('、')+
+        (data.figures.length>8 ? ' 等' : '')+'），请说明图号或该页第几张图。'}
+    }
+    await graphics(doc,page,data,active)
+    if (!active()) return cancelled
+    if (!data.graphics) return {error:where+'的图像边界未能提取，请指定图号或重试。'}
+    const objects = data.graphics.filter(illustration)
+    if (objects.length > 1)
+      return {error:where+'有多个图像区域，请指定图号或更具体的位置。'}
+    if (!data.figures.length) {
+      if (!objects.length) return {error:where+'未能识别出独立插图，请指定图号或明确的页面位置。'}
+      return detail(page,data,-1,region,objects[0])
+    }
+    const result = detail(page,data,0,region)
+    if (!illustration(result.objectBox) || objects.length && result.estimated)
+      return {error:where+'的图 '+result.figure+' 边界不明确，请核对图号或指定页面位置。'}
+    return result
+  }
+
+  function copyLocation(hit) {
+    return {...hit,box:hit.box.slice(),objectBox:hit.objectBox.slice(),
+      figureBox:hit.figureBox.slice(),labels:hit.labels.slice()}
   }
 
   async function resolve({doc,target = {},active = () => true}) {
@@ -364,6 +403,8 @@
     if (page != null && (!positive(page) || page>doc.numPages))
       return {error:'页码超出范围，当前 PDF 共 '+doc.numPages+' 页。'}
     if (region != null && !Object.hasOwn(regions,region) ||
+        target.pageFigure != null && typeof target.pageFigure !== 'boolean' ||
+        target.pageFigure && !page ||
         figure != null && !positive(figure) || ordinal != null && !positive(ordinal) ||
         figure && ordinal || !page && !figure && !ordinal) return {error:'请指定图号或 PDF 页码。'}
     const cache = cacheFor(doc)
@@ -372,7 +413,9 @@
     try {
       if (!figure && !ordinal) {
         const data = await pageText(doc,page,cache,active)
-        return active() && data ? detail(page,data,-1,region) : cancelled
+        if (!active() || !data) return cancelled
+        if (target.pageFigure) return await pageFigure(doc,page,data,region,active)
+        return detail(page,data,-1,region)
       }
       const matches = []
       for (let n=page || 1;n<=limit;n++) {
@@ -405,7 +448,7 @@
       const location = !region && ['caption','page','locate'].includes(target.ask)
       if (location && !found.data && cache.locations.has(key)) {
         const hit = cache.locations.get(key)
-        return {...hit,partial:hit.partial || partial,box:hit.box.slice(),figureBox:hit.box.slice(),labels:hit.labels.slice()}
+        return copyLocation({...hit,partial:hit.partial || partial})
       }
       const data = found.data || await pageText(doc,found.page,cache,active)
       if (!data || !active()) return cancelled
@@ -413,7 +456,7 @@
       if (!['caption','page','locate'].includes(target.ask)) await graphics(doc,found.page,data,active)
       if (!active()) return cancelled
       const result = detail(found.page,data,found.idx,region)
-      if (!region) remember(cache.locations,key,{...result,box:result.box.slice(),labels:result.labels.slice()},64)
+      if (!region) remember(cache.locations,key,copyLocation(result),64)
       result.partial ||= partial
       return result
     } catch {

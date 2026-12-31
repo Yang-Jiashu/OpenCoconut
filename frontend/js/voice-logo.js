@@ -65,11 +65,28 @@
     const {signal} = job.controller
     const item = {doc:preview.doc,owner:project,version:revision,strict:!!project.strict}
     const page = request.page || preview.proofPage()
-    const [label,box] = corners[request.region]
+    const [label,quadrant] = corners[request.region]
     if (!item.doc || !fresh(item)) throw Error('请先等当前稿件编译成功。')
     if (!page || page > item.doc.numPages) throw Error('请指定有效的 PDF 页码。')
     const check = () => {
       if (!live() || !fresh(item) || signal.aborted) throw Error(stale)
+    }
+    let box = quadrant, where = '第 '+page+' 页'+label
+    const target = {...request,page,ask:'visual'}
+    if (window.DocumentAddress.plan(target).scope === 'figure') {
+      step('正在核对标志所在的插图边界…')
+      const hit = await window.VoicePDF.resolve({doc:item.doc,target,
+        active:() => live() && fresh(item) && !signal.aborted})
+      check()
+      if (hit.error) throw Error(hit.error)
+      const location = window.DocumentAddress.bind($('pages').dataset.documentId,target,hit)
+      if (location?.basis !== 'graphic')
+        throw Error('无法确认插图的准确边界，未改动图片或页角标志。')
+      // Visual QA has overlap for context. A deletion must be entirely
+      // inside the requested quadrant, with no overlap or page fallback.
+      const [x,y,right,bottom] = location.objectBox
+      box = quadrant.map((t,i)=>i%2 ? y+t*(bottom-y) : x+t*(right-x))
+      where = window.DocumentAddress.describe(location)
     }
     step('正在查找模板、样式和正文中的标志…')
     const index = await api('voiceLogoCandidates',{},null,signal)
@@ -89,7 +106,7 @@
         strict:item.strict,client,trial:job.trial},null,signal)
     } finally { job.trial = null }
     check()
-    step('正在比对两版 PDF，核对第 '+page+' 页'+label+'…')
+    step('正在比对两版 PDF，核对'+where+'…')
     const proof = await window.VoiceLogoProof.verify({doc:item.doc,blob,page,box,signal})
     check()
     if (!proof?.ok) throw Error(proof?.error || '无法核对标志位置，未发送图片。')
@@ -99,7 +116,6 @@
     const url = await window.VoiceVisual.raster(item.doc,region,job.session.pageBudget()-3500,signal)
     if (!url || !await unchanged(item,signal)) throw Error(stale)
     check()
-    const where = '第 '+page+' 页'+label
     step('正在请 MiniCPM-o 核对'+where+'的标志 · 仅一帧')
     const result = await observe(job,url)
     check()
