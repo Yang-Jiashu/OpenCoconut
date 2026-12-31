@@ -82,6 +82,11 @@
       if (!session) return {error:'请先完成当前操作，再提问。'}
       clear()
       if (!preview) lock()
+      if (!preview && !grant && (window.VoiceIntent.visual(question) || window.VoiceIntent.visual(target))) {
+        const error = '看图请在通话前开启「依据原文问答」并选择 PDF 看图方式。请勿用源码选区回答。'
+        message(error)
+        return {error}
+      }
       let scope = paper.test(target) ? 'paper' : section.test(target) ? 'section' : 'passage'
       if (scope === 'passage' && !here.test(target)) {
         if (/^(?:PDF|第.*页|本页|这页|当前页)/i.test(target))
@@ -156,7 +161,13 @@
       note.hidden = !warning
       note.textContent = warning && grant ? '已屏蔽语音模型直答。'+warning : warning
     }
-    return {start,end,clear,position,explain,check, get enabled() { return grant }}
+    function beginVisual() {
+      if (!grant || !active()) return false
+      clear()
+      lock()
+      return true
+    }
+    return {start,end,clear,position,explain,check,beginVisual, get enabled() { return grant }}
   }
   window.VoiceReading = {create}
 })()

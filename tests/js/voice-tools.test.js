@@ -104,6 +104,27 @@ test('microphone repair starts one fixed diagnostic task without sharing or gran
   }
 })
 
+test('report_visual is opt-in for microphone sessions and never an ordinary editor action', () => {
+  const name = 'report_visual'
+  const args = {request:'v1',certain:true,observation:'右上角有圆形标志',evidence:'蓝色圆环'}
+  const actions = new Proxy({}, {get() { assert.fail('visual reports cannot invoke editor actions') }})
+  assert.ok(dispatch(actions,name,args).error)
+  for (const writer of [false,true]) for (const microphone of [false,true]) for (const vision of [false,true]) {
+    const live = protocol(writer,{microphone,vision,confirm:true,paragraphs:true})
+    const spec = live.tools.find(t => t.name === name)
+    assert.equal(!!spec,microphone && vision)
+    assert.equal(live.instructions.includes(name),microphone && vision)
+    assert.ok(dispatch(actions,name,args,live.tools).error)
+    if (spec) assert.deepEqual(spec.parameters,{
+      type:'object',additionalProperties:false,required:['request','certain','observation','evidence'],
+      properties:{
+        request:{type:'string',maxLength:24},certain:{type:'boolean'},
+        observation:{type:'string',maxLength:240},evidence:{type:'string',maxLength:160}
+      }
+    })
+  }
+})
+
 test('only the microphone can request a fresh, read-only paper explanation', () => {
   const name = 'explain_paper'
   const args = {target:' 当前位置 ',question:' 这里讲什么？ '}

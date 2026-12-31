@@ -1,0 +1,187 @@
+'use strict'
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const {resolve} = require('../../frontend/js/voice-pdf')
+
+// Physical PDF coordinates use an upward y-axis. The mock crop starts at a
+// nonzero offset so a naive division by the page size gives the wrong crop.
+const view = {width:600,height:800,convertToViewportPoint:(x,y) => [x-15,825-y]}
+const text = (str,x,y,width = 100,height = 10) =>
+  ({str,width,height,transform:[height,0,0,height,15+x,825-y]})
+function document(pages) {
+  const reads = []
+  const doc = {
+    reads,numPages:pages.length,
+    async getPage(n) {
+      reads.push(n)
+      return {getViewport:() => view, getTextContent:async () => ({items:pages[n-1]})}
+    }
+  }
+  return doc
+}
+const find = (doc,target) => resolve({doc,target})
+
+test('physical page, printed number and ordinal are distinct, probes are lazy and cached',async () => {
+  const doc = document([
+    [text('See Figure 1: tests.',55,120),text('Figure 1 shows a trend.',55,160)],
+    [text('Fig. 7. First chart.',170,210),text('图 ３：实验结果',205,450)],
+    [text('Figure 1: Another experiment.',160,300)]
+  ])
+  const first = await find(doc,{ordinal:1})
+  assert.equal(first.page,2)
+  assert.equal(first.figure,7)
+  assert.deepEqual(doc.reads,[1,2])
+  const second = await find(doc,{ordinal:2,page:2})
+  assert.equal(second.figure,3)
+  assert.match(second.caption,/实验结果/)
+  assert.ok(second.figureBox[1] > first.figureBox[1])
+  assert.equal((await find(doc,{figure:1})).page,3)
+  assert.match((await find(doc,{figure:1,page:2})).error,/图注/)
+  assert.deepEqual(doc.reads,[1,2,3])
+})
+
+test('read only an isolated heading and labels in the matching column, stitch captions across font changes',async () => {
+  const doc = document([[
+    text('Earlier text in an unrelated paragraph',50,100,241),
+    text('that ends here.',51,112,145),
+    text('Alpha sensors',100,480,100,12),text('Beta sensors',390,480,120,12),
+    text('Blue',64,517,24),text('Green',234,517,30),text('Red',441,517,18),
+    text('Figure',50,649,29),text('1:',82,649,10),text('Measurements',97,649,130),
+    text('in the first room.',50,661,118),text('Figure 2: Room two.',330,649,164)
+  ]])
+  const left = await find(doc,{ordinal:1})
+  assert.equal(left.caption,'Figure 1: Measurements in the first room.')
+  assert.equal(left.above,'Alpha sensors')
+  assert.deepEqual(left.labels,['Alpha sensors','Blue','Green'])
+  assert.deepEqual(left.figureBox,left.box)
+  assert.ok(left.estimated && left.box[1]>.4 && left.box[2]<=.5 && left.box[3]>661/800)
+  const region = await find(doc,{figure:1,region:'top-right'})
+  assert.deepEqual(region.figureBox,left.box)
+  assert.ok(region.box[0]>0 && region.box[2]<=.5)
+  assert.ok(region.labels.includes('Green') && !region.labels.includes('Blue'))
+  const right = await find(doc,{figure:2})
+  assert.equal(right.above,'Beta sensors')
+  assert.ok(right.box[0]>=.5)
+  assert.deepEqual(right.labels,['Beta sensors','Red'])
+})
+
+test('a page logo query needs no caption and never infers a brand from other corners',async () => {
+  const doc = document([[],[
+    text('Other logo',30,42,80),text('Lab mark',485,42,50),text('Private chart',415,700,110)
+  ]])
+  const result = await find(doc,{page:2,region:'top-right'})
+  assert.deepEqual(doc.reads,[2])
+  assert.deepEqual(result.labels,['Lab mark'])
+  assert.equal(result.figure,undefined)
+  assert.equal(result.caption,'')
+  assert.ok(result.box[0]>.35 && result.box[3]<.65)
+  const empty = await find(doc,{page:1})
+  assert.deepEqual(empty.box,[0,0,1,1])
+  assert.ok(empty.textMissing)
+  assert.deepEqual(empty.labels,[])
+})
+
+test('appendix, decimal and cited numbers do not masquerade as matching printed figures',async () => {
+  const doc = document([[...['Figure A.1: caption','Figure 1.2: other','Figure 1a: detail',
+    'Fig. 1(b) is a subset','图 1 展示了数据','图 1 中的文字','Figure I: image','Fig. 1 points to metadata']
+    .map((s,i) => text(s,50,50+i*35))]])
+  assert.ok((await find(doc,{figure:1})).error)
+  for (const target of [{},{page:0},{page:2},{figure:0},{figure:1,ordinal:1},{page:1,region:'constructor'}])
+    assert.ok((await find(doc,target)).error)
+})
+
+test('ambiguous figure IDs require a location and document replacements cannot share an index',async () => {
+  const pages = [[text('Figure 3: Original',70,230)],[],[text('Figure 3: Supplement',70,120)]]
+  const doc = document(pages)
+  const ambiguous = await find(doc,{figure:3})
+  assert.deepEqual(ambiguous.pages,[1,3])
+  assert.ok(ambiguous.error && !ambiguous.box)
+  assert.match((await find(doc,{page:3,figure:3})).caption,/Supplement/)
+  assert.match((await find(document([[text('Figure 3: Edited',70,120)]]),{figure:3})).caption,/Edited/)
+})
+
+test('an interrupted PDF read cannot publish a delayed result or keep scanning',async () => {
+  let active = true, release
+  const doc = document([[],[]])
+  const delayed = new Promise(resolve => { release = resolve })
+  doc.getPage = async n => {
+    doc.reads.push(n)
+    return {getViewport:() => view,getTextContent:() => delayed}
+  }
+  const result = resolve({doc,target:{figure:2},active:()=>active})
+  await Promise.resolve()
+  active = false
+  release({items:[text('Figure 2: Stale',70,340)]})
+  const stale = await result
+  assert.ok(stale.error && !stale.caption)
+  assert.deepEqual(doc.reads,[1])
+})
+
+test('a bounded index reports incomplete scans and supports direct lookups beyond the scan limit',async () => {
+  const pages = Array.from({length:400},() => [])
+  pages[0] = [text('Figure 1: Early chart',70,220)]
+  pages[399] = [text('Figure 5: Late chart',70,220)]
+  const doc = document(pages)
+  const first = await find(doc,{figure:1})
+  assert.ok(first.partial)
+  assert.ok(doc.reads.length < pages.length)
+  const count = doc.reads.length
+  assert.ok((await find(doc,{figure:5})).error)
+  assert.equal(doc.reads.length,count)
+  assert.equal((await find(doc,{page:400,figure:5})).page,400)
+  assert.equal(doc.reads.length,count+1)
+})
+
+test('only a chosen figure page requests graphic bounds, with text fallback on eviction or ambiguity',async t => {
+  const original = globalThis.pdfjsLib
+  t.after(() => {
+    if (original === undefined) delete globalThis.pdfjsLib
+    else globalThis.pdfjsLib = original
+  })
+  const OPS = {save:1,transform:2,paintImageXObject:3,restore:4,paintFormXObjectBegin:5,paintFormXObjectEnd:6}
+  const Util = {
+    transform(matrix,offset) { assert.equal(matrix,'view'); return offset },
+    getAxialAlignedBoundingBox(rect,matrix) {
+      return rect.map((v,i) => v*matrix[i%2]+matrix[2+i%2])
+    }
+  }
+  globalThis.pdfjsLib = {OPS,Util}
+  const calls = []
+  function withImage(list) {
+    const doc = document([[],[text('Chart title',245,388,110),text('Blue',212,420,40),
+      text('Green',350,420,40),text('Figure 7: Chart',235,525,130)],[]])
+    const get = doc.getPage
+    doc.getPage = async n => ({
+      ...await get(n),getViewport:() => ({...view,transform:'view'}),
+      getOperatorList() {
+        calls.push(n)
+        if (!list) throw Error('evicted')
+        return list
+      }
+    })
+    return doc
+  }
+  const photo = {fnArray:[1,2,3,4],argsArray:[null,[200,100,200,400],null,null]}
+  const vector = {fnArray:[5,6],argsArray:[[[1,1,200,400],[0,0,200,100]],null]}
+  for (const list of [photo,vector]) {
+    const doc = withImage(list)
+    calls.length = 0
+    assert.equal((await find(doc,{figure:7,ask:'page'})).page,2)
+    assert.deepEqual(calls,[])
+    const right = await find(doc,{figure:7,region:'top-right'})
+    assert.equal(right.above,'Chart title')
+    assert.equal(right.box[1],.5)
+    assert.equal(right.box[2],400/600)
+    assert.deepEqual(right.labels,['Green'])
+    const left = await find(doc,{figure:7,region:'top-left'})
+    assert.deepEqual(left.labels,['Blue'])
+    assert.deepEqual(calls,[2])
+  }
+  const pair = {fnArray:[...photo.fnArray,...vector.fnArray],argsArray:[...photo.argsArray,...vector.argsArray]}
+  for (const list of [null,pair]) {
+    const result = await find(withImage(list),{figure:7})
+    assert.equal(result.box[0],0)
+    assert.equal(result.box[2],1)
+    assert.equal(result.caption,'Figure 7: Chart')
+  }
+})

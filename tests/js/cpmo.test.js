@@ -90,8 +90,8 @@ test('queued units never re-share an old page or audio muted while stalled', asy
   assert.equal(sent.at(-1).content, '新选区')
 })
 
-async function pageSession(t) {
-  const session = setup(t,{omni:true,server:'',apiKey:'fake'})
+async function pageSession(t, overrides = {}) {
+  const session = setup(t,{omni:true,server:'',apiKey:'fake',...overrides})
   const {client,connect,sent} = session
   client.frame = image => image ? image.src.split(',')[1] : 'blank'
   await connect()
@@ -103,6 +103,80 @@ async function pageSession(t) {
     }
   }
 }
+
+const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+
+test('MiniCPM refuses unauthorized visual frames before decoding', async t => {
+  for (const options of [{},{guarded:true,omni:false},{guarded:true}]) {
+    const {client,images,sent} = await pageSession(t,options)
+    const controller = new AbortController()
+    const send = (url = jpeg) => client.sendVisual(url,'看图',controller.signal)
+    if (options.guarded && options.omni !== false) {
+      assert.equal(await send('https://example.org/figure.jpg'),false)
+      assert.equal(await send(jpeg + 'A'.repeat(client.pageBudget())),false)
+      client.mute(true)
+      assert.equal(await send(),false)
+      client.mute(false)
+      controller.abort()
+    }
+    assert.equal(await send(),false)
+    assert.equal(images.length,0)
+    assert.equal(sent.length,1)
+  }
+})
+
+test('MiniCPM sends one visual frame, then its prompt, then blank frames without self-interruption', async t => {
+  const controller = new AbortController()
+  const {client,images,sent,frame} = await pageSession(t,{guarded:true,onInterrupt:() => controller.abort()})
+  client.page = 'old'
+  const pending = client.sendVisual(jpeg,'看图一',controller.signal)
+  assert.equal(frame(),'blank')
+  images[0].resolve()
+  await next()
+  assert.equal(sent.length,2)
+  client.chunk(unit)
+  assert.equal(await pending,true)
+  assert.equal(controller.signal.aborted,false)
+  assert.deepEqual(sent[2].input.video_frames,[jpeg.split(',')[1]])
+  assert.equal(sent[3].type,'input.standalone_event')
+  assert.equal(sent[3].content,'看图一')
+  assert.equal(frame(),'blank')
+  assert.equal(frame(),'blank')
+  assert.equal(sent.length,6)
+})
+
+test('MiniCPM revokes a queued crop on mute, interruption or new speech even without a UI listener', async t => {
+  for (const cancel of [c=>c.mute(true),c=>c.interrupt(),c=>c.audio.opts.onSpeech(true)]) {
+    const {client,images,frame} = await pageSession(t,{guarded:true})
+    const pending = client.sendVisual(jpeg,'看图',new AbortController().signal)
+    images[0].resolve()
+    await next()
+    cancel(client)
+    assert.equal(await pending,false)
+    assert.equal(frame(),'blank')
+  }
+})
+
+test('MiniCPM never appends an aborted visual request after decode or a worker stall', async t => {
+  const {client,images,sent,receive,frame} = await pageSession(t,{guarded:true,server:'ws://127.0.0.1:8000/v1/realtime'})
+  const first = new AbortController()
+  const decoding = client.sendVisual(jpeg,'旧任务',first.signal)
+  first.abort()
+  images[0].resolve()
+  assert.equal(await decoding,false)
+  assert.equal(frame(),'blank')
+  client.chunk(unit)
+  const second = new AbortController()
+  const queued = client.sendVisual(jpeg,'取消任务',second.signal)
+  images[1].resolve()
+  await next()
+  assert.equal(sent.length,2)
+  second.abort()
+  assert.equal(await queued,false)
+  receive('response.unit.committed',{input_id:sent[1].input.input_id})
+  assert.deepEqual(sent[2].input.video_frames,['blank'])
+  assert.equal(sent.length,3)
+})
 
 test('switching pages blanks pending frames and only announces the newest successful decode', async t => {
   const {share,frame,images,sent} = await pageSession(t)

@@ -64,6 +64,7 @@
         onSpeech:active => {
           if (!this.ready || this.muted) return
           if (active) {
+            if (this.#guarded) this.clearPage()
             this.frameSpeechId = ++this.lastAudioId
             this.speechAt = Date.now()
             this.speechEndedAt = undefined
@@ -173,8 +174,9 @@
       // Attach only currently shared content, even after a stalled connection.
       const input = unit.input
       if (this.muted || unit.epoch !== this.epoch) input.audio = btoa('\0'.repeat(64000))
+      const shot = !this.muted && !this.hearing && unit.epoch === this.epoch && this.visualFrame
       if (this.supportsPage) {
-        input.video_frames = [this.page || this.blank]
+        input.video_frames = [shot?.frame || this.page || this.blank]
         if (this.options.server) input.max_slice_nums = 4
       }
       if (this.forceListen) {
@@ -187,6 +189,12 @@
       // Keep turn metadata local. A queued mic frame cannot authorize a
       // response before it is sent. Dropped onsets don't carry to silence.
       if (this.send(unit)) {
+        if (shot) {
+          // The question follows the actual image unit, even on a queued worker.
+          // Subsequent units go back to blank without a second user gesture.
+          this.visualFrame = null
+          shot.resolve(this.sendText(shot.prompt))
+        }
         this.stats.sent++
         if (!this.muted && unit.epoch === this.epoch && unit.speechId) this.sentSpeechId = unit.speechId
         const now = Date.now()
@@ -451,11 +459,35 @@
         return true
       } catch { return false }
     }
-    clearPage() { this.pageVersion++; this.page = null }
+    async sendVisual(url,prompt,signal) {
+      this.clearPage()
+      if (!this.#guarded || !this.ready || !this.supportsPage || this.muted || signal.aborted ||
+          url.length > this.pageBudget() || !url.startsWith('data:image/jpeg;base64,')) return false
+      const version = this.pageVersion
+      const image = new Image()
+      image.src = url
+      await image.decode()
+      if (version !== this.pageVersion || signal.aborted || !this.ready || this.muted) return false
+      const frame = this.frame(image)
+      if (!frame) return false
+      return new Promise(resolve => {
+        this.visualFrame = {frame,prompt,resolve}
+        signal.addEventListener('abort',() => {
+          if (this.visualFrame?.resolve === resolve) this.clearPage()
+        },{once:true})
+      })
+    }
+    clearPage() {
+      this.pageVersion++
+      this.page = null
+      this.visualFrame?.resolve(false)
+      this.visualFrame = null
+    }
     mute(value) {
       if (!!value !== !!this.muted) this.epoch++
       this.muted = !!value
       if (this.muted) {
+        if (this.#guarded) this.clearPage()
         this.frameSpeechId = this.sentSpeechId = 0
         this.speechEndedAt = undefined
         this.hearing = false
@@ -475,6 +507,7 @@
     }
     interrupt() {
       if (!this.ready) return
+      if (this.#guarded) this.clearPage()
       // The newest frame may contain the start of the interruption. Keep it
       // behind the in-flight unit without discarding any subsequent speech.
       if (this.queue?.queuedCount > 1) this.queue.enqueue(this.latestQueued, {maxQueued:1})

@@ -240,12 +240,12 @@ window.VoiceRTC = class VoiceRTC {
     this.waiting = this.playing = false
   }
 
-  interrupt() {
+  interrupt(notify = true) {
     if (!this.ready) return
     if (this.active || this.waiting) this.send({type:'response.cancel', event_id:'manual_cancel'})
     if (this.playing) this.send({type:'output_audio_buffer.clear'})
     this.invalidate()
-    this.options.onInterrupt?.()
+    if (notify) this.options.onInterrupt?.()
     this.state()
   }
 
@@ -270,9 +270,15 @@ window.VoiceRTC = class VoiceRTC {
     return this.sendContent([{type:'input_text', text}, {type:'input_image', image_url:dataURL}])
   }
 
-  sendContent(content) {
+  sendVisual(url,prompt,signal) {
+    if (!this.#guarded || this.muted || signal.aborted || !url.startsWith('data:image/jpeg;base64,') ||
+        url.length + new TextEncoder().encode(prompt).length > this.pageBudget()) return false
+    return this.sendContent([{type:'input_text',text:prompt},{type:'input_image',image_url:url}],true)
+  }
+
+  sendContent(content,visual = false) {
     if (!this.ready || this.hearing) return false
-    this.interrupt()
+    this.interrupt(!visual)
     this.waiting = true
     this.state()
     return this.send({type:'conversation.item.create', item:{type:'message', role:'user', content}}) &&

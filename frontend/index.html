@@ -179,13 +179,20 @@
         <label><input id="voiceParagraphs" type="checkbox" autocomplete="off"> 允许语音定位并共享本项目的选段</label>
         <small>开启后可按语音指令向模型共享命中选段。仅在本机试修报错无需开启。</small>
         <small>同时开启语音确认后，可一次指定 2–8 处修改。每步独立确认，编译通过后再继续。</small>
-        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 依据原文讲解章节和整篇论文</label>
-        <small>开启后由本机朗读原文或核对后的答案，屏蔽模型直出的声音。可向语音模型共享跨文件摘录，每次最多 6,000 字符。关闭时为普通对话，不检查播报内容。</small>
+        <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 依据原文问答 · 章节、全文和 PDF 插图</label>
+        <small>开启后由本机朗读原文、回答和操作结果，屏蔽模型直出的声音。可向语音模型共享跨文件摘录，每次最多 6,000 字符。关闭时为普通对话，不检查播报内容。</small>
         <div id="voiceGuardChoices" hidden>
           <label><input id="voiceLocalASR" type="checkbox" autocomplete="off" checked> 在本机识别我的问题</label>
           <small id="voiceAsrInfo">使用同一麦克风，语音片段交给本机识别，不另发云端。</small>
           <label><input id="voiceReason" type="checkbox" autocomplete="off"> 用文字助手讲解并复核</label>
           <small id="voiceReasonInfo">默认只读原文。开启后会向选定的文字助手发送问题、摘录及待核对的回答，每次最多两次请求，可能计费。</small>
+          <label for="voiceVision">PDF 看图</label>
+          <select id="voiceVision" autocomplete="off">
+            <option value="local">本机定位和读图注，不发图</option>
+            <option value="voice">用本次语音模型看图</option>
+            <option value="assistant">用 AI 助手看图并复核</option>
+          </select>
+          <small id="voiceVisionInfo"></small>
         </div>
       </div>
       <label id="voiceWriterChoice"><input id="voiceWriter" type="checkbox" autocomplete="off"> 本次通话用文字助手后台改稿</label>
@@ -198,10 +205,19 @@
       <b id="voiceGuardState" role="status"></b>
       <small id="voiceHeard" hidden></small>
       <form id="voiceAsk" autocomplete="off">
-        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="问本节、全文或具体章节…" maxlength="600" required>
+        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="图 1 在哪页？右上角是什么？" maxlength="600" required>
         <button type="submit">提问</button>
       </form>
       <div id="voiceAnswer" dir="auto" hidden></div>
+      <section id="voiceVisual" hidden>
+        <b id="voiceVisualTitle"></b>
+        <button type="button" id="voiceVisualLocate" title="在 PDF 中定位并高亮">
+          <img id="voiceVisualImage" alt="本次问答对应的 PDF 区域">
+        </button>
+        <small id="voiceVisualText" dir="auto"></small>
+        <small id="voiceVisualStatus" role="status"></small>
+        <button type="button" id="voiceVisualSend" hidden>发送此区域并提问</button>
+      </section>
       <small id="voiceSpeakNote" hidden></small>
       <button id="voiceReplay" type="button" hidden>再听一遍</button>
     </section>
@@ -290,6 +306,7 @@
       <p>“打断语音回答，翻回第 1 页。”</p>
     </div>
     <div id="voiceExamples"><b>试着说</b>
+      <p>开启「依据原文问答」后问“图 2 在哪一页？”选了看图模型还可以追问“右上角的图标对应什么文字？”</p>
       <p>“讲讲方法这一节，依据在哪？” “这篇论文解决了什么问题？”</p>
       <p>“修复第一个编译错误。”</p>
       <p>“把第二个公式里的平方改成立方。”</p>
@@ -498,6 +515,7 @@
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
 <script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
 <script src="voice-intent.js"></script><script src="voice-asr.js"></script>
+<script src="voice-pdf.js"></script><script src="voice-visual.js"></script>
 <script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
 <script src="voice-plan.js"></script><script src="voice.js"></script>

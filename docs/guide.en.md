@@ -317,7 +317,7 @@ You can always click **确认应用** or **放弃**. If you edit a suggestion by
 
 ### Ask about the paper
 
-Before a call, turn on **依据原文讲解章节和整篇论文**. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
+Before a call, turn on **依据原文问答 · 章节、全文和 PDF 插图**. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
 
 - **在本机识别我的问题** is enabled when installed. Short clips from the same microphone go to whisper.cpp locally. The voice service still receives call audio. Without local recognition, retrieval depends on the voice model invoking a tool. Type the question if it misses the request. With CMake, a C++ compiler and curl installed, run `python3 tools/setup_voice_asr.py` from the project root (or use `py -3` on Windows). This downloads and verifies whisper.cpp and a multilingual model of about 141 MiB. Use `--mirror` for an alternate model download.
 - **用文字助手讲解并复核** is off by default. The editor reads source quotations. Opting in sends your question and excerpts to the configured text assistant for a Chinese explanation and a second review by the same service. This can incur two text requests per question. Failed checks fall back to quotations or an insufficient-evidence message. Review can miss errors.
@@ -325,6 +325,18 @@ Before a call, turn on **依据原文讲解章节和整篇论文**. Locate a pas
 During a protected call, the editor suppresses all direct voice model audio and reads answers and action receipts with a local voice. Interrupt or select **再听一遍** to replay. If no local voice is available, read the panel. Ordinary calls retain unchecked duplex audio.
 
 Enabling this mode permits sharing up to 6,000 source characters per request with the voice service. For one-time sharing in an ordinary call, preview the excerpts and select **发送这些摘录并讲解**. The overview samples the abstract, introduction, methods, results and conclusions across up to 64 files and 2.4 million characters. It may miss figures, tables, macros and computed includes. This does not expand editing permissions or share PDF images when turning pages.
+
+### Ask about a figure
+
+Compile a complete PDF. Before connecting, select **PDF 看图** under source-based answers. Ask or type “Where is Figure 2?” followed by “What does the icon in the top right mean?” You can also specify a page and corner. Click the thumbnail to return to the highlighted area.
+
+- **本机定位和读图注** looks up captions, page numbers and selectable text locally. It sends no images and does not identify logos. “Figure 2” uses the printed number. “The first figure on page 3” uses numbered captions in reading order on the third physical PDF page.
+- **用本次语音模型看图** sends the question and one image of the relevant area to the voice service. Check the model’s observations against the thumbnail. This mode has no independent verification.
+- **用 AI 助手看图并复核** uses the configured image-capable assistant for up to two requests with the same crop. The same model reviews its answer. A failed review falls back to available PDF text.
+
+Both model options can incur charges. Typed or locally transcribed visual questions send the image automatically under the selected setting. If the voice model alone supplied the question, review the thumbnail and click to send. Each new call defaults to local lookup.
+
+Document-wide searches check the first 256 pages. You can specify a later page directly. Scanned pages, missing captions, subfigures and multi-column layouts can defeat detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
 ### Switching passages
 
@@ -403,12 +415,12 @@ Select source text, choose CPM-o Desktop in voice settings, save and click **允
 
 ### Navigating and sharing PDFs
 
-Interrupt by speaking or pressing **打断**. Ask to jump to a source line, select a paragraph or zoom in. Ask to compile and go to page three in one command. The editor keeps the previous preview if the build fails. To discuss a chart, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it.
+Interrupt by speaking or pressing **打断**. Ask to jump to a source line, select a paragraph or zoom in. Ask to compile and go to page three in one command. The editor keeps the previous preview if the build fails. For manual sharing during an ordinary call, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it. See [Ask about a figure](#ask-about-a-figure) for automatic region selection.
 
 Calls send microphone audio and approved content to the selected service. API charges may apply. The model cannot capture the desktop, send pages on its own or operate other apps. Ending the call, closing the panel, switching files or going home releases the microphone. Browser users need a loopback address or HTTPS.
 
 - **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** defaults to `gpt-realtime-mini`. Check **在本机记住密钥** to reuse the key after restarting. You can also set `OPENCOCONUT_AI_VOICE_KEY` before launch.
-- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Choose China (.cn) or [International (.ai)](https://platform.modelbest.ai/console/docs/api/o5_5) to match the site that issued your key. Check model access and available credit. For saved keys, the browser uses a single-use ticket and the local server authenticates the WebSocket to the chosen site. Temporary keys use a direct browser connection. Audio-only is the default. For PDF discussion, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
+- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Choose China (.cn) or [International (.ai)](https://platform.modelbest.ai/console/docs/api/o5_5) to match the site that issued your key. Check model access and available credit. For saved keys, the browser uses a single-use ticket and the local server authenticates the WebSocket to the chosen site. Temporary keys use a direct browser connection. Audio-only is the default. To keep sharing a full page during an ordinary call, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
 - **Verification and recording**. In one live Edge test with MiniCPM-o 5.5 on ModelBest.cn, saying “确认” changed x² to x³ in the source and the full two-page PDF. Using microphone activity to estimate speech boundaries, the new first page appeared about 1.57 s after speech began and 1.28 s after it ended. Timing varies with audio framing, network, model load and document complexity. For HTTP 401, check the provider and API key. With Playwright 1.60+, Chromium and a cached example TeX environment, run `python3 tools/record_minicpm.py --check` to test recording offline. Use `python3 tools/record_minicpm.py --output demo.webm` to make a real call in an isolated example. Recording starts after key entry and exports a silent WebM only after the model proposes an edit and the user applies it. Keep private content out of the recording.
 
 **Try interrupting a figure revision.** The [reviewer example](../tools/demo/reviewer) includes three runs of measured data, cues and recording commands. Use `--scene reviewer --with-audio` to record both sides of the conversation with FFmpeg. Screen recordings are silent by default.

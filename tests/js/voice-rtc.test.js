@@ -30,7 +30,7 @@ function fake(t, overrides = {}) {
   let timeout
   const window = {}
   vm.runInNewContext(script, {
-    window, AbortController, RTCPeerConnection:Peer, navigator:{mediaDevices},
+    window, AbortController, TextEncoder, RTCPeerConnection:Peer, navigator:{mediaDevices},
     Audio:class { play() { this.played = true; return Promise.resolve() } pause() { this.paused = true } },
     setTimeout:fn => { timeout = fn; return 1 }, clearTimeout:() => { timeout = null }
   })
@@ -382,6 +382,48 @@ test('connection failure ends capture without waiting for a channel close event'
   client.pc.onconnectionstatechange()
   assert.equal(track.stopped, true)
   assert.ok(errors[0])
+})
+
+test('visual RTC messages require a guarded, listening session and a live request', async t => {
+  const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+  const controller = new AbortController()
+  const ordinary = fake(t)
+  await ordinary.start()
+  assert.equal(ordinary.client.sendVisual(jpeg,'看图',controller.signal),false)
+  assert.equal(ordinary.events.length,1)
+  const {client,start,receive,events} = fake(t,{guarded:true})
+  const send = (url = jpeg) => client.sendVisual(url,'看图',controller.signal)
+  await start()
+  assert.equal(send('https://example.org/figure.jpg'),false)
+  client.mute(true)
+  assert.equal(send(),false)
+  client.mute(false)
+  receive('input_audio_buffer.speech_started',{item_id:'q'})
+  assert.equal(send(),false)
+  receive('input_audio_buffer.speech_stopped',{item_id:'q'})
+  controller.abort()
+  assert.equal(send(),false)
+  assert.equal(events.length,1)
+})
+
+test('RTC budgets UTF-8 and replaces the old response without interrupting its own visual request', async t => {
+  const controller = new AbortController()
+  const {client,start,receive,events} = fake(t,{guarded:true,onInterrupt:() => controller.abort()})
+  const jpeg = 'data:image/jpeg;base64,/9j/2Q==', prompt = '看图一的图例'
+  await start()
+  receive('response.created',{response:{id:'old'}})
+  client.pc.sctp = {maxMessageSize:2048 + jpeg.length + Buffer.byteLength(prompt) - 1}
+  assert.equal(client.sendVisual(jpeg,prompt,controller.signal),false)
+  assert.equal(events.length,1)
+  client.pc.sctp.maxMessageSize++
+  assert.equal(client.sendVisual(jpeg,prompt,controller.signal),true)
+  assert.equal(controller.signal.aborted,false)
+  assert.deepEqual(events.slice(1).map(e => e.type),['response.cancel','conversation.item.create','response.create'])
+  assert.deepEqual(events[2].item,{type:'message',role:'user',content:[
+    {type:'input_text',text:prompt},{type:'input_image',image_url:jpeg}
+  ]})
+  client.interrupt()
+  assert.equal(controller.signal.aborted,true)
 })
 
 test('one shared JPEG is a user message with untrusted-material guidance', async t => {

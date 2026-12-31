@@ -5,10 +5,118 @@
   function number(word) {
     word = word.replace(/两/g,'二')
     if (/^\d{1,4}$/.test(word)) return Number(word)
-    if (!/^[一二三四五六七八九]?十?[一二三四五六七八九]?$/.test(word)) return 0
     const digit = s => s ? '零一二三四五六七八九'.indexOf(s) : 0
-    const [a,b] = word.split('十')
-    return b === undefined ? digit(a) : (digit(a) || 1)*10+digit(b)
+    const parts = word.match(/^(?:([一二三四五六七八九])千)?(?:零?([一二三四五六七八九])百)?(?:零?([一二三四五六七八九]?)十)?零?([一二三四五六七八九])?$/)
+    if (!parts) return 0
+    const [,thousands,hundreds,tens,ones] = parts
+    return digit(thousands)*1000 + digit(hundreds)*100 + (tens === '' ? 1 : digit(tens))*10 + digit(ones)
+  }
+
+  const ordinalWords = 'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(' ')
+  const cardinalWords = 'one two three four five six seven eight nine ten eleven twelve'.split(' ')
+  const numeric = '[0-9零一二三四五六七八九十百千两]+'
+  const ordinal = '(?:\\d+(?:st|nd|rd|th)|'+ordinalWords.join('|')+')'
+  const cardinal = '(?:'+numeric+'|(?:'+cardinalWords.join('|')+')\\b)'
+  // “图二” is a printed label. “第二张图” asks for reading order, which
+  // can differ from figure numbering, particularly on a specified page.
+  const references = {
+    page:new RegExp('(?:第?\\s*('+numeric+')\\s*页|\\bpage\\s*('+cardinal+')|\\b('+ordinal+')\\s+page\\b)','gi'),
+    figure:new RegExp('(?:图表?(?!一共)|\\bfig(?:ure)?\\.?)\\s*(?:no\\.?|#)?\\s*('+cardinal+')','gi'),
+    ordinal:new RegExp('(?:第\\s*('+numeric+')\\s*[张幅副个]?\\s*(?:插?图(?!标|注|例|题)|图片|figure)|\\b('+ordinal+')\\s+(?:figure|image|chart|diagram|fig)\\b)','gi')
+  }
+  const combinedFigure = new RegExp('(?:图|fig(?:ure)?s?\\.?)\\s*'+numeric+'\\s*(?:[.\\-–、和到至]|and|to)\\s*'+numeric)
+  function reference(match) {
+    const word = match.slice(1).find(Boolean)
+    return ordinalWords.indexOf(word)+1 || cardinalWords.indexOf(word)+1 || number(word.replace(/(st|nd|rd|th)$/,''))
+  }
+  const regions = [
+    ['top-left',/左上|(?:top|upper)[ -]?left/],['top-right',/右上|(?:top|upper)[ -]?right/],
+    ['bottom-left',/左下|(?:bottom|lower)[ -]?left/],['bottom-right',/右下|(?:bottom|lower)[ -]?right/],
+    ['left',/左[侧边半]|图左|\bleft\b/],['right',/右[侧边半]|图右|\bright\b/],
+    ['top',/顶部|顶端|上半|页眉|\b(?:top|upper|header)\b/],
+    ['bottom',/底部|底端|下半|页脚|\b(?:bottom|lower|footer)\b/],
+    ['center',/中间|中央|中心|\b(?:middle|center|centre)\b/]
+  ]
+
+  // Limited to read-only PDF questions. Never correct an edit or confirmation.
+  const glyphs = {圖:'图',頁:'页',標:'标',誌:'志',註:'注',張:'张',幾:'几',個:'个',這:'这',號:'号',
+    兩:'两',軸:'轴',線:'线',當:'当',對:'对',應:'应',們:'们',側:'侧',裡:'里',裏:'里',寫:'写',麼:'么',處:'处',請:'请',問:'问'}
+  function heard(raw,previous,prior) {
+    if (typeof raw === 'string' && raw.length <= 600) {
+      const normalized = raw.replace(/[\u3400-\u9fff]/g,c=>glyphs[c] || c)
+        .replace(/(哪一?|第几)夜/g,'$1页')
+        .replace(/(第[一二三四五六七八九十0-9]+)章[譜谱](?=在(?:哪一?页|第几页|哪里)|的?图注)/,'$1张图')
+        .replace(/^(请问|请看|看一下)?[突途涂土徒](?=[一二三四五六七八九十0-9]+.{0,8}(?:左|右|图标|图例|图注|哪一?页|第几页))/,'$1图')
+        .replace(/图柱(?=是什么|写了什么|怎么写|[?？。]|$)/,'图注')
+      if (normalized !== raw) {
+        const intent = route(normalized,previous,prior)
+        if (intent.kind === 'visual') return intent
+      }
+    }
+    return route(raw,previous,prior)
+  }
+
+  function visual(raw,prior) {
+    if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
+    const q = raw.normalize('NFKC').trim().toLowerCase()
+      .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
+      .replace(/([哪这那上下每另])一页/g,'$1页') // 哪一页 and 这一页 must never imply page 1.
+    // A source search or an instruction to edit a caption is not a request
+    // to inspect a PDF. The caller retains its normal approval checks.
+    if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) ||
+        /源码|源文件|图注定义|\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
+        /修改|改成|改为|改一下|换成|替换|润色|重写|删除|移除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|insert|translate)\b/.test(q)) return null
+    const target = {ask:'visual'}
+    const result = {kind:'visual',question:raw.trim(),target}
+    const clarify = error => ({...result,target:{ask:target.ask,error}})
+    for (const [field,pattern] of Object.entries(references)) {
+      const values = new Set(Array.from(q.matchAll(pattern),reference))
+      if (values.size > 1) return clarify('请一次指定一张图或一页 PDF。')
+      if (values.size) target[field] = [...values][0]
+      if (target[field] === 0) return clarify('请指定有效的图号或页码。')
+    }
+    const hasFigure = target.figure || target.ordinal
+    const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q)
+    const pointing = /[那这该](?:一?[个张幅副])?图(?!标|例|注)|(?:刚才|前面)的?图|图[中里上]|(?:this|that|the) (?:figure|image|chart|diagram)\b/.test(q)
+    const caption = /图注|图题|图的标题|caption\b/.test(q) || hasFigure && /标题|title\b/.test(q)
+    const above = /上方|(?:上面|前面|之前).{0,8}(?:段[落话]?|文字|那行|句子|正文|说了|写了|写的|写着)|\babove\b/.test(q)
+    const detail = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵]轴|\b(?:icon|legend|symbol|axis|axes)\b/.test(q)
+    const region = regions.find(([,pattern]) => pattern.test(q))?.[0]
+    const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
+    const referenceBack = prior && (above || /上图|那张|上面.{0,8}(?:对应|写的|信息|内容)|它.{0,5}(?:表示|代表|说明|画了|展示|指什么|什么意思|颜色|形状)|what does it (?:show|mean|depict)|what colou?r is it/.test(q))
+    if (target.figure && target.ordinal || combinedFigure.test(q))
+      return clarify('请一次指定一个完整的图号。')
+    if (/(?:第几|哪一?)[张幅个]图(?!标|例|注)/.test(q) && !hasFigure && !target.page)
+      return clarify('请指定图号或页码。')
+    if (!hasFigure && !target.page && !currentPage && !pointing && !detail &&
+        !(prior && (caption || pageQuestion || region || referenceBack))) return null
+    if (!hasFigure && !pointing && !detail) {
+      if (/公式|方程|章节|这一?节|摘要|引言|参考文献|\b(?:formula|equation|section)\b/.test(q)) return null
+      if (!target.page && !currentPage && /论文|文章|\bpaper\b/.test(q)) return null
+      if (/^(?:定位到?|找到|查找|locate |find )(?:图注|caption)$/.test(q)) return null
+    }
+    if (pageQuestion && !detail && (hasFigure || pointing || prior)) target.ask = 'page'
+    else if (caption && !detail) target.ask = 'caption'
+    else if (above && !detail && !region && (hasFigure || pointing || prior)) target.ask = 'above'
+    else if (!detail && !region && /定位|找到|跳到|打开|翻到|转到|显示(?!了|的|出)|查找|\b(?:locate|find|show|go to)\b/.test(q) &&
+        !/解释|介绍|分析|讲|什么|哪些|含义|告诉我|\b(?:what|why|explain|describe)\b/.test(q)) target.ask = 'locate'
+    if (region && target.ask === 'visual') target.region = region
+    if (currentPage && !target.page) target.currentPage = true
+    if (hasFigure || target.page || currentPage) return result
+    // An unparsed number may be a different figure or page. Never silently
+    // inherit the last crop in that case, even if a corner was recognized.
+    if (prior && /[0-9二三四五六七八九十百千]|第[一两]|另[一张幅个]|下一?张|上一?张/.test(q))
+      return clarify('没有听清新的图号或页码，请说“图二”或“第三页右上角”。')
+    if (pageQuestion && detail || /[上下]页/.test(q))
+      return clarify('请先指定要检查的页码或图号。')
+    if (!prior || !prior.page && !prior.figure && !prior.ordinal)
+      return clarify('请先指定图号或页码，例如“图一”或“第二页右上角”。')
+    target.followup = true
+    if (prior.page) target.page = prior.page
+    if (prior.figure) target.figure = prior.figure
+    else if (prior.ordinal) target.ordinal = prior.ordinal
+    if (!target.region && prior.region && target.ask === 'visual' && !pointing) target.region = prior.region
+    return result
   }
 
   function scope(q,previous) {
@@ -34,7 +142,7 @@
     return '当前位置'
   }
 
-  function route(raw, previous = '') {
+  function route(raw, previous = '', priorVisual = null) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return {kind:'unclear'}
     const q = raw.trim().replace(/^(?:(?:麻烦|请)(?:你|帮我)?|帮我|你能不能|please\b)[，,\s]*/i,'')
       .replace(/[。！？.!?]+$/,'').trim()
@@ -42,7 +150,7 @@
     if (/[?？]/.test(raw) && /^(?:确认|放弃|撤销|重做|回退|挂断|结束|confirm|undo|redo|discard)/i.test(q))
       return {kind:'unclear'}
     const action = (name,args={}) => ({kind:'action',name,args})
-    const page = q.match(/^(?:请)?(?:翻到|跳到|打开|转到|看|显示)?第?\s*([0-9一二三四五六七八九十两]+)\s*页$/)
+    const page = q.match(/^(?:请)?(?:翻到|跳到|打开|转到|看|显示)?第?\s*([0-9零一二三四五六七八九十百千两]+)\s*页$/)
     if (page && number(page[1])>0) return action('show_page',{page:number(page[1])})
     if (/^(?:重新)?编译(?:一下)?$/.test(q)) return action('compile')
     if (/^编译(?:好了吗|成功了吗|状态|怎么样了)$/.test(q)) return action('get_status')
@@ -52,6 +160,8 @@
     if (control) return action('plan_control',{action:({'暂停':'pause','继续':'resume','取消':'cancel','重试':'retry'})[control[1]]})
     if (/^[上下]一段$/.test(q)) return action('share_adjacent_paragraph',{direction:q.startsWith('上')?'previous':'next'})
     if (/^第[一二三四五六七八1-8]个$/.test(q)) return action('locate_source',{query:q})
+    const image = visual(raw,priorVisual)
+    if (image) return image
     const locate = q.match(/^(?:定位到?|跳转到|找到|查找|locate\b|find\b)\s*(.{1,120})$/i)
     if (locate && !/讲|解释|介绍|什么|概括|总结|修改|删除|改成|告诉我|说说|[，,？?]/.test(locate[1]))
       return action('locate_source',{query:locate[1].trim()})
@@ -87,7 +197,7 @@
       default: return false
     }
   }
-  const lib = {route,allows}
+  const lib = {route,allows,visual,heard}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

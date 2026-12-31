@@ -177,7 +177,7 @@
     $('voiceOpen').classList.toggle('live', ready)
     $('voiceStop').hidden = !active
     $('voiceSettingsOpen').disabled = active
-    $('voiceInspect').hidden = !ready || call.supportsPage === false
+    $('voiceInspect').hidden = !ready || call.supportsPage === false || reading.enabled
     $('voiceConnected').hidden = !active
     $('voiceMute').hidden = $('voiceInterrupt').hidden = !ready || useDesktop
     $('voiceMute').textContent = muted ? '取消静音' : '静音'
@@ -1398,6 +1398,8 @@
     paragraphAccess = !useDesktop && !codex && paragraphs.checked
     readingTurn = -1
     reading.start(!useDesktop && !codex)
+    const vision = reading.enabled && $('voiceVision').value === 'voice'
+    const includeImages = vision || (omni && !reading.enabled)
     versionTurn = lastCommand = historyBaseline = 0
     if (!reconnecting) {
       autoChecked = -1
@@ -1405,12 +1407,12 @@
     }
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
-      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess
+      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess, vision, reading:reading.enabled
     })
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
       paragraphAccess && '可定位并共享项目选段',
-      reading.enabled && '原文问答 · 已屏蔽模型直答',
+      reading.enabled && '原文问答 · '+$('voiceVision').selectedOptions[0].textContent,
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
@@ -1432,8 +1434,8 @@
         guard.begin(id)
       },
       onSpeechEnd:id => { if (call === session) guard?.end(id) },
-      ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni,gateway,duck,
-        ticket:!miniServer && !miniKey ? () => api('modelbest',{command:'ticket',provider:miniProvider,revision:profile.revision,omni}) : null} : {}),
+      ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni:includeImages,gateway,duck,
+        ticket:!miniServer && !miniKey ? () => api('modelbest',{command:'ticket',provider:miniProvider,revision:profile.revision,omni:includeImages}) : null} : {}),
       tools, instructions,
       connect:(sdp, signal) => api('voiceConnect', {revision:model.revision,sdp}, null, signal),
       onState:next => {

@@ -37,7 +37,7 @@ Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download
 
 Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. After confirming, say **“Show page two”** to check the raw data. Nine of the 21 updates took more than a second.
 
-To ask “What does this section cover?”, enable [source-based answers](docs/guide.en.md#ask-about-the-paper) before the call. Check each excerpt against its file and line number. The editor reads quotations by default and can optionally request a reviewed explanation in Chinese.
+Enable [source-based answers](docs/guide.en.md#ask-about-the-paper) before the call. Ask “What does this section cover?” to check the source lines or “Where is Figure 2?” to highlight the figure. To follow up about icons or logos, [choose a vision model](docs/guide.en.md#ask-about-a-figure). Images stay local by default.
 
 ## Run locally
 

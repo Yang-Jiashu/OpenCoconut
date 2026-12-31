@@ -1,4 +1,5 @@
 """Model routing tests. Only a temporary settings directory and a loopback stub."""
+import base64
 import json
 import os
 import tempfile
@@ -10,7 +11,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from backend import ai_models
+from backend import ai_models, server as editor
+
+
+# Single-colour 2×2 JPEG, no image library required.
+JPEG = ('data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsL'
+        'DBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAIBAREA'
+        '/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKX//2Q==')
 
 
 class Stub(BaseHTTPRequestHandler):
@@ -82,6 +89,92 @@ class ModelTests(unittest.TestCase):
         self.cli.assert_called_with('私人段落', 'model-a')
         with self.assertRaises(ValueError):
             ai_models.ask(self.root, {'prompt':'missing revision'}, self.cli)
+        self.assertFalse(self.server.requests)
+
+    def test_pdf_frame_uses_the_selected_transport_only(self):
+        compatible = self.save(apiKey='only-this-gateway')
+        self.assertEqual(self.ask(compatible, image=JPEG), '精简文本')
+        endpoint, auth, payload = self.server.requests.pop()
+        self.assertEqual((endpoint, auth), ('/v1/chat/completions', 'Bearer only-this-gateway'))
+        self.assertEqual(payload['messages'][-1], dict(role='user', content=[
+            dict(type='text', text='私人段落'), dict(type='image_url', image_url=dict(url=JPEG))]))
+        self.assertIn('图像', payload['messages'][0]['content'])
+        self.server.response = 200, b'{"done":true,"message":{"content":"visual reply"}}'
+        ollama = self.save('ollama', 'local-vision', self.url)
+        self.assertEqual(self.ask(ollama, image=JPEG), 'visual reply')
+        endpoint, auth, payload = self.server.requests.pop()
+        self.assertEqual((endpoint, auth), ('/api/chat', None))
+        self.assertEqual(payload['messages'][-1], dict(role='user', content='私人段落',
+                                                      images=[JPEG.partition(',')[2]]))
+        self.cli.assert_not_called()
+        self.assertNotIn(JPEG.partition(',')[2], (self.root/'ai-model.json').read_text())
+
+    def test_image_requires_revision_no_fallback_or_echo_on_failure(self):
+        before = self.get()
+        with self.assertRaisesRegex(ValueError, '设置已变更'):
+            ai_models.ask(self.root, dict(prompt='hello', image=JPEG), self.cli)
+        current = self.save()
+        with self.assertRaisesRegex(ValueError, '设置已变更'):
+            self.ask(before, image=JPEG)
+        for count, code in enumerate((400, 500, 200), 1):
+            self.server.response = code, ('secret:' + JPEG).encode()
+            with self.assertRaisesRegex(ValueError, '图像输入') as err:
+                self.ask(current, image=JPEG)
+            self.assertNotIn('secret:', str(err.exception))
+            self.assertEqual(len(self.server.requests), count)
+        self.cli.assert_not_called()
+
+    def test_malformed_or_remote_images_are_rejected_before_any_call(self):
+        prefix = 'data:image/jpeg;base64,'
+        raw = base64.b64decode(JPEG[len(prefix):])
+        frame = raw.index(b'\xff\xc0') + 5
+        invalid = [None, [], 'file:///tmp/foo.jpg', 'https://example.org/a.jpg',
+                   'data:image/png;base64,' + JPEG[len(prefix):], JPEG + '\n',
+                   prefix + 'x' * (4 * 1024 * 1024 + 1)]
+        for data in [b'\xff\xd8fake\xff\xd9', raw[:-4] + raw[-2:], raw[:-1], raw + raw,
+                     raw[:frame] + b'\x00\x00' + raw[frame+2:],
+                     raw[:frame] + b'\x10\x01' + raw[frame+2:],
+                     raw[:frame] + b'\x10\x00\x10\x00' + raw[frame+4:]]:
+            invalid.append(prefix + base64.b64encode(data).decode())
+        for configure in (self.get, self.save):
+            target = configure()
+            for i, image in enumerate(invalid):
+                with self.subTest(provider=target['provider'], case=i), self.assertRaisesRegex(ValueError, 'JPEG'):
+                    self.ask(target, image=image)
+            with self.assertRaisesRegex(ValueError, 'JPEG'):
+                self.ask(target, images=[JPEG])
+        self.cli.assert_not_called()
+        self.assertFalse(self.server.requests)
+
+    def test_codex_image_is_ephemeral_on_success_and_failure(self):
+        config = self.get()
+        files = []
+        raw = base64.b64decode(JPEG.partition(',')[2])
+
+        def run(args, **options):
+            path = Path(args[args.index('--image') + 1])
+            files.append(path)
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(path.parent, Path(options['cwd']))
+            self.assertNotIn(JPEG, str(args))
+            self.assertIn('--ephemeral', args)
+            self.assertIn('图像', options['input'])
+            self.assertNotIn('OPENCOCONUT_AI_KEY', options['env'])
+            if len(files) > 1:
+                raise RuntimeError('private details')
+            Path(args[args.index('-o') + 1]).write_text('answer', encoding='utf8')
+            return editor.sp.CompletedProcess(args, 0)
+
+        with patch.object(editor, 'STATE', self.root), \
+                patch.object(editor.desktop, 'codex_cli', return_value='mock'), \
+                patch.object(editor.sp, 'run', side_effect=run):
+            data = dict(op='ai', prompt='图中有什么？', revision=config['revision'], image=JPEG)
+            self.assertEqual(editor.action(data), 'answer')
+            with self.assertRaisesRegex(ValueError, '图片请求失败') as error:
+                editor.action(data)
+            self.assertNotIn('private', str(error.exception))
+        self.assertEqual(len(files), 2)
+        self.assertFalse(any(path.parent.exists() for path in files))
         self.assertFalse(self.server.requests)
 
     def test_compatible_uses_bearer_and_session_key_only(self):

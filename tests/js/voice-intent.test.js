@@ -1,5 +1,5 @@
 'use strict'
-const {route,allows} = require('../../frontend/js/voice-intent')
+const {route,visual,allows,heard} = require('../../frontend/js/voice-intent')
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
@@ -53,4 +53,96 @@ test('local speech and a matching model operation must agree on history and revi
   assert.ok(!allows(route('撤销'),'history_edit',{phrase:'回到上一版'}))
   assert.ok(!allows(route('润色这段'),'paper_task',{instruction:'讲解整篇论文'}))
   assert.ok(allows(route('把平方改成立方'),'paper_task',{instruction:'平方改成立方'}))
+})
+
+test('figure numbers, reading order and physical page numbers are different visual requests', () => {
+  for (const [q,expected] of [
+    ['第一个图',{ordinal:1}],
+    ['请把第一张图中的图标讲清楚',{ordinal:1}],
+    ['第二幅图上面对应的信息是什么？',{ordinal:2}],
+    ['图二显示了哪些结果？',{figure:2}],
+    ['图一在哪一页？',{figure:1,ask:'page'}],
+    ['图一在哪一页，右上角是哪个 logo？',{figure:1,region:'top-right'}],
+    ['第一张图上面那行写的什么？',{ordinal:1,ask:'above'}],
+    ['这篇论文第十二个图在第几页？',{ordinal:12,ask:'page'}],
+    ['跳到图 ６。',{figure:6,ask:'locate'}],
+    ['图3的图注写了什么？',{figure:3,ask:'caption'}],
+    ['第4页第2张图上方的文字写了什么',{page:4,ordinal:2,ask:'above'}],
+    ['第三页左上角是哪个 logo',{page:3,region:'top-left'}],
+    ['这篇论文第3页的右下角是什么？',{page:3,region:'bottom-right'}],
+    ['图 2(b) 右下角的小图标什么意思',{figure:2,region:'bottom-right'}],
+    ['这一页上第一个图标是什么意思？',{currentPage:true}],
+    ['这一页第一个图的图例呢？',{currentPage:true,ordinal:1}],
+    ['第一百零二页顶部标识是什么？',{page:102,region:'top'}],
+    ['第一页中间的箭头指向什么',{page:1,region:'center'}],
+    ['Where is Figure 5?',{figure:5,ask:'page'}],
+    ['What does the first diagram on page seven depict?',{page:7,ordinal:1}],
+    ['What is the logo in the top right of Fig. 2?',{figure:2,region:'top-right'}],
+    ['Read the paragraph above Figure 3.',{figure:3,ask:'above'}],
+    ['What is the caption of the 2nd figure on page 10?',{page:10,ordinal:2,ask:'caption'}]
+  ]) {
+    const turn = route(q,'全文',{page:9,figure:8,region:'top-right'})
+    assert.deepEqual(turn,{kind:'visual',question:q,target:{ask:'visual',...expected}},q)
+    assert.deepEqual(turn,visual(q),q)
+    for (const tool of ['paper_task','locate_source','propose_edit','review_edit','history_edit','explain_paper'])
+      assert.equal(allows(turn,tool,{}),false,q)
+  }
+})
+
+test('local Whisper variants recover only read-only figure questions', () => {
+  for (const [input,target] of [
+    ['请问第一张图在哪一夜?',{ordinal:1,ask:'page'}],
+    ['請問第一張圖在哪裏?',{ordinal:1,ask:'page'}],
+    ['請問第一章譜在哪一夜?',{ordinal:1,ask:'page'}],
+    ['突2右上角的图标是什么?',{figure:2,region:'top-right'}],
+    ['土二右上角的图标是什么?',{figure:2,region:'top-right'}],
+    ['第三頁左上角是哪個標誌?',{page:3,region:'top-left'}],
+    ['第一张图的图柱是什么?',{ordinal:1,ask:'caption'}]
+  ]) assert.deepEqual(heard(input).target,{ask:'visual',...target})
+  for (const input of ['确认','把第一张图的图柱改成红色','删除第三页','哪一夜？','翻到第三頁'])
+    assert.deepEqual(heard(input),route(input))
+  for (const input of ['途儿3右上角的图标','第六夜右上角的标志','上一张图的图例呢？']) {
+    const {target} = heard(input,'',{page:1,figure:1})
+    assert.ok(target.error && !target.page && !target.figure, input)
+  }
+})
+
+test('followups keep the resolved figure and page until a new explicit target is given', () => {
+  const prior = Object.freeze({page:8,figure:5,ordinal:2,region:'bottom-left'})
+  for (const [q,target] of [
+    ['那它右上角呢？',{followup:true,page:8,figure:5,region:'top-right'}],
+    ['那它上面对应的信息呢？',{followup:true,page:8,figure:5,region:'bottom-left'}],
+    ['这张图主要讲什么？',{followup:true,page:8,figure:5}],
+    ['那上面的那段文字呢',{followup:true,page:8,figure:5,ask:'above'}],
+    ['它在第几页？',{followup:true,page:8,figure:5,ask:'page'}],
+    ['这个图标代表什么？',{followup:true,page:8,figure:5,region:'bottom-left'}],
+    ['这个图的图注呢',{followup:true,page:8,figure:5,ask:'caption'}],
+    ['这页上的 logo 是什么？',{currentPage:true}],
+    ['第二张图呢？',{ordinal:2}],
+    ['那第二页右边是什么呢？',{page:2,region:'right'}],
+    ['What about the upper left corner?',{followup:true,page:8,figure:5,region:'top-left'}]
+  ]) assert.deepEqual(route(q,'当前位置',prior).target,{ask:'visual',...target},q)
+})
+
+test('unknown visual targets require a clarification instead of using the cursor or the wrong page', () => {
+  for (const q of ['第几页上哪个logo','整个图哪一页上面哪个 logo','这个图标代表什么？','这张图讲了什么？',
+    '图1和图2的区别是什么','图1.2的图例','图一和二有什么区别','第几张图讲的是什么','第2页和第3页的图标','图0是什么？','第零页左下角有什么？']) {
+    const turn = route(q)
+    assert.equal(turn.kind,'visual',q)
+    assert.ok(turn.target.error,q)
+    assert.equal(turn.target.page,undefined,q)
+    assert.equal(turn.target.figure,undefined,q)
+  }
+})
+
+test('visual references never take over editor controls, source requests or unrelated questions', () => {
+  const prior = {page:2,figure:4}
+  for (const [q,kind] of [
+    ['第三页','action'],['翻到第一百一十一页','action'],['定位到图注','action'],
+    ['定位到 logo.png','action'],['找到图1的图注定义','action'],['定位到 fig:overview','action'],
+    ['把图1的图注改成英文','editing'],['请删除第一张图','editing'],['重写第二张图的说明','editing'],
+    ['别删除第三张图','unclear'],['确认','review'],['撤销','history'],
+    ['这篇论文一共有几页？','question'],['请问这篇论文的摘要讲了什么？','question'],
+    ['它的贡献是什么','question'],['What is the right formula for loss?', 'question']
+  ]) assert.equal(route(q,'全文',prior).kind,kind,q)
 })

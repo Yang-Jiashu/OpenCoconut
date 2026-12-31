@@ -3,12 +3,14 @@
 // transports before they start. Only local evidence and editor receipts speak.
 ;(() => {
   const toggle = $('voiceGrounding'), local = $('voiceLocalASR'), reason = $('voiceReason')
+  const vision = $('voiceVision'), visionNote = $('voiceVisionInfo')
   const consent = $('voiceReasonInfo').textContent
   let generation = 0, loading = false, model, installed = false
   function reset() {
     generation++
     installed = loading = reason.checked = false
     model = null
+    vision.value = 'local'
     local.checked = true
     $('voiceReasonInfo').textContent = consent
     $('voiceGuardChoices').hidden = true
@@ -22,8 +24,10 @@
       loading = toggle.checked
       refresh()
       if (!toggle.checked) return
-      const requested = reason.checked
-      $('voiceReasonInfo').textContent = requested ? '正在核对文字助手…' : consent
+      const requested = reason.checked || vision.value === 'assistant'
+      $('voiceReasonInfo').textContent = reason.checked ? '正在核对文字助手…' : consent
+      visionNote.textContent = vision.value === 'local' ? '图号、页码和可提取的文字在本机查找。识别图标或 logo 请选择看图模型。' :
+        vision.value === 'voice' ? '看图时向本次语音服务发送问题和对应的 PDF 区域。只发一帧，可能计费。模型识别结果请自行核对。' : '正在核对看图模型…'
       const [status,current] = await Promise.all([
         api('voiceAsrStatus').catch(() => null),
         requested ? window.readAISettings().catch(() => null) : null
@@ -37,15 +41,20 @@
         : '本机未安装语音识别。将依赖模型调用讲解工具，漏调时可输入问题。安装方法见使用指南。'
       if (requested) {
         if (current && !current.needsKey) model = current
-        $('voiceReasonInfo').textContent = model ? model.target+'。'+consent :
+        if (reason.checked) $('voiceReasonInfo').textContent = model ? model.target+'。'+consent :
           '请先配置文字助手，或取消此项以使用原文朗读。'
+        if (vision.value === 'assistant') visionNote.textContent = model ?
+          '看图时向 '+model.target+' 发送问题和对应的 PDF 区域，含复核最多两次请求，可能计费。模型需支持图片。' :
+          '请先在模型设置中配置支持图片的助手，或选择本机定位。'
       }
+      if (vision.value !== 'local' && (model || vision.value === 'voice'))
+        visionNote.textContent += local.checked ? ' 识别到看图问题后自动发送。' : ' 输入问题会自动发送，口头提问需点击确认。'
       loading = false
       refresh()
     }
-    toggle.onchange = reason.onchange = configure
+    toggle.onchange = reason.onchange = vision.onchange = local.onchange = configure
   }
-  function ready() { return !toggle.checked || !loading && (!reason.checked || !!model) }
+  function ready() { return !toggle.checked || !loading && ((!reason.checked && vision.value !== 'assistant') || !!model) }
 
   function create({session,reading,live,dispatch}) {
     const state = $('voiceGuardState'), output = $('voiceAnswer'), heard = $('voiceHeard')
@@ -59,6 +68,8 @@
     const idle = useASR ? '本机识别 · 原文问答' : '工具识别 · 原文问答'
     let turn,verification,utterance,narration,closed = false,previous = '',sequence = 0
     let recognizing = Promise.resolve()
+    const visual = window.VoiceVisual.create({session,reading,live,report,state,
+      mode:vision.value,model:vision.value === 'assistant' ? model : null})
     function stopVoice() {
       if (narration) {
         narration.controller.abort()
@@ -112,6 +123,7 @@
     }
     function invalidate(moved = false) {
       if (moved) previous = ''
+      visual.clear(moved)
       stopVoice()
       verification?.abort()
       verification = null
@@ -152,7 +164,7 @@
       dismiss()
       reading.clear()
       if (capture) capture.begin()
-      const t = turn = {id,recording:!!capture,answered:false,
+      const t = turn = {id,recording:!!capture,answered:false,page:preview.proofPage(),
         doc:project,version:revision,path:file,from:cm.indexFromPos(cm.getCursor('from')),to:cm.indexFromPos(cm.getCursor('to'))}
       t.wait = new Promise(resolve => { t.unlock = resolve })
       if (!capture) t.unlock()
@@ -199,7 +211,12 @@
       t.intent = intent
       clearTimeout(t.expiry)
       t.unlock()
-      if (intent.kind === 'question' || intent.kind === 'action') {
+      if (intent.kind === 'visual') {
+        t.answered = true
+        previous = ''
+        visual.run(intent,true)
+      } else if (intent.kind === 'question' || intent.kind === 'action') {
+        visual.forget()
         const name = intent.name || 'explain_paper'
         const args = intent.args || {target:intent.target,question:intent.question}
         execute(t,name,() => dispatch(name,args,{speechId:t.id})).catch(() => {
@@ -253,21 +270,47 @@
         const text = typeof result?.text === 'string' ? result.text.trim() : ''
         heard.hidden = !text
         heard.textContent = '听到的内容 · '+text.slice(0,600)
-        settle(t,window.VoiceIntent.route(text,previous))
+        const intent = window.VoiceIntent.heard(text,previous,visual.context())
+        if (intent.kind === 'visual' && intent.target.currentPage && t.page !== preview.proofPage()) {
+          dismiss()
+          return report('预览页已变化，请再说一次页码。')
+        }
+        settle(t,intent)
       }
       t.timer = setTimeout(transcribe,300)
     }
     async function tool(name,args,meta,perform) {
       const t = turn, blocked = {error:'本轮未授权此操作，等待下一次用户指令。'}
+      if (name === 'report_visual') return visual.receive(args)
       if (!t || !current(t) || (meta?.speechId && meta.speechId !== t.id)) return blocked
       if (capture) {
         await t.wait
         if (!current(t) || !window.VoiceIntent.allows(t.intent,name,args)) return blocked
+      } else {
+        if (t.visual) return blocked
+        const question = name === 'explain_paper' ? args?.question :
+          name === 'locate_source' ? args?.query : name === 'paper_task' ? args?.instruction : null
+        if (!t.answered && typeof question === 'string' && question.length <= 600 && meta?.speechId === t.id) {
+          const prior = visual.context()
+          const specified = typeof args?.target === 'string' && window.VoiceIntent.visual(args.target)
+          const intent = specified && window.VoiceIntent.visual(args.target+'，'+question,prior) ||
+            window.VoiceIntent.visual(question,prior)
+          if (intent) {
+            t.answered = t.visual = true
+            clearTimeout(t.timer)
+            clearTimeout(t.expiry)
+            previous = ''
+            // A provider-generated tool argument is never consent to upload.
+            visual.run(intent,false)
+            return {status:'编辑器正在本机定位插图。不要代答或再调用改稿工具。'}
+          }
+        }
       }
       return execute(t,name,perform)
     }
     async function answer(packet,question) {
       invalidate()
+      visual.forget()
       if (!live() || closed) return
       if (turn) { turn.answered = true; clearTimeout(turn.timer) }
       const controller = verification = new AbortController()
@@ -297,7 +340,12 @@
       if (!live() || !text || closed) return
       interrupt()
       const ticket = sequence
-      const intent = window.VoiceIntent.route(text,previous)
+      const intent = window.VoiceIntent.route(text,previous,visual.context())
+      if (intent.kind === 'visual') {
+        previous = ''
+        return visual.run(intent,true)
+      }
+      visual.forget()
       const target = intent.kind === 'question' ? intent.target : text
       if (target.length > 120) return report('请指定章节或全文。')
       const reply = await reading.explain(target,text)
@@ -315,6 +363,7 @@
       close() {
         closed = true
         interrupt()
+        visual.close()
         if (capture) capture.close()
         form.onsubmit = replay.onclick = null
         $('voiceQuestion').value = ''
