@@ -53,3 +53,9 @@ Update VERSION and vscode/package.json together. Use three numeric components. R
 After the checks pass on main, pushing an approved tag matching VERSION (for example v0.1.1) runs the release workflow. It validates versions, packages the tracked sources, verifies the artifacts and publishes the ZIP, VSIX and SHA256SUMS to GitHub Releases. Keep the asset names and launcher interface compatible with earlier clients. For corrections publish a new patch version.
 
 For a Marketplace release, run `python3 tools/package_release.py --marketplace` from the reviewed commit. Test the VSIX in `dist/marketplace/` before uploading it in the [publisher dashboard](https://marketplace.visualstudio.com/manage). This build uses VS Code's update settings. The GitHub workflow publishes only to GitHub.
+
+## Licensing contributions
+
+Keep third-party notices intact and identify material you did not author. For new contributions, please state in the pull request whether you own or control the rights and agree to the [noncommercial license](LICENSE) and to the maintainer offering your contribution as part of this project under separate commercial terms. The maintainer should obtain written permission before including outside contributions in commercial licenses. Copyright stays with the contributor.
+
+For commercial inquiries, [open a public request](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=licensing.yml) with the product, deployment type and intended use. Keep customer data and financial terms private. A public request does not authorize commercial use.

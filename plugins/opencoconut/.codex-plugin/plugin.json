@@ -2,7 +2,7 @@
   "name": "opencoconut",
   "version": "0.1.0",
   "description": "Use OpenCoconut’s live LaTeX editor, PDF preview and duplex voice controls from Codex.",
-  "license": "MIT",
+  "license": "LicenseRef-Yang-Jiashu-Noncommercial-1.0",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "OpenCoconut",

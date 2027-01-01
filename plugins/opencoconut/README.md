@@ -32,4 +32,6 @@ codex plugin add opencoconut@opencoconut-local
 
 Start [OpenCoconut desktop](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) v0.2.0 or later. Install the plugin using the two commands above. Select text, choose **项目工具 → Codex 插件 → 允许 Codex 调用**, then start a fresh Codex chat. Try “Use OpenCoconut to polish my selection, preserving citations.” Review the diff in the editor and approve it before compiling. The local MCP tools use the running editor and require explicit sharing. Voice is optional.
 
-[中文指南](../../docs/guide.md#codex-插件) · [English guide](../../docs/guide.en.md#codex-plugin) · [Integration test](../../tests/browser/codex_plugin.py) · [MIT license](LICENSE)
+[中文指南](../../docs/guide.md#codex-插件) · [English guide](../../docs/guide.en.md#codex-plugin) · [Integration test](../../tests/browser/codex_plugin.py) · [License](LICENSE)
+
+仅非商业用途免费。企业内部业务、转售、收费托管及商业产品集成须事先取得书面授权。

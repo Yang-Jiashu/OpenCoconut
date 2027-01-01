@@ -68,7 +68,7 @@ def build_vsix(vsix, vsce, manifest, *, marketplace=False):
             shutil.copyfile(ROOT/'vscode'/file, staging/file)
         if not marketplace:
             shutil.copyfile(ROOT/'vscode/update.js', staging/'update.js')
-        shutil.copyfile(ROOT/'LICENSE', staging/'LICENSE')
+        shutil.copyfile(ROOT/'LICENSE', staging/'LICENSE.txt')
         target = staging / 'runtime/backend'
         target.mkdir(parents=True)
         for module in MODULES:

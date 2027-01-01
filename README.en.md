@@ -1,7 +1,7 @@
 <h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
 <p align="center"><strong>Vibe Coding for LaTeX Papers</strong><br>
-OpenCoconut is an open-source, full-duplex voice assistant for writing papers in LaTeX.<br>
+OpenCoconut is a source-available, full-duplex voice assistant for writing papers in LaTeX.<br>
 Ask for several edits at once. Interrupt anytime, review each diff and say “Confirm” to update the PDF.</p>
 
 <p align="center">
@@ -73,6 +73,8 @@ Each document ran through 21 warm edits on an Apple M5. Timing starts at a simul
 [Waveform example](tools/demo/waves)
 </details>
 
-[Conference templates](docs/guide.en.md#conference-templates) · [History and reviews](docs/guide.en.md#history-and-reviews) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o notices](third_party/cpmo/README.md)
+[Conference templates](docs/guide.en.md#conference-templates) · [History and reviews](docs/guide.en.md#history-and-reviews) · [Contributing](CONTRIBUTING.md) · [CPM-o notices](third_party/cpmo/README.md)
+
+**[License](LICENSE)**　Source available. Free self-hosting is limited to noncommercial use. Internal business use, paid services, resale and commercial integration require [prior written permission](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=licensing.yml). Fees or revenue sharing are negotiated separately. Earlier releases under [MIT](https://github.com/Yang-Jiashu/OpenCoconut/blob/v0.3.0/LICENSE) retain their original terms.
 
 OpenCoconut is an independent project with no affiliation to Overleaf.

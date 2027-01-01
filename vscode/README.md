@@ -36,3 +36,7 @@ To launch a preview from a chapter, put this comment in its first 20 lines. Adju
 VS Code manages Marketplace updates. The [GitHub VSIX](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest) includes a separate update command. For project management and AI writing tools, see the [desktop editor](https://github.com/Yang-Jiashu/OpenCoconut).
 
 商店版由 VS Code 管理更新。GitHub 下载版自带更新命令。项目管理与 AI 润色可在[桌面版](https://github.com/Yang-Jiashu/OpenCoconut)使用。
+
+## License
+
+Free for noncommercial use only. Business use, including internal deployment for work, requires prior written permission. See LICENSE.txt in this extension. [Contact the maintainer](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=licensing.yml).

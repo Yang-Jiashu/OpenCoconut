@@ -493,7 +493,7 @@ Calls send microphone audio and approved content to the selected service. API ch
 
 [Contribute a skill, template or conference entry](../CONTRIBUTING.md) or [report a change in submission rules](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml). After modifying the venue JSON, run `python3 -X utf8 tools/sync_venues.py` to update both guides. Install the dependencies and run `python3 -X utf8 -m unittest -v` to test the application. Optionally, use Node.js to run `node --test` for the frontend tests.
 
-OpenCoconut is an independent project with no affiliation to Overleaf. The application is [MIT licensed](../LICENSE). The engine, browser components and conference kits retain their respective licenses.
+OpenCoconut is an independent project with no affiliation to Overleaf. [Noncommercial use](../LICENSE) is free. Internal business use, paid client work, monetized hosting and commercial distribution require prior written permission. You retain your rights in your papers. The engine, browser components and conference kits retain their respective licenses.
 
 ## Version updates
 

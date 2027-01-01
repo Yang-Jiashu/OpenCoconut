@@ -13,6 +13,14 @@ from tools import package_release
 
 
 class ExtensionPackageTests(unittest.TestCase):
+    def test_codex_plugin_includes_project_license(self):
+        root = package_release.ROOT
+        plugin = root / 'plugins/opencoconut'
+        info = json.loads((plugin / '.codex-plugin/plugin.json').read_text(encoding='utf8'))
+        text = (root / 'LICENSE').read_text(encoding='utf8')
+        self.assertEqual((plugin / 'LICENSE').read_text(encoding='utf8'), text)
+        self.assertIn('SPDX-License-Identifier: ' + info['license'] + '\n', text)
+
     def test_update_command_and_implementation_ship_together(self):
         for marketplace in (True, False):
             with self.subTest(marketplace=marketplace), tempfile.TemporaryDirectory() as tmp:
@@ -20,6 +28,9 @@ class ExtensionPackageTests(unittest.TestCase):
 
                 def inspect_package(args, *, cwd, check):
                     manifest = json.loads((cwd / 'package.json').read_text(encoding='utf8'))
+                    self.assertEqual(manifest['license'], 'SEE LICENSE IN LICENSE.txt')
+                    self.assertEqual((cwd / 'LICENSE.txt').read_bytes(),
+                                     (package_release.ROOT / 'LICENSE').read_bytes())
                     features = manifest['contributes']
                     commands = {c['command'] for c in features['commands']}
                     self.assertEqual(manifest['publisher'] + '.' + manifest['name'], 'Yang-Jiashu.opencoconut')

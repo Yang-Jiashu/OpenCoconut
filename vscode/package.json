@@ -4,7 +4,7 @@
   "publisher": "Yang-Jiashu",
   "version": "0.3.0",
   "description": "Compile LaTeX locally on save, preview the PDF side by side and jump to errors. 本地编译 LaTeX，保存后刷新 PDF，点击定位报错。",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.txt",
   "engines": { "vscode": "^1.96.0" },
   "repository": { "type": "git", "url": "https://github.com/Yang-Jiashu/OpenCoconut.git" },
   "homepage": "https://github.com/Yang-Jiashu/OpenCoconut",

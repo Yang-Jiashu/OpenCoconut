@@ -1,7 +1,7 @@
 <h1 align="center"><img src="frontend/assets/coconut.svg" width="46" alt="" align="absmiddle"> OpenCoconut</h1>
 
 <p align="center"><strong>像 Vibe Coding 一样写论文</strong><br>
-OpenCoconut 是一款开源的全双工 LaTeX 论文写作助手。<br>
+OpenCoconut 是一款源码公开的全双工 LaTeX 论文写作助手。<br>
 一句话安排多处修改，随时打断。逐步核对差异，说“确认”就能看到更新的 PDF。</p>
 
 <p align="center">
@@ -73,6 +73,8 @@ Apple M5 预热后各测 21 次。从模拟写入到新版首页显示，含保�
 [波形示例源码](tools/demo/waves)
 </details>
 
-[顶会模板与征稿通知](docs/guide.md#顶会模板与-cfp) · [历史与回滚](docs/guide.md#历史批注与协作) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE) · [CPM-o 组件许可](third_party/cpmo/README.md)
+[顶会模板与征稿通知](docs/guide.md#顶会模板与-cfp) · [历史与回滚](docs/guide.md#历史批注与协作) · [贡献指南](CONTRIBUTING.md) · [CPM-o 组件许可](third_party/cpmo/README.md)
+
+**[授权](LICENSE)**　源码公开，仅非商业用途可免费自部署。企业内部业务、收费服务、转售及商业集成均须事先[取得书面授权](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=licensing.yml)，费用或分成另议。此前按 [MIT](https://github.com/Yang-Jiashu/OpenCoconut/blob/v0.3.0/LICENSE) 发布的版本保留原许可。
 
 OpenCoconut 是独立项目，与 Overleaf 无隶属关系。

@@ -490,7 +490,7 @@ PDF 文字层的全篇检索最多检查前 256 页，可以指定更后面的�
 
 欢迎[补充会议条目、模板和 Skills](../CONTRIBUTING.md)或[报告规则变化](https://github.com/Yang-Jiashu/OpenCoconut/issues/new?template=venue.yml)。本地资源更新后在相应栏目点「刷新本地资源」。安装依赖后运行 `python3 -X utf8 -m unittest -v` 执行测试。用 Node.js 运行 `node --test` 验证前端。Windows 可用 `py -3` 替代 `python3`。
 
-独立项目，与 Overleaf 无隶属关系，不连接 Overleaf 云端项目。应用代码采用 [MIT](../LICENSE) 许可。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。
+独立项目，与 Overleaf 无隶属关系，不连接 Overleaf 云端项目。个人学习、非商业教学和研究可免费自部署。企业内部撰写业务报告、提供付费咨询服务、收费托管和商业集成都要事先取得[书面授权](../LICENSE)。文稿权属不受本许可改变。第三方引擎、浏览器组件与各会议模板遵循各自的许可证。
 
 ## 版本更新
 
