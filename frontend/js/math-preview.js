@@ -16,7 +16,9 @@
     const size = text.reduce((n, line) => n + line.length + 1, -1)
     if (size > MAX_TEX) return
     const line = cm.getLine(from.line)
-    if (!line || line.length > WINDOW || from.ch > line.length) return
+    // A paragraph may occupy one long source line. The surrounding lines
+    // retain their own smaller budgets for comments and environment guards.
+    if (!line || line.length > 4*WINDOW || from.ch > line.length) return
     const first = cm.firstLine?.() ?? 0
     const last = cm.lastLine?.() ?? (cm.lineCount ? cm.lineCount() - 1 : Infinity)
     let src = line, at = from.ch + Math.max(0, size - 1)

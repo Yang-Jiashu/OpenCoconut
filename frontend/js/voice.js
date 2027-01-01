@@ -325,6 +325,36 @@
     if (id === lookup) controls()
   }
 
+  // This local excerpt has no review ID or input controls. Only a successful
+  // check may create the full editable proposal and its confirmation turn.
+  const phase = $('voicePhase'), task = $('voiceTask'), composing = phase.textContent
+  function clearTrial(instruction = '') {
+    phase.textContent = composing
+    delete task.dataset.preview
+    task.textContent = instruction
+  }
+  function previewTrial(original, candidate) {
+    const a = Array.from(original), b = Array.from(candidate)
+    const limit = Math.min(a.length,b.length)
+    let start = 0, tail = 0
+    while (start < limit && a[start] === b[start]) start++
+    while (tail < limit-start && a[a.length-1-tail] === b[b.length-1-tail]) tail++
+    const left = a.slice(Math.max(0,start-14),start).join('').split('\n').at(-1)
+    const right = a.slice(a.length-tail,a.length-tail+14).join('').split('\n')[0]
+    function row(chars,sign,cls) {
+      const line = document.createElement('div'), mark = document.createElement('mark')
+      const delta = chars.slice(start,chars.length-tail)
+      const sample = delta.length > 36 ? [...delta.slice(0,22),'…',...delta.slice(-12)] : delta
+      mark.textContent = sample.join('').replace(/\s*\n\s*/g,' ↵ ')
+      line.className = cls
+      line.append(sign+(start>left.length?'…':'')+left,mark,right+(tail>right.length?'…':''))
+      return line
+    }
+    task.replaceChildren(row(a,'− ','removed'),row(b,'+ ','added'))
+    task.dataset.preview = ''
+    phase.textContent = '待核验 · 全文试编译中'
+  }
+
   function cancelWriting() {
     if (!writing) return false
     if (writing.checked) {
@@ -337,7 +367,8 @@
     writing.controller.abort()
     writing = null
     $('voiceWriting').hidden = true
-    $('voiceTask').textContent = ''
+    delete $('voiceWriting').dataset.check
+    clearTrial()
     controls()
     return true
   }
@@ -1156,10 +1187,15 @@
       job.trial = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
       let result
       try {
+        previewTrial(selected.text,candidate)
+        const instruction = (job.instruction || '').replace(/\s+/g,' ')
+        progress(file+' · 第 '+(selected.from.line+1)+' 行\n'+
+          (instruction.length > 28 ? instruction.slice(0,27)+'…' : instruction))
         result = await api('voiceCheck', {old:original,
           text:original.slice(0,start)+candidate+original.slice(end),
           client, trial:job.trial, strict:!!project.strict}, null, controller.signal)
       } finally {
+        if (writing === job) clearTrial(job.instruction)
         job.trial = null
       }
       const relative = result.issue?.line - selected.from.line
@@ -1312,8 +1348,9 @@
     const job = writing = {checked:true, source:selected, session:call, speechId:call.lastAudioId, plan:plan.checking(),
       writer:service, instruction, initial, retry:!!service && $('voiceRetry').checked,
       id:handsFree ? ++serial : undefined, controller:new AbortController()}
+    $('voiceWriting').dataset.check = ''
     $('voiceWriting').hidden = false
-    $('voiceTask').textContent = instruction
+    task.textContent = instruction
     message('')
     controls()
     checkCandidate(job)
@@ -1335,7 +1372,7 @@
       message('')
       if (codex) codex.context = null
       writing = {instruction, source:target, id:handsFree ? ++serial : undefined, controller:new AbortController()}
-      $('voiceTask').textContent = instruction
+      task.textContent = instruction
       $('voiceWriting').hidden = false
       controls()
       draft(writing)

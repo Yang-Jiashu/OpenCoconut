@@ -51,6 +51,35 @@ class ProofTests(unittest.TestCase):
         info = compiler._LastBuild(False, {}, 0, (), False)._replace(**changes)
         self.cache.store(self.main, None, {Path('main.aux'): b''}, info)
 
+    def test_light_title_is_only_a_proof_and_falls_back_when_feature_needed(self):
+        self.main.write_bytes(br"""\documentclass{local}
+\usepackage{nicematrix}
+\begin{document}
+\maketitle
+\end{document}
+""")
+        style = self.main.parent / 'local.cls'
+        style.write_bytes(b'\\RequirePackage[most]{tcolorbox}\n')
+        original = self.main.read_bytes(), style.read_bytes()
+        attempts = []
+        def execute(args, *, cwd, **kwargs):
+            attempts.append(((cwd/self.main.name).read_bytes(), (cwd/style.name).read_bytes()))
+            if len(attempts) == 1:
+                return subprocess.CompletedProcess(args, 1)
+            (Path(args[args.index('-o') + 1]) / 'main.pdf').write_bytes(b'%PDF-1.5\n%%EOF')
+            return subprocess.CompletedProcess(args, 0)
+        with jobs.register(self.main) as job, patch.object(job, 'run', execute):
+            proof = compiler.proof(self.main, 1, job=job, opening=True)
+        self.addCleanup(proof.path.unlink, missing_ok=True)
+        self.assertEqual(2, len(attempts))
+        self.assertNotIn(b'nicematrix', attempts[0][0])
+        self.assertIn(b'[skins]', attempts[0][1])
+        self.assertIn(b'nicematrix', attempts[1][0])
+        self.assertEqual(original[1], attempts[1][1])
+        self.assertEqual(original, (self.main.read_bytes(), style.read_bytes()))
+        self.assertIsNone(self.cache.lookup(self.main))
+        self.assertFalse(proof.replay)
+
     @unittest.skipUnless(compiler._ENGINE.is_file(), 'Install Tectonic or run the launcher first')
     def test_two_pages_survive_later_error_without_publishing(self):
         full = compiler.build(self.main)

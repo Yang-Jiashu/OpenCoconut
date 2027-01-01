@@ -155,6 +155,9 @@ def action(data, displayed=None):
     if op == 'desktopBridge' and data.get('command') == 'config':
         return desktop_bridge.config()
     main = projects[data['id']]
+    if op == 'prepareEdit':
+        with jobs.register(main) as job:
+            return compiler.prepare_edit(main, data.get('file'), data.get('sync'), job)
     if op == 'documentMemory':
         from . import document_memory
         return document_memory.action(STATE, main, data)

@@ -58,6 +58,19 @@ body.is-editor.voice-open {
 #voiceWriting { padding:10px 12px; background:#e3f7ef; color:#096249; border-radius:10px }
 #voiceWriting .row { flex-wrap:wrap; gap:4px }
 #voiceTask { margin-top:6px; max-height:5em; overflow:auto }
+#voiceWriting[data-check] #voiceTask { height:6.9em; max-height:none; font-size:13px }
+#voiceTask[data-preview] {
+  display:grid; grid-template-rows:1fr 1fr; gap:2px; background:white;
+  border-radius:5px; font:13px/1.45 Menlo,monospace;
+}
+#voiceTask[data-preview] div {
+  padding:3px 6px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+#voiceTask .removed { color:#913723; background:#fff3ef }
+#voiceTask .added { color:#064e40; background:#f6fffb }
+#voiceTask mark { background:#b7f1d8; color:inherit; font-weight:600 }
+#voiceTask .removed mark { background:#ffd9cd }
+#voiceTask mark:empty { border-left:2px solid currentColor }
 #voiceRange { font-size:.95em }
 #voiceContext,#voiceProposal,#voiceReply { padding:12px; background:white; border:1px solid var(--line); border-radius:12px }
 #voiceExcerpt,#voiceDiff { white-space:pre-wrap; overflow:auto; font:13px/1.6 Menlo,monospace; max-height:16vh; margin:9px 0 }

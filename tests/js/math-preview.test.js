@@ -45,6 +45,14 @@ test('normalizes numbered display environments and suppresses non-visual labels'
   assert.equal(edit('\\begin{equation}|z\\end{align}'), null)
 })
 
+test('a small inline change in a long paragraph still uses the local formula', () => {
+  const paragraph = 'A long source sentence. '.repeat(240)
+  assert.deepEqual(edit(paragraph+'$3.8 \\times 10^{2|6}$ FLOPs.'),{tex:'3.8 \\times 10^{26}',display:false})
+  assert.equal(edit(paragraph+'% $|x$'),null)
+  assert.equal(edit('\\begin{verbatim}\n'+paragraph+'$|x$\n\\end{verbatim}'),null)
+  assert.equal(edit(paragraph.repeat(4)+'$|x$'),null)
+})
+
 test('reads a fixed window even in a million-line document and avoids huge changes', () => {
   let reads = 0
   const cm = {lineCount:() => 1e6, getLine:n => { reads++; return n === 500000 ? '$x$' : 'a' }}

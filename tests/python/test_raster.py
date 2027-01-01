@@ -9,7 +9,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import raster
+from backend import jobs, raster
 from backend.paths import engine_path
 
 
@@ -75,6 +75,45 @@ class RasterTests(unittest.TestCase):
                         zlib.compress(row) + b'trailing'):
             with self.subTest(payload=payload), self.assertRaises((ValueError, zlib.error)):
                 raster._split(1, 1, payload)
+
+    def test_parallel_streams_reproduce_filtered_rows_in_order(self):
+        rng = random.Random(331)
+        width, height = 613, 329  # More than four batches and a short final batch.
+        data = b''.join(bytes([i % 5]) + (bytes(width * 4) if i < 128 else rng.randbytes(width * 4))
+                        for i in range(height))
+        source = zlib.compress(data)
+        reference = raster._portable_split(data, width, height)
+        with patch.object(raster.hardware, 'profile', return_value={'parallel': True}), \
+                patch.object(raster, '_PARALLEL_PIXELS', 1), \
+                patch.object(raster, '_deflate', wraps=raster._deflate) as encode:
+            actual = raster._split(width, height, source)
+            self.assertEqual(encode.call_count, 6)
+            for packed, raw in zip(actual, reference):
+                reader = zlib.decompressobj()
+                self.assertEqual(reader.decompress(packed), raw)
+                self.assertTrue(reader.eof)
+                self.assertFalse(reader.unused_data)
+            with self.assertRaises((ValueError, zlib.error)):
+                raster._split(width, height, source[:-1])
+            with patch.object(raster, '_LIMIT', 128), self.assertRaisesRegex(ValueError, 'budget'):
+                raster._split(width, height, source)
+            self.assertFalse(raster._parallel.locked())
+
+    def test_parallel_busy_or_unavailable_uses_serial_and_cancel_stops_early(self):
+        rows = (b'\0' + b'\x01\x02\x03\x04' * 256) * 400
+        source = zlib.compress(rows)
+        expected = raster._split(256, 400, source)
+        with patch.object(raster.hardware, 'profile', return_value={'parallel': True}), \
+                patch.object(raster, '_PARALLEL_PIXELS', 1):
+            with raster._parallel, patch.object(raster, 'ThreadPoolExecutor', side_effect=AssertionError):
+                self.assertEqual(raster._split(256, 400, source), expected)
+            with patch.object(raster, 'ThreadPoolExecutor', side_effect=RuntimeError):
+                self.assertEqual(raster._split(256, 400, source), expected)
+            job = jobs.Job(self.root/'main.tex', 'test')
+            with patch.object(job, 'check', side_effect=[None, None, jobs.Cancelled('stop')]), \
+                    self.assertRaises(jobs.Cancelled):
+                raster._split(256, 400, source, job)
+            self.assertFalse(raster._parallel.locked())
 
     def test_wrap_rejects_unsupported_headers_and_damaged_chunks_before_decode(self):
         for kwargs in [dict(w=499), dict(w=32769), dict(w=16384, h=8192),

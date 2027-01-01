@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, hardware, stage_plan, tex_compat
-from . import pdf_speed, preamble
+from . import pdf_speed, preamble, table_pass
 from . import synctex
 
 _ENGINE = engine_path().resolve()
@@ -436,6 +436,30 @@ def _stage(main, warm, mode, tmp, overlay, sync=True, stamp=None):
     return args, cwd, out, deps
 
 
+def _table_seed(main, stamp, overlay, job, work, deadline):
+    """Bootstrap references only. Never publish this worker's layout or maps."""
+    if not stamp or str(main.with_suffix('.bbl')) not in stamp:
+        return {}
+    draft = overlay.copy()
+    try:
+        if not preamble.supplied_bbl(main, draft) or not table_pass.prepare(main, stamp, draft):
+            return {}
+        # Generate all labels including .out and nested .aux, but skip
+        # font embedding and PDF output until the ordinary convergence run.
+        args, cwd, out, deps = _stage(main, {}, 'clean', work/'references', draft, False, stamp)
+        args[1:1] = ['--only-cached', '--outfmt', 'xdv', '-r', '1']
+        result = job.run(args, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         timeout=min(18, deadline - time.monotonic()))
+        seed = _snapshot(out, main, deps) if not result.returncode else {}
+        if (Path(main.with_suffix('.aux').name) in seed and
+                all(name.suffix in _AUX and not (main.parent / name).exists() for name in seed)
+                and stamp == _stamp(main.parent)):
+            return seed
+    except (OSError, ValueError, NotImplementedError, subprocess.TimeoutExpired):
+        job.check()
+    return {}
+
+
 def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, parked=None, stamp=None):
     # A single pass is conclusive only at a fixed point: ALL auxiliary files,
     # including the newly generated bibliography, must be byte-for-byte equal.
@@ -524,6 +548,43 @@ def _replay(main, stamp, minute, *, preview=False):
     return earlier
 
 
+def prepare_edit(main, filename, token, job):
+    """Use idle time after switching files. Never queue behind a full build."""
+    if not (isinstance(filename, str) and token and hardware.profile()['standby']
+            and _LOCK.acquire(blocking=False)):
+        return False
+    try:
+        with _CACHE_LOCK:
+            entry = _cache.lookup(main)
+        info = entry and entry.metadata
+        focus = Path(filename)
+        if (not info or info.strict or not info.sync or token != info.sync.token
+                or not info.graph or not info.comparable or not entry.seed
+                or focus.is_absolute() or '..' in focus.parts or focus.suffix.lower() != '.tex'
+                or str(main.parent / focus) not in info.graph.sources):
+            return False
+        if preamble.ready(main, info, focus):
+            return True
+        stamp = _stamp(main.parent)
+        if not stamp or info.stamp != stamp:
+            return False
+        overlay, notes = tex_compat.prepare(main, stamp)
+        if notes != info.notes or not _can_probe(main, entry.seed, overlay, stamp, stamp):
+            return False
+        pdf_speed.prepare(main, stamp, overlay, job, cached_only=True)
+        from .voice_check import isolated_pass
+        worker = preamble.prepare(main, info, overlay, lambda d: isolated_pass(
+            main, focus, entry.seed, overlay, d, stamp, job), focus=focus)
+        if not worker:
+            return False
+        preamble.publish(worker, info)
+        return True
+    except (ValueError, OSError, NotImplementedError, subprocess.SubprocessError):
+        return False
+    finally:
+        _LOCK.release()
+
+
 def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False,
           edit_line=None) -> Build:
     """A forced build bypasses both caches. The caller unlinks nonempty paths."""
@@ -579,6 +640,9 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
         interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
         with ExitStack() as stack, tempfile.TemporaryDirectory() as work:
             def stage(directory, seed):
+                if stamp and str(main.with_suffix('.bbl')) in stamp:
+                    from .voice_check import isolated_pass
+                    return isolated_pass(main, Path(main.name), seed, overlay, directory, stamp, job)
                 # Prepare only a disposable copy, even on symlink-capable hosts.
                 inputs = {**overlay, Path(main.name): b''}
                 return _stage(main, seed, 'probe', directory / 'probe', inputs, stamp=layout)
@@ -605,6 +669,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             # probe such a manuscript when the earlier pass actually survived.
             probe = probe and (parked is not None or Path(main.with_suffix('.bbl').name) in warm)
             deadline = time.monotonic() + 600
+            if interactive and not previous:
+                warm = _table_seed(main, layout, overlay, job, Path(work), deadline)
             try:
                 pdf, seed, comparable, index, rules = _compile(
                     main, warm, probe, deadline, Path(work), overlay, job, parked=parked, stamp=layout)
@@ -657,6 +723,40 @@ _HALT = (br'\def\ooPreviewHalt{\ifinner\aftergroup\ooPreviewHalt'
          br'\relax\aftergroup\ooPreviewHalt\fi}')
 
 
+_TITLE_CLASS = re.compile(br'\\documentclass(?:\[[^]\n]*\])?\{([a-zA-Z0-9_-]+)\}')
+_OPTIONAL_PACKAGES = re.compile(
+    br'(?m)^([ \t]*\\(?:RequirePackage|usepackage))'
+    br'(?:\{(?:nicematrix|siunitx|lipsum|nicefrac|makecell|wrapfig|framed)\}|\[most\]\{tcolorbox\})'
+    br'(?=[ \t]*(?:%[^\n]*)?\r?$)')
+
+
+def _title_proof(main, stamp, overlay):
+    """Try a lighter title-page proof. Never used by a build or validation."""
+    key = Path(main.name)
+    source = overlay[key] if key in overlay else main.read_bytes()
+    cls = _TITLE_CLASS.search(source)
+    if not cls or br'\maketitle' not in source:
+        return
+    style = Path(cls[1].decode('ascii') + '.cls')
+    path = main.parent / style
+    if str(path) not in stamp or path.stat().st_size > 512 * 1024:
+        return
+    template = overlay[style] if style in overlay else path.read_bytes()
+    # Only target packages with a large initial cost, in self-contained
+    # title styles. If the first page uses a missing feature TeX fails and
+    # the normal proof runs with its unmodified preamble.
+    if (br'[most]{tcolorbox}' not in template or
+            br'{nicematrix}' not in source + template or
+            br'\begin{Nice' in source or br'\begin{Nice' in template):
+        return
+    def simplify(match):
+        if match[0].endswith(br'{tcolorbox}'):
+            return match[1] + br'[skins]{tcolorbox}'
+        return b'%'
+    return {**overlay, key:_OPTIONAL_PACKAGES.sub(simplify, source),
+            style:_OPTIONAL_PACKAGES.sub(simplify, template)}
+
+
 def proof(main, page, *, job, opening=False):
     """Try one cached-only prefix in parallel. Skip busy/unsupported projects."""
     if type(page) is not int or not 1 <= page <= 12:
@@ -703,19 +803,26 @@ def proof(main, page, *, job, opening=False):
             return None
         pos = start.start()
         overlay[rel] = source[:pos] + _HALT % page + b'\n' + source[pos:]
-        with tempfile.TemporaryDirectory() as work:
-            shadow = _shadow(main.parent, Path(work) / 'in', seed, overlay, _layout_stamp(stamp))
-            out = Path(work) / 'out'
-            out.mkdir()
-            run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0', *_hidden(main, seed),
-                           '-o', str(out), '--', main.name], cwd=shadow,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.8)
-            pdf = out / main.with_suffix('.pdf').name
-            if (run.returncode or not _complete(pdf) or pdf.stat().st_size > 16 * 1024 * 1024
-                    or stamp != _stamp(main.parent)):
-                return None
-            job.check()
-            return Build(_export(pdf), None)
+        light = _title_proof(main, stamp, overlay) if page == 1 else None
+        deadline = time.monotonic() + 2.8
+        for inputs in ([light, overlay] if light else [overlay]):
+            with tempfile.TemporaryDirectory() as work:
+                shadow = _shadow(main.parent, Path(work) / 'in', seed, inputs, _layout_stamp(stamp))
+                out = Path(work) / 'out'
+                out.mkdir()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                run = job.run([str(_ENGINE), '--untrusted', '--only-cached', '-r', '0', *_hidden(main, seed),
+                               '-o', str(out), '--', main.name], cwd=shadow,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=remaining)
+                pdf = out / main.with_suffix('.pdf').name
+                if run.returncode or not _complete(pdf):
+                    continue
+                if pdf.stat().st_size > 16 * 1024 * 1024 or stamp != _stamp(main.parent):
+                    return None
+                job.check()
+                return Build(_export(pdf), None, replay='title' if inputs is light else '')
     except (OSError, NotImplementedError, subprocess.TimeoutExpired):
         return None
     finally:

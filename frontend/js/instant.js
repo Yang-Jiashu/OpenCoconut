@@ -3,6 +3,7 @@
 'use strict'
 ;(() => {
   const plain = /^[^\\{}$%#&~_^]*$/u
+  const maxDraft = 4096
   const fold = text => text.normalize('NFKC').replace(/[’‘]/g, "'").replace(/\s/g, '')
   const clean = text => text.normalize('NFKC').replace(/\s+/g, ' ')
 
@@ -42,7 +43,7 @@
     }}))
   }
 
-  // Match only one continuous run. Keep both character offsets, since an
+  // Index each continuous run. Keep both character offsets, since an
   // inserted space at a word boundary may belong to either adjacent word.
   function index(rows) {
     return rows.filter(r => r.text.length <= 512 && r.h > 0).map(row => {
@@ -53,7 +54,7 @@
         for (let j = 0; j < ch.length; j++) positions.push(i)
         text += ch
       }
-      return {row,text,positions}
+      return {row,text,positions,page:rows}
     })
   }
 
@@ -65,24 +66,62 @@
     if (start === n && base.length === value.length) return
     const before = base.slice(0,start), after = base.slice(base.length-tail)
     const remove = base.slice(start,base.length-tail), add = value.slice(start,value.length-tail)
-    if (remove.length > 512 || add.length > 512 || !plain.test(add+remove) ||
+    if (remove.length > maxDraft || add.length > maxDraft || !plain.test(add+remove) ||
+        /\n[ \t]*\n/.test(remove) || /\n[ \t]*\n/.test(add) ||
         /(^|[^\\])%/.test(before) || /\\[a-zA-Z]*$/.test(before) ||
         /\\(?:input|include|includegraphics|label|ref|cite\w*|url|begin|end|usepackage|bibliography)\*?(?:\[[^\]]*\])?\{[^}]*$/.test(before)) return
     const left = before.slice(-96).split(/[\\{}$%#&~_^]/).at(-1)
     const right = after.slice(0,96).split(/[\\{}$%#&~_^]/)[0]
-    return {left:fold(left), right:fold(right), removed:fold(remove), add,
+    return {left:fold(left), right:fold(right), removed:fold(remove), add, start,
       leading:/^\s/.test(remove), trailing:/\s$/.test(remove), space:/\s$/.test(left),
       title:/\\(?:title|(?:sub)*section|chapter|part)\*?\{[^}]*$/.test(before)}
+  }
+
+  function continues(first, previous, row, allowShort = false) {
+    const dy = (row.base - previous.base) / first.h
+    return row.font === first.font && Math.abs(row.h-first.h) <= .1 &&
+      dy >= 1 && dy <= 1.55 && Math.abs(row.left-first.left) <= .28*first.h &&
+      row.w >= (allowShort ? .5 : .96)*first.w && row.w <= 1.04*first.w &&
+      !/[-‐]$/.test(previous.text)
+  }
+
+  // A source selection can cross several physical lines in the PDF. Only
+  // join a column when the removed text actually straddles its first break.
+  // Score joined and single runs together so duplicate matches still fail.
+  function* candidates(entries, {removed,title}) {
+    yield* entries
+    if (title || removed.length < 2) return
+    for (let i = 0; i+1 < entries.length; i++) {
+      const first = entries[i]
+      let joined = first.text
+      if (!joined.includes(removed[0])) continue
+      for (let j = i+1; j < entries.length && j < i+5; j++) {
+        const next = entries[j]
+        if (next.page !== first.page ||
+            !continues(first.row,entries[j-1].row,next.row,true)) break
+        const boundary = joined.length
+        joined += next.text
+        const p = joined.indexOf(removed,Math.max(0,boundary-removed.length+1))
+        if (p >= 0 && p < first.text.length) {
+          const rows = entries.slice(i,j+1).map(e=>e.row)
+          const [block] = index([{h:first.row.h,text:rows.map(r=>r.text).join(' ')}])
+          if (block) yield {...block,rows,first:first.text.length,boundary}
+        }
+        if (joined.length-first.text.length >= removed.length || next.row.w < .96*first.row.w) break
+      }
+    }
   }
 
   function locate(entries, diff) {
     if (!diff) return
     const {left,right,removed,space,leading,trailing} = diff
     let best, score = diff.title ? 3 : 8, tied = false
-    for (const {row,text,positions} of entries) {
+    for (const {row,text,positions,rows,first,boundary} of candidates(entries,diff)) {
       if (text.length < score) continue
       // A change may occur right at the beginning or end of a PDF line.
-      for (let p = 0; p <= text.length - removed.length; p++) {
+      const begin = rows ? Math.max(0,boundary-removed.length+1) : 0
+      const end = Math.min(first ?? Infinity,text.length-removed.length+1)
+      for (let p = begin; p < end; p++) {
         if (!text.startsWith(removed,p)) continue
         const q = p + removed.length
         let l = 0, r = 0
@@ -100,7 +139,7 @@
         let to = removed ? positions[q-1]+1 : from
         if (trailing) to = positions[q] ?? row.text.length
         if (!removed && leading && prev === next) continue
-        best = {row,from,to}
+        best = rows ? {row:rows[0],rows,raw:row.text,from,to} : {row,from,to}
         score = strength
         tied = false
       }
@@ -138,7 +177,7 @@
 
   // Rebreak a small block of neighbouring lines, keeping its original height.
   // An overfull line, formula, different font or column ends the fast path.
-  function wrap(words, widths, space) {
+  function wrap(words, widths, space, ragged = false) {
     let offset = 0
     const lines = []
     for (let i = 0; i < widths.length; i++) {
@@ -151,7 +190,8 @@
         used = next
         offset++
       }
-      if (!count || used > widths[i]*1.14 || used < widths[i]*.72) return
+      if (!count || used > widths[i]*1.14 ||
+          (used < widths[i]*.72 && !(ragged && i === widths.length-1))) return
       lines.push(words.slice(offset-count,offset))
     }
     return lines
@@ -159,7 +199,8 @@
 
   function typeset(slot, match, diff, canvas) {
     const {row,from,to} = match
-    const text = clean(row.text.slice(0,from) + diff.add + row.text.slice(to))
+    const raw = match.raw || row.text
+    const text = clean(raw.slice(0,from) + diff.add + raw.slice(to))
     const f = face(slot,row)
     if (!f || !text.trim() || row.w < 4 || row.h < 3) return
     const ctx = canvas.getContext('2d')
@@ -173,25 +214,25 @@
     const shift = (changed-original) * ratio
     const left = row.left - (centered ? shift/2 : 0)
     let start = row.left, right = start + row.w
-    const rows = [row]
+    const rows = match.rows ? [...match.rows] : [row]
+    const ragged = rows.at(-1).w < .96*row.w
     let lines
     if (diff.title) {
       start = Math.min(start,left)
       right = Math.max(right,left+changed*ratio)
       if (start < 1 || right >= slot.view.width-1) return
-    } else if (Math.abs(shift) > .04*row.w && !/[\u3000-\u9fff]/.test(text)) {
+    } else if (match.rows || Math.abs(shift) > .04*row.w && !/[\u3000-\u9fff]/.test(text)) {
       const at = slot.rows.indexOf(row)
-      for (const next of slot.rows.slice(at+1,at+5)) {
-        const dy = (next.base - rows.at(-1).base) / row.h
-        if (next.font !== row.font || Math.abs(next.h-row.h) > .1 || dy < 1 || dy > 1.55 ||
-            Math.abs(next.left-row.left) > .28*row.h || Math.abs(next.w-row.w) > .04*row.w ||
-            /[-‐]$/.test(rows.at(-1).text)) break
+      const edited = rows.length
+      for (const next of slot.rows.slice(at+edited,at+5)) {
+        if (rows.at(-1).w < .96*row.w || !continues(row,rows.at(-1),next)) break
         rows.push(next)
       }
       if (rows.length > 1) {
-        const words = [text,...rows.slice(1).map(r=>r.text)].join(' ').trim().split(/\s+/)
-        lines = wrap(words.map(s=>({s,width:width(s)})),rows.map(r=>r.w),width(' '))
+        const words = [text,...rows.slice(edited).map(r=>r.text)].join(' ').trim().split(/\s+/)
+        lines = wrap(words.map(s=>({s,width:width(s)})),rows.map(r=>r.w),width(' '),ragged)
       }
+      if (!lines && match.rows) return
       if (!lines) rows.length = 1
     }
     if (!diff.title && !lines && (changed/original < .76 || changed/original > 1.18)) return
@@ -214,7 +255,8 @@
     ctx.font = font
     for (const [i,r] of rows.entries()) {
       const str = lines ? lines[i].map(word=>word.s).join(' ') : text
-      const target = diff.title ? changed*ratio : r.w
+      const target = diff.title ? changed*ratio :
+        ragged && i === rows.length-1 ? Math.min(width(str)*ratio,r.w) : r.w
       ctx.save()
       ctx.translate((diff.title ? left : r.left)-start,r.base-top)
       ctx.scale(target/ctx.measureText(f.encode(str)).width,h/100)
@@ -222,6 +264,21 @@
       ctx.restore()
     }
     return {top,bottom}
+  }
+
+  // Detached feedback uses only the changed prose, never an inferred PDF
+  // location. Limit the excerpt around the edit so a long line can't cover
+  // the viewer. Commands, comments and partial formulas wait for TeX.
+  function excerpt(current, diff, width) {
+    if (!plain.test(current) || !/\p{L}/u.test(current)) return
+    const limit = Math.max(48, Math.min(256, Math.floor((width-60)/3)))
+    const {start,add} = diff
+    let from = Math.max(0,start-Math.max(0, Math.floor((limit-add.length)/2)))
+    const end = Math.min(current.length,from+limit)
+    from = Math.max(0,end-limit)
+    const stop = Math.min(start+add.length,end)
+    return [(from ? '…' : '') + current.slice(from,start),current.slice(start,stop),
+      current.slice(stop,end) + (end < current.length ? '…' : '')]
   }
 
   class InstantPreview {
@@ -265,10 +322,8 @@
       try {
         this.session = null
         const pending = this.update(cm,change,last,retry)
-        if (!this.session && this.pane.dataset.kind !== 'math') {
-          this.clear()
-          this.waiting = pending
-        }
+        if (!this.session && this.pane.dataset.kind !== 'math') this.clear()
+        this.waiting = pending
       } catch (error) {
         this.clear()
         throw error
@@ -276,7 +331,7 @@
     }
 
     update(cm, change, last, retry) {
-      if (this.pane.dataset.kind === 'math') this.clear()
+      if (this.pane.dataset.kind === 'math' || this.pane.dataset.kind === 'draft') this.clear()
       const {root,active} = this.viewer
       if (!root.clientWidth || !root.clientHeight || !change.from) return
       const math = window.InstantMath?.find(cm,change)
@@ -285,14 +340,37 @@
         if (window.InstantMath.render(this.detail,math)) this.show('公式试排', 'math')
         return
       }
-      if (change.text.length !== 1 || change.removed.length !== 1) return
-      const line = change.from.line, current = cm.getLine(line)
-      if (current.length > 16384 || change.removed[0].length > 512) return
+      if (change.text.length > 12 || change.removed.length > 12 ||
+          change.text.some(s=>s.length>maxDraft) || change.removed.some(s=>s.length>maxDraft)) return
+      const line = change.from.line
       const pos = change.from.ch
-      const prior = current.slice(0,pos) + change.removed[0] + current.slice(pos+change.text[0].length)
+      const first = cm.getLine(line)
+      const single = change.text.length === 1
+      const final = single ? first : cm.getLine(line+change.text.length-1)
+      if (first == null || final == null || first.length > 16384 || final.length > 16384) return
+      const before = first.slice(0,pos)
+      const after = final.slice((single ? pos : 0)+change.text.at(-1).length)
+      const current = single ? first : before + change.text.join('\n') + after
+      const prior = before + change.removed.join('\n') + after
       const base = retry ? retry.base : last?.line === line && last.current === prior ? last.base : prior
       const diff = edit(base,current)
       if (!diff) return
+      const next = {line,current,base,diff}
+      const loading = diff.add.length <= 512 && diff.removed.length <= 512 && this.overlay(root,active,next,last)
+      if (this.session) return
+      const draft = excerpt(current,diff,root.clientWidth)
+      if (draft) {
+        this.clear()
+        const highlight = document.createElement('mark')
+        highlight.textContent = draft[1]
+        this.detail.replaceChildren(draft[0],highlight,draft[2])
+        this.session = next
+        this.show('局部草稿','draft')
+      }
+      if (loading && single) return {cm,change,...next}
+    }
+
+    overlay(root,active,{line,current,base,diff},last) {
       const entries = []
       const sameAnchor = last?.match && last.line === line && last.base === base &&
         ['left','right','removed','leading','trailing','space'].every(key => diff[key] === last.diff[key])
@@ -312,7 +390,7 @@
         }
       }
       match ||= locate(entries,diff)
-      if (!match) return loading ? {cm,change,line,current,base} : null
+      if (!match) return loading
       for (const [node,slot] of active) {
         if (!slot.rows?.includes(match.row)) continue
         if (this.node && this.node !== node) this.clear()
@@ -340,6 +418,6 @@
     }
   }
 
-  if (typeof module !== 'undefined') module.exports = {index, edit, locate, wrap, glyphs}
+  if (typeof module !== 'undefined') module.exports = {index, edit, locate, wrap, glyphs, excerpt}
   else window.InstantPreview = Object.assign(InstantPreview, {capture})
 })()

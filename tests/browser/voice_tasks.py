@@ -32,14 +32,22 @@ def configure_writer(page):
         const request = api
         window.writerCalls = []
         window.trials = []
+        window.previews = []
+        window.writerSawPreview = []
         window.api = async (op, args, upload, signal) => {
             if (op === 'aiSettings') return {provider:'ollama',revision:'offline',
                 model:'test-writer',baseUrl:'http://localhost:11434'}
             if (op === 'ai') {
+                writerSawPreview.push($('voiceTask').hasAttribute('data-preview'))
                 writerCalls.push(args)
                 if (!replies.length) throw Error('More than one retry')
                 return replies.shift()
             }
+            if (op === 'voiceCheck') previews.push({
+                before:$('voiceTask').querySelector('.removed mark')?.textContent,
+                after:$('voiceTask').querySelector('.added mark')?.textContent,
+                label:$('voicePhase').textContent,review:!$('voiceProposal').hidden
+            })
             const result = await request(op,args,upload,signal)
             if (op === 'voiceCheck') trials.push(result)
             return result
@@ -80,6 +88,8 @@ def exercise(page, url, sample):
     def propose(instruction, previous, replacement, formula, target='eq:power'):
         command('paper_task', target=target, instruction=instruction)
         page.locator('#voiceProposal').wait_for(timeout=60000)
+        assert not page.locator('#voiceTask[data-preview]').count()
+        assert not page.text_content('#voiceTask')
         assert page.evaluate('file') == 'equations.tex'
         assert page.input_value('#voiceReplacement') == replacement
         original = BODY.replace(SQUARE,previous)
@@ -108,6 +118,13 @@ def exercise(page, url, sample):
     instruction = '把函数名从 f 改成 g，保留指数和标签'
     ticket = propose(instruction, CUBE, VALID, 'f(x)=x3')
     assert page.evaluate('trials.map(t => t.ok)') == [True, False, True]
+    previews = page.evaluate('previews')
+    assert len(previews) == 3
+    assert all(t['label'] == '待核验 · 全文试编译中' and not t['review'] for t in previews)
+    assert previews[0]['before'] == '2' and previews[0]['after'] == '3'
+    assert 'UnknownWriterCommand' in previews[1]['after']
+    assert previews[2]['before'] == 'f' and previews[2]['after'] == 'g'
+    assert page.evaluate('writerSawPreview') == [False, False]
     calls = page.evaluate('writerCalls')
     assert len(calls) == 2
     for name in ('PrivateMain','PrivateBefore','PrivateAfter','equations.tex'):
@@ -147,6 +164,7 @@ def disambiguate(page, url, sample):
     tool('propose_edit',replacement=r'\[\UnknownDemoCommand^2\]')
     page.wait_for_function("() => $('voiceWork').classList.contains('failed')", timeout=60000)
     assert 'Undefined control sequence' in tool('get_status')['task']
+    assert not page.text_content('#voiceTask') and not page.is_visible('#voiceWriting')
     assert not page.is_visible('#voiceProposal')
     assert 'proposal_id' not in tool('get_status')
 
@@ -166,11 +184,30 @@ def disambiguate(page, url, sample):
     }""")
     command('paper_task',target='选区',instruction='把平方改成立方')
     page.wait_for_function('() => window.held && window.releaseTrial')
+    assert page.is_visible('#voiceTask[data-preview]')
+    assert page.inner_text('#voiceTask .removed mark') == '2'
+    assert page.inner_text('#voiceTask .added mark') == '3'
+    assert not page.locator('#voiceTask input, #voiceTask button, #voiceTask textarea').count()
+    assert not page.is_visible('#voiceApply') and 'proposal_id' not in tool('get_status')
+    speech(page)
+    assert 'error' in tool('review_edit',phrase='确认',proposal_id=1)
+    assert page.evaluate('cm.getValue()') == source
     page.click('#voiceInterrupt')
     page.wait_for_function('() => window.cancelled === window.held')
     page.evaluate('releaseTrial()')
     assert not page.is_visible('#voiceWriting') and not page.is_visible('#voiceProposal')
+    assert not page.text_content('#voiceTask')
     assert (sample/'equations.tex').read_text(encoding='utf8') == source
+    # An edit while the same target is being checked invalidates the preview.
+    page.evaluate('window.held = window.releaseTrial = null')
+    command('paper_task',target='选区',instruction='把平方改成立方')
+    page.wait_for_function('() => window.held && window.releaseTrial')
+    assert page.is_visible('#voiceTask[data-preview]')
+    page.evaluate(r"cm.replaceRange('% Updated\n',{line:0,ch:0})")
+    page.wait_for_function('() => window.cancelled === window.held')
+    page.evaluate('releaseTrial()')
+    assert not page.text_content('#voiceTask') and not page.is_visible('#voiceProposal')
+    assert page.evaluate('cm.getValue()') == '% Updated\n' + source
     page.click('#voiceStop')
     page.close()
     print('Ambiguous formula, resume, discard, failed Omni draft and interruption passed')

@@ -11,14 +11,17 @@ import re
 import struct
 import threading
 import zlib
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import png_accelerate
+from . import hardware, png_accelerate
 
 _MIB = 1024 ** 2
 _LIMIT = 16 * _MIB
 _MIN_PIXELS = 1_000_000
+_PARALLEL_PIXELS = 8_000_000
+_parallel = threading.Lock()
 _MAX_IMAGES = 32
 _cache = OrderedDict()
 _files = OrderedDict()
@@ -45,11 +48,7 @@ def _portable_split(rows, width, count):
     return rgb, mask
 
 
-def _split(width, height, compressed, job=None, *, alpha=True):
-    stride = width * (4 if alpha else 3) + 1
-    if alpha:
-        streams = [io.BytesIO(), io.BytesIO()]
-        encoders = [zlib.compressobj(4), zlib.compressobj(4)]
+def _rows(stride, height, compressed, job):
     decoder = zlib.decompressobj()
     offset, count = 0, 0
     # Amortize Python/native calls. Bound decoded pixels to 512 KiB per
@@ -74,12 +73,7 @@ def _split(width, height, compressed, job=None, *, alpha=True):
         if max(rows[::stride]) > 4:
             raise ValueError('Invalid PNG row')
         count += size
-        if alpha:
-            channels = png_accelerate.split(rows, width, size) or _portable_split(rows, width, size)
-            for stream, encoder, channel in zip(streams, encoders, channels):
-                stream.write(encoder.compress(channel))
-            if sum(s.tell() for s in streams) > _LIMIT:
-                raise ValueError('Image cache budget exceeded')
+        yield rows, size, count == height
     # A zlib trailer can straddle two input blocks. Consume it without
     # accepting an extra pixel, a second stream, or a truncated checksum.
     while not decoder.eof and (pending or offset < len(compressed)):
@@ -91,8 +85,76 @@ def _split(width, height, compressed, job=None, *, alpha=True):
         pending = decoder.unconsumed_tail
     if not decoder.eof or decoder.unused_data or offset != len(compressed):
         raise ValueError('Invalid PNG length')
+
+
+def _deflate(channels, last):
+    """Independent raw DEFLATE blocks, byte-aligned except for the final block."""
+    result = []
+    for data in channels:
+        # PNG predictors leave long runs of zeros in diagrams. Sample the
+        # batch cheaply and retain ordinary LZ matching for dense regions.
+        sample = data[::97]
+        sparse = sample.count(0) * 100 >= len(sample) * 97
+        codec = zlib.compressobj(1 if sparse else 4, zlib.DEFLATED, -15, 8,
+                                 zlib.Z_RLE if sparse else zlib.Z_DEFAULT_STRATEGY)
+        result.append(codec.compress(data) + codec.flush(zlib.Z_FINISH if last else zlib.Z_SYNC_FLUSH))
+    return result
+
+
+def _parallel_split(width, height, compressed, job):
+    # PDF FlateDecode needs one zlib stream per channel. Wrap the ordered
+    # raw blocks in one RFC 1950 header and one cumulative Adler-32 trailer.
+    streams = [io.BytesIO(), io.BytesIO()]
+    for stream in streams:
+        stream.write(b'\x78\x01')
+    checksums = [1, 1]
+    pending = deque()
+
+    def collect():
+        for stream, block in zip(streams, pending.popleft().result()):
+            stream.write(block)
+        if sum(s.tell() for s in streams) + 8 > _LIMIT:
+            raise ValueError('Image cache budget exceeded')
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for rows, size, last in _rows(width * 4 + 1, height, compressed, job):
+            channels = png_accelerate.split(rows, width, size) or _portable_split(rows, width, size)
+            pending.append(pool.submit(_deflate, channels, last))
+            checksums = [zlib.adler32(data, old) for data, old in zip(channels, checksums)]
+            if len(pending) == 4:  # At most four 512 KiB batches in flight.
+                collect()
+        while pending:
+            if job:
+                job.check()
+            collect()
+    for stream, checksum in zip(streams, checksums):
+        stream.write(struct.pack('>I', checksum))
+    return streams[0].getvalue(), streams[1].getvalue()
+
+
+def _split(width, height, compressed, job=None, *, alpha=True):
     if not alpha:
+        for _ in _rows(width * 3 + 1, height, compressed, job):
+            pass  # Validate the original RGB stream without recompressing it.
         return compressed, None
+    if (width * height >= _PARALLEL_PIXELS and hardware.profile().get('parallel')
+            and _parallel.acquire(blocking=False)):
+        try:
+            return _parallel_split(width, height, compressed, job)
+        except RuntimeError:
+            if job:
+                job.check()
+            # A worker could not be started. Retry from the original bytes.
+        finally:
+            _parallel.release()
+    streams = [io.BytesIO(), io.BytesIO()]
+    encoders = [zlib.compressobj(4), zlib.compressobj(4)]
+    for rows, size, _ in _rows(width * 4 + 1, height, compressed, job):
+        channels = png_accelerate.split(rows, width, size) or _portable_split(rows, width, size)
+        for stream, encoder, channel in zip(streams, encoders, channels):
+            stream.write(encoder.compress(channel))
+        if sum(s.tell() for s in streams) > _LIMIT:
+            raise ValueError('Image cache budget exceeded')
     for stream, encoder in zip(streams, encoders):
         stream.write(encoder.flush())
     return streams[0].getvalue(), streams[1].getvalue()

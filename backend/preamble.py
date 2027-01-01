@@ -128,10 +128,12 @@ atexit.register(clear)
 class _Pass:
     timer = child = writer = None
 
-    def __init__(self, main, info, overlay, prefix, source):
+    def __init__(self, main, info, overlay, prefix, source, focus):
         self.main = main
+        self.focus = focus
         self.info = info
-        self.overlay = _other_files(overlay, Path(main.name))
+        self.overlay = _other_files(overlay, focus)
+        self.minute = int(time.time() // 60)
         self.prefix = prefix
         self.loads = _LOADS.findall(source)
         self.temp = tempfile.TemporaryDirectory()
@@ -139,15 +141,24 @@ class _Pass:
     def start(self, stage):
         # A regular main filename preserves jobname, source lines and SyncTeX.
         # Only the disposable input tree contains a link to the child's pipe.
-        args, self.cwd, self.out, self.deps = stage(Path(self.temp.name))
+        args, self.cwd, self.out, self.deps, *options = stage(Path(self.temp.name))
+        self.isolated = bool(options)
         primary = self.cwd / self.main.name
         if not self.cwd.resolve().is_relative_to(Path(self.temp.name).resolve()) or primary.is_symlink():
             raise ValueError('Expected a disposable source file')
+        if self.focus != Path(self.main.name):
+            # LaTeX can open an included file twice. Only the main file
+            # may be a pipe. Keep the chapter a normal private file, with
+            # a hard error if a package reads it ahead of the boundary.
+            slot = self.cwd / self.focus
+            if not self.isolated or slot.is_symlink() or not slot.resolve().is_relative_to(self.cwd):
+                raise ValueError('Expected a private chapter')
+            slot.write_bytes(br'\errmessage{Premature chapter read}')
         primary.unlink()
         primary.symlink_to('/dev/fd/0')
         self.child = subprocess.Popen([args[0], '--only-cached', *args[1:]], cwd=self.cwd,
                                       stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL)
+                                      stderr=subprocess.DEVNULL, env=options[0] if options else None)
         # XeTeX sniffs two BOM bytes and cannot rewind a pipe. Initial ASCII
         # spaces are ignored at the start of the first ordinary LaTeX line,
         # including on engines that put the sniffed bytes back.
@@ -191,11 +202,12 @@ class _Pass:
 
     def matches(self, main, previous, stamp, overlay):
         if (self.main != main or self.info is not previous or not stamp
-                or self.info.minute != int(time.time() // 60)
+                or self.minute != int(time.time() // 60)
                 or self.child.poll() is not None):
             return False
-        return (_other_files(stamp, str(main)) == _other_files(previous.stamp, str(main))
-                and _other_files(overlay, Path(main.name)) == self.overlay)
+        key = str(main.parent / self.focus)
+        return (_other_files(stamp, key) == _other_files(previous.stamp, key)
+                and _other_files(overlay, self.focus) == self.overlay)
 
     def close(self):
         self.stop_feeding()
@@ -235,11 +247,38 @@ def _prefix(source, edit_line, limit=_MAX_PREFIX):
     return source[:stop]
 
 
-def prepare(main, info, overlay, stage, edit_line=None):
+def _chapter(main, focus, stamp, overlay):
+    """Only park a single literal input, never a repeated or dynamic reader."""
+    if (focus.is_absolute() or '..' in focus.parts or focus.suffix.lower() != '.tex'
+            or not re.fullmatch(r'[\w./-]{1,256}', focus.as_posix())):
+        return
+    path = main.parent / focus
+    if str(path) not in stamp or stamp[str(path)][0] == 'dir':
+        return
+    raw = focus.with_suffix('').as_posix().encode()
+    literal = re.compile(br'(?m)^[ \t]*\\input\{' + re.escape(raw) + br'(?:\.tex)?\}[ \t]*(?:%[^\n]*)?\r?$')
+    count = 0
+    for name in stamp:
+        if not name.lower().endswith(_INPUTS):
+            continue
+        rel = Path(name).relative_to(main.parent)
+        text = overlay.get(rel)
+        if text is None:
+            text = Path(name).read_bytes()
+        if raw in text:
+            count += len(literal.findall(text))
+            remaining = literal.sub(b'', text)
+            if raw + b'.tex' in remaining or b'{' + raw + b'}' in remaining:
+                return
+    if count == 1:
+        return overlay[focus] if focus in overlay else path.read_bytes()
+
+
+def prepare(main, info, overlay, stage, edit_line=None, *, focus=None):
     """Create an isolated candidate. It cannot serve requests until published."""
     if (os.name != 'posix' or os.environ.get('OPENCOCONUT_PREAMBLE') == '0'
             or not hardware.profile()['standby'] or not info.graph or not info.comparable
-            or info.strict or info.minute != int(time.time() // 60)
+            or info.strict or (focus is None and info.minute != int(time.time() // 60))
             or not Path('/dev/fd').is_dir()):
         return
     worker = None
@@ -252,10 +291,27 @@ def prepare(main, info, overlay, stage, edit_line=None):
                 or source.count(br'\begin{document}') != 1 or br'\endinput' in source
                 or _main_sensitive(main, source, overlay) or not _other_inputs_safe(main, info.stamp, overlay)):
             return
-        prefix = _prefix(source, edit_line, hardware.profile()['prefixBytes'])
-        if not prefix:
-            return
-        worker = _Pass(main, info, overlay, prefix, source)
+        target = focus or Path(main.name)
+        if target == Path(main.name):
+            # Title and abstract edits can happen before the body, even
+            # when we don't yet have a cursor hint from an earlier edit.
+            if edit_line is None and total >= 256 * 1024:
+                early = re.search(br'(?m)^[ \t]*\\(?:abstract|title)\{', source)
+                if early and early.start() < source.index(br'\begin{document}'):
+                    edit_line = source.count(b'\n', 0, early.start()) + 1
+            prefix = _prefix(source, edit_line, hardware.profile()['prefixBytes'])
+            if not prefix:
+                return
+            body = source
+        else:
+            body = _chapter(main, target, info.stamp, overlay)
+            if not body or len(body) > _MAX_SOURCE or body.startswith(b'\xef\xbb\xbf'):
+                return
+            prefix = _prefix(source, None)
+            if not prefix:
+                return
+        worker = _Pass(main, info, overlay, prefix, body, target)
+        worker.remainder = source[len(prefix):] if target != Path(main.name) else None
         # A large multi-file manuscript may still have several seconds of
         # body typesetting left after a short prefix. Avoid timing out and
         # then doing all that work twice. Saves still cancel immediately.
@@ -305,10 +361,19 @@ def _release(worker):
     worker.close()
 
 
-def take(main, previous, stamp, overlay, job, stack, on_match=None):
+def ready(main, info, focus):
+    with _lock:
+        return bool(_idle and _idle.main == main and _idle.info is info and _idle.isolated
+                    and _idle.focus == focus and _idle.minute == int(time.time() // 60)
+                    and _idle.child.poll() is None)
+
+
+def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=None):
     """Finish with the *current* body. The caller still verifies every auxiliary."""
     global _idle, _consuming
     with _lock:
+        if trial is not None and (not _idle or not _idle.isolated or _idle.focus != trial):
+            return
         worker, _idle = _idle, None
         if not worker:
             return
@@ -316,15 +381,30 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None):
     try:
         if not worker.matches(main, previous, stamp, overlay):
             return
-        data = _source(main, overlay)
-        if (len(data) > _MAX_SOURCE or not data.startswith(worker.prefix)
-                or br'\endinput' in data or _main_sensitive(main, data, overlay)
+        focus = worker.focus
+        data = overlay.get(focus)
+        if data is None:
+            with (main.parent / focus).open('rb') as stream:
+                data = stream.read(_MAX_SOURCE + 1)
+        sensitive = (_main_sensitive(main, data, overlay) if focus == Path(main.name) else
+                     _sensitive(main, data))
+        if (len(data) > _MAX_SOURCE or (worker.remainder is None and not data.startswith(worker.prefix))
+                or br'\endinput' in data or sensitive
                 or worker.loads != _LOADS.findall(data)):
             return
         # Stop the nonblocking writer before Job.finish switches the same
         # descriptor to blocking mode. Send the unsent suffix exactly once.
         worker.stop_feeding()
-        body = worker.tail + data[len(worker.prefix):]
+        if worker.remainder is None:
+            body = worker.tail + data[len(worker.prefix):]
+        else:
+            # Install exactly the reviewed/saved bytes before releasing
+            # the main stream. Repeated reads see the same contents.
+            slot = worker.cwd / focus
+            with tempfile.NamedTemporaryFile(dir=slot.parent, delete=False) as copy:
+                copy.write(data)
+            os.replace(copy.name, slot)
+            body = worker.tail + worker.remainder
         if not body:
             return
         with _lock:

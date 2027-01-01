@@ -1,5 +1,5 @@
 """Offline TeX validation of a proposed edit. No writes to the live build."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
 import re
@@ -119,7 +119,7 @@ def _verify(target, old):
     return raw
 
 
-def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False, base=None):
+def _stage_files(main, target, text, files, work, deadline, job):
     source, out = work / 'source', work / 'out'
     source.mkdir()
     out.mkdir()
@@ -131,6 +131,44 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
         # Never symlink, hardlink or copy executable permissions into the trial.
         data = text if name == target else _read(main.parent / name, stamp[0])
         dest.write_bytes(data)
+    return source, out
+
+
+def _stage_overlay(source, overlay, seed):
+    for name, data in overlay.items():
+        (source / name).write_bytes(data)
+    for name, data in seed.items():
+        dest = source / name
+        if name.suffix == '.bbl' and dest.exists():
+            continue
+        if dest.parent.is_dir():
+            dest.write_bytes(data)
+
+
+def _environment(work):
+    return dict(os.environ, PATH=str(work / 'no-helpers'), NoDefaultCurrentDirectoryInExePath='1')
+
+
+def isolated_pass(main, focus, seed, overlay, work, stamp, job):
+    """A standby engine that can serve either a manual save or a voice trial."""
+    deadline = time.monotonic() + 2
+    files = _snapshot(main.parent, deadline, job)
+    if (focus.as_posix() not in files or
+            {str(main.parent / name) for name in files} != {n for n, k in stamp.items() if k[0] != 'dir'}):
+        raise ValueError(_CHANGED)
+    work = work.resolve()
+    source, out = _stage_files(main, focus.as_posix(), b'', files, work, deadline, job)
+    _stage_overlay(source, overlay, seed)
+    if stamp != compiler._stamp(main.parent):
+        raise ValueError(_CHANGED)
+    deps = work / 'deps'
+    args = [str(compiler._ENGINE), '--untrusted', '-k', '--synctex', '-r', '0',
+            *compiler._hidden(main, seed), '--makefile-rules', str(deps), '-o', str(out), '--', main.name]
+    return args, source, out, deps, _environment(work)
+
+
+def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False, base=None, stack=None):
+    source, out = _stage_files(main, target, text, files, work, deadline, job)
     seed = {}
     if not strict:
         stamp = compiler._stamp(source) if logo or base else {str(source / n) for n in files}
@@ -142,15 +180,21 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
             seed = compiler.trial_seed(main, notes)
         if base and (notes != base.notes or not seed):
             base = None
-        for name, data in overlay.items():
-            (source / name).write_bytes(data)
-        # These are inputs to normal convergence, never a forced single pass.
-        for name, data in seed.items():
-            dest = source / name
-            if name.suffix == '.bbl' and dest.exists():
-                continue
-            if dest.parent.is_dir():
-                dest.write_bytes(data)
+        if (not logo and base and stack and
+                compiler.preamble.ready(main, base, Path(target))):
+            current = {Path(target): text, **overlay}
+            parked = compiler.preamble.take(main, base, base.stamp, current, job, stack,
+                                             trial=Path(target))
+            if parked:
+                _, candidate, deps = parked
+                # An unchanged set of *all* auxiliary files is required,
+                # just like a foreground pass. A failed or unstable probe
+                # falls through to normal convergence and diagnostics.
+                if (compiler._complete(candidate / main.with_suffix('.pdf').name)
+                        and compiler._snapshot(candidate, main, deps) == seed
+                        and compiler._can_compare(candidate, main, seed)):
+                    return dict(ok=True, artifacts=candidate.parent)
+        _stage_overlay(source, overlay, seed)
 
     # Record the same artifacts as a full build without relaxing trial
     # isolation. A different compatibility profile never qualifies.
@@ -158,7 +202,7 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
     args = [str(compiler._ENGINE), '--untrusted', '--only-cached', '--color', 'never', *artifacts,
             *compiler._hidden(main, seed), '-o', str(out), '--', main.name]
     # Use no shell and do not search for helpers in the project or user PATH.
-    env = dict(os.environ, PATH=str(work / 'no-helpers'), NoDefaultCurrentDirectoryInExePath='1')
+    env = _environment(work)
     with tempfile.TemporaryFile(dir=work) as log:
         run = job.run(args, cwd=source, timeout=_remaining(deadline), env=env,
                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -243,7 +287,7 @@ def check(main: Path, data: dict, *, logo=False):
         raise ValueError('正在检查另一份建议，请稍后再试。')
     try:
         deadline = time.monotonic() + _SECONDS
-        with _registered(main, key) as job, tempfile.TemporaryDirectory() as temp:
+        with _registered(main, key) as job, tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
             workspace.location(main, main.name)
             target = workspace.location(main, name)
             extensions = ('.tex', '.ltx')
@@ -270,7 +314,9 @@ def check(main: Path, data: dict, *, logo=False):
             if base and b'\r\n' in original:
                 text = text.replace(b'\n', b'\r\n')
             result = _trial(main, name, text, files, work, deadline, job, strict,
-                            logo=logo, base=base)
+                            logo=logo, base=base, stack=stack)
+            if not logo:
+                work = result.pop('artifacts', work)
             _verify(target, old)
             if files != _snapshot(main.parent, deadline, job):
                 raise ValueError(_CHANGED)

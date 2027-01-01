@@ -37,7 +37,7 @@ Across 21 local edits to a [20-page test paper](../tools/benchmark.tex) on an Ap
 
 ### Continuous typing
 
-With auto-build enabled, unambiguous text edits on visible pages reuse PDF glyphs, baselines and column widths. The browser reflows up to five lines on a tinted surface. Supported formulas are typeset locally with optional KaTeX. The launcher tries to install KaTeX on first use and falls back to TeX if unavailable. Multi-paragraph edits, ambiguous positions, overflow and custom macros may require the full build. Downloads always use the last successful PDF.
+With auto-build enabled, unambiguous text edits on visible pages reuse PDF glyphs, baselines and column widths. The browser reflows up to five lines on a tinted surface. Supported formulas are typeset locally with optional KaTeX. The launcher tries to install KaTeX on first use and falls back to TeX if unavailable. Multi-paragraph edits, ambiguous positions, overflow and custom macros may require the full build. Downloads always use the last successful PDF. If a plain-text edit cannot be placed reliably, the preview shows a labeled local draft. The voice panel shows a read-only diff while the complete trial runs. Confirmation is available only after validation.
 
 In Chromium on an Apple Silicon Mac, we warmed up the first page, then inserted and deleted text through CodeMirror. We checked for a visible preview after two animation frames, waited 35 ms and repeated. The timing includes browser scheduling. Backspaces that restored the original text required no new preview and are excluded from the latency samples.
 
@@ -109,6 +109,16 @@ We edited each title three times in Chromium on the same Apple Silicon Mac after
 Opening a large or multi-file manuscript can show the first page early. Both manual and automatic builds support this preview. On subsequent edits to documents of 12 pages or more, the preview covers the page at the center of the viewport if it falls in the first third and within pages 1–12. One extra Tectonic process uses locally cached packages with a 2.8-second timeout. Strict mode, missing packages, timeouts or resource constraints leave the full build in control.
 
 **References and pagination can change after the preview.** Downloads always use the last successful full PDF. The browser downsamples supported bitmaps over 32 megapixels together with their transparency masks in a display copy, with a 16 MiB cache. Original images, vectors and downloads stay intact.
+
+### Measuring edits with no matching PDF
+
+For large papers, selecting a source file can prepare a single offline TeX process in an isolated copy. It can handle a new edit or voice trial. If an input or cross-reference changes unexpectedly, the editor falls back to normal typesetting. The title-page preview can skip expensive package features. For supported NiceTabular grids, a lighter pass can prepare references. The full PDF always runs with the regular template.
+
+Run this on your own source ZIP. Replace the filename and all three snippets. The first snippet must occur once. The tool tests two different changes, one as a trial and one as a manual edit, and rejects PDF reuse. Timings exclude model latency, file import and PDF display. Setup and the default two-second idle interval are reported separately. Use `--pause 0` to edit immediately.
+
+```sh
+python3 tools/benchmark_edits.py paper.zip --edit main.tex 'original text' 'trial text' 'manual text'
+```
 
 ### Local compiler timings
 

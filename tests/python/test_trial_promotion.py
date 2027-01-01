@@ -1,5 +1,6 @@
 """Only the saved, verified edit may reuse an isolated voice trial."""
 import base64
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -47,6 +48,47 @@ class TrialPromotionTests(unittest.TestCase):
         self.assertEqual(voice_check.check(self.main, self.request), {'ok': True})
         self.assertIsNotNone(compiler._checked.lookup(self.main))
         return original
+
+    @unittest.skipUnless(os.name == 'posix' and Path('/dev/fd').is_dir(), 'Needs POSIX pipes')
+    def test_isolated_chapter_reads_current_bytes_for_trial_and_manual_edit(self):
+        self.main.write_bytes(
+            b'\\documentclass{article}\n\\begin{document}\n\\input{parts/body}\n\\end{document}\n'
+            + b'% padding\n' * 1700)
+        self.addCleanup(compiler.preamble.clear)
+        with patch.object(compiler.hardware, 'profile', return_value=dict(
+                standby=True, parallel=False, proof=True, prefixBytes=256*1024)):
+            full = self.build(client=None)
+            def prepare_focus(token):
+                with jobs.register(self.main) as job:
+                    return compiler.prepare_edit(self.main, 'parts/body.tex', token, job)
+            self.assertFalse(prepare_focus('stale'))
+            self.assertTrue(prepare_focus(full.sync))
+            worker = compiler.preamble._idle
+            self.assertTrue(worker.isolated)
+            self.assertFalse((worker.cwd/'parts/body.tex').is_symlink())
+            self.assertTrue(prepare_focus(full.sync))
+            self.assertIs(compiler.preamble._idle, worker)
+            with patch.object(jobs.Job, 'run', side_effect=AssertionError('unexpected cold pass')):
+                self.assertTrue(voice_check.check(self.main, self.request)['ok'])
+                self.assertEqual(self.part.read_bytes(), OLD)
+                self.assertEqual(compiler._cache.lookup(self.main).etag, full.etag)
+                self.part.write_bytes(NEW)
+                saved = self.build()
+                self.assertEqual(saved.replay, 'trial')
+                self.assertNotEqual(saved.etag, full.etag)
+                self.assertIn('parts/body.tex', compiler.sync_map(self.main, saved.sync))
+                self.assertTrue(prepare_focus(saved.sync))
+                self.part.write_bytes(b'Charlie.\n\n')
+                edited = self.build()
+                self.assertNotEqual(edited.etag, saved.etag)
+                self.assertFalse(edited.reused)
+                self.assertIn('parts/body.tex', compiler.sync_map(self.main, edited.sync))
+            self.assertFalse(prepare_focus(full.sync))
+            self.assertTrue(prepare_focus(edited.sync))
+            broken = dict(self.request, old='Charlie.\n\n', text='\\UndefinedTrialCommand\n\n')
+            self.assertFalse(voice_check.check(self.main, broken)['ok'])
+            self.assertEqual(self.part.read_bytes(), b'Charlie.\n\n')
+            self.assertEqual(compiler._cache.lookup(self.main).etag, edited.etag)
 
     def test_proof_and_saved_crlf_edit_reuse_real_pdf_and_index(self):
         initial = self.prepare()

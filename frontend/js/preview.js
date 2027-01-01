@@ -114,7 +114,8 @@ window.Preview = class Preview {
       proof.canvas.setAttribute('aria-hidden', 'true')
       proof.label = document.createElement('span')
       proof.label.className = 'proof-label'
-      proof.label.textContent = blob.info?.replay === 'earlier' ? '上次排版 · 重新编译中' : '快览 · 全文编译中'
+      proof.label.textContent = blob.info?.replay === 'earlier' ? '上次排版 · 重新编译中' :
+        blob.info?.replay === 'title' ? '简化首页快览 · 全文编译中' : '快览 · 全文编译中'
       if (!proof.node) {
         proof.node = pdfSheet(1)
         this.root.style.setProperty('--paper-ratio', view.width / view.height)

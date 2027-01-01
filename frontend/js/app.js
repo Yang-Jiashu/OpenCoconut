@@ -142,6 +142,13 @@ $('toggleProfile').onclick = () => {
 
 // Only an early, visible page of a long report can benefit from prefix
 // typesetting. Never use this result for downloads or build status.
+function prepareEdit() {
+  if (!project || !file || project.strict || compiled !== revision || !preview.sync ||
+      preview.numPages < 12 || !/\.tex$/i.test(file)) return
+  // A hint only. The server validates the PDF generation and input graph.
+  api('prepareEdit', {sync:preview.sync}).catch(() => {})
+}
+
 function proofPage() {
   if (project?.strict || navigator.hardwareConcurrency === 1 || navigator.deviceMemory <= 2) return 0
   if (!preview.numPages) {
@@ -252,6 +259,7 @@ async function runBuild(job, resume, refresh) {
     }
     compiled = job.version
     const reused = blob === null || blob.info?.reused
+    if (file !== project.main || reused) prepareEdit()
     const replay = blob?.info?.replay || opts.replay
     const label = replay === 'trial' ? '已复用试编译 PDF' :
       replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
@@ -338,6 +346,8 @@ async function load(next, name, voiceGuard) {
       window.showWorkspace(next)
       profileNotes()
       build({resume:true})
+    } else {
+      prepareEdit()
     }
     // The open response already contains the inventory used to populate
     // the file selector. Consume it once. Later refreshes read the disk.
