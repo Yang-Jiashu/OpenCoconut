@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from voice_logo import local_editor, sample, speech, start
+from voice_logo import exercise as corner_review, local_editor, sample, speech, start
 from backend import modelbest, package, server, voice, voice_asr
 
 
@@ -168,6 +168,7 @@ def quick_asr(page, url, template):
         p.evaluate("""() => {
             const original = api
             window.cues = []
+            window.markClips = []
             window.trials = 0
             window.packets = () => mockMini.events.filter(e =>
               e.type === 'input.standalone_event' && e.content.includes('"evidence"'))
@@ -176,6 +177,7 @@ def quick_asr(page, url, template):
                 if (!args.audio.length) throw Error('missing synthetic mic input')
                 if (args.logoTerms?.join() !== 'Acme') throw Error('missing asset term')
                 const cue = cues.shift()
+                if (cue && args.markContext) markClips.push(atob(args.audio))
                 if (cue?.held) await new Promise(resolve => window.release = resolve)
                 return {text:cue?.text || ''}
               }
@@ -190,9 +192,18 @@ def quick_asr(page, url, template):
         page.click('#compile')
     page.wait_for_function('!busy && compiled === revision && preview.numPages === 2', timeout=60000)
 
-    def say(text, held=False):
+    def say(text, held=False, *, short_pause=False):
         page.evaluate('cue => cues.push(cue)', dict(text=text, held=held))
-        speech(page)
+        if short_pause:
+            # End at local VAD, without waiting for the provider's next
+            # full second of silence. The next burst follows immediately.
+            page.evaluate("""() => {
+                const m = mockMini, now = m.context.currentTime
+                m.gain.gain.setValueAtTime(.15, now)
+                m.gain.gain.setValueAtTime(0, now + .16)
+            }""")
+        else:
+            speech(page)
         page.wait_for_function('!cues.length')
         if held:
             page.wait_for_function("typeof window.release === 'function'")
@@ -289,6 +300,42 @@ def quick_asr(page, url, template):
     command('review_edit', proposal_id=tool('get_status')['proposal_id'], phrase='放弃')
     assert template.read_bytes() == original
     print('Overlapping transcripts retained only the preceding jump', flush=True)
+
+    # A verified corner and a garbled verb permit one clarification,
+    # never a guessed action, another image or an immediate change.
+    command('explain_paper', target='第一页左上角', question='第一页左上角是什么标志？')
+    page.wait_for_function('shots().length === 1')
+    token = page.evaluate("shots()[0].content.match(/request=([0-9a-f]+)/)[1]")
+    tool('report_visual', request=token, certain=True, observation='Acme 标志', evidence='能看到 Acme 字样')
+    page.wait_for_function("!$('voiceAnswer').hidden && $('voiceAnswer').textContent.includes('Acme')")
+    before = page.evaluate('preview.root.dataset.documentId')
+    count = page.evaluate('trials')
+    say('把第一页的左上角的Acme标志区调。')
+    page.wait_for_function("!$('voiceAnswer').hidden && $('voiceAnswer').textContent.includes('没听清操作')")
+    assert page.evaluate('n => trials === n && shots().length === 1 && sentImages() === 1', count)
+    assert page.is_hidden('#voiceProposal') and template.read_bytes() == original
+    page.evaluate('markClips.length = 0')
+
+    # Two bursts of one deletion request. A provider that hears only the
+    # second half must not compile the old document or request another image.
+    say('删掉', held=True, short_pause=True)
+    page.evaluate("cues.push({text:'删掉，然后重新编译'})")
+    speech(page)
+    result = early_tool('compile', {})
+    assert result.get('logoStarted'), result
+    assert page.evaluate('''markClips.length === 2 && markClips[1].length > markClips[0].length &&
+        markClips[1].startsWith(markClips[0])''')
+    page.wait_for_function("!$('voiceLogoCard').hidden || $('voiceWork').classList.contains('failed')",
+                           timeout=60000)
+    assert page.is_visible('#voiceLogoCard'), page.inner_text('#voiceWork')
+    assert page.evaluate('n => trials === n+1 && shots().length === 1 && sentImages() === 1', count)
+    ticket = tool('get_status')['proposal_id']
+    assert 'error' in tool('review_edit', proposal_id=ticket, phrase='确认')
+    assert page.is_visible('#voiceLogoCard') and template.read_bytes() == original
+    command('review_edit', proposal_id=ticket, phrase='放弃')
+    assert page.is_hidden('#voiceProposal') and template.read_bytes() == original
+    assert page.evaluate('preview.root.dataset.documentId') == before
+    print('Split logo command beat a premature compile without re-sending the crop', flush=True)
     page.click('#voiceStop')
     assert not errors, errors
 
@@ -296,6 +343,8 @@ def quick_asr(page, url, template):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path)
+    parser.add_argument('--corner-only', action='store_true',
+                        help='Check corner identification, early speech, confirmation and exact undo.')
     args = parser.parse_args()
     # Exercise provider-only routing first, then enable a stub recognizer
     # for the small fixture. Neither path reads the user's credential store.
@@ -311,8 +360,12 @@ if __name__ == '__main__':
                 args=['--mute-audio', '--autoplay-policy=no-user-gesture-required']) as browser:
             case = fixture(root, args.archive)
             page = browser.new_page(viewport=dict(width=1440, height=900))
-            exercise(page, url, *case)
+            if args.corner_only:
+                template, brand, pages = case[:3]
+                corner_review(page, url, template.parent, brand=brand, cls=template.name, pages=pages)
+            else:
+                exercise(page, url, *case)
             page.close()
-            if not args.archive:
+            if not args.archive and not args.corner_only:
                 with patch.object(voice_asr, 'status', return_value={'available': True}):
                     quick_asr(browser.new_page(viewport=dict(width=1440, height=900)), url, case[0])

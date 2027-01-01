@@ -243,7 +243,10 @@
         ? turn.decoding.then(result => window.VoiceIntent.navigation(result?.text)) : null
       // A pause may outlast the end detector while Whisper is still
       // decoding the first clause. Keep only an unfinished, unmoved turn.
-      const prefix = guarded && turn?.clip && !turn.answered && !turn.intent &&
+      // After a verified corner answer, “删掉 [pause] 然后重新编译”
+      // can straddle two VAD bursts. Retain at most one pending clip.
+      const joiningMark = !!(previousJump && turn.hasMark && !turn.joiningMark && visual.hasLogo(false,true))
+      const prefix = (guarded || joiningMark) && turn?.clip && !turn.answered && !turn.intent &&
         performance.now()-turn.ended <= 1400 && turn.doc === project && turn.path === file &&
         turn.version === revision && turn.page === preview.proofPage() &&
         turn.from === cm.indexFromPos(cm.getCursor('from')) && turn.to === cm.indexFromPos(cm.getCursor('to'))
@@ -252,7 +255,8 @@
       dismiss()
       reading.clear()
       if (capture) capture.begin()
-      const t = turn = {id,prefix,previousJump,pdf:preview.doc,edition:$('pages').dataset.documentId,
+      const t = turn = {id,prefix,previousJump,hasMark:visual.hasLogo(),joiningMark:!!prefix && joiningMark,
+        pdf:preview.doc,edition:$('pages').dataset.documentId,
         recording:!!capture,answered:false,page:preview.proofPage(),
         doc:project,version:revision,path:file,from:cm.indexFromPos(cm.getCursor('from')),to:cm.indexFromPos(cm.getCursor('to'))}
       t.wait = new Promise(resolve => { t.unlock = resolve })
@@ -350,14 +354,16 @@
           audio = joined.length <= 25*32000 ? btoa(joined) : ''
         }
         t.prefix = ''
-        if (guarded) t.clip = audio
+        if (guarded || t.hasMark) t.clip = audio
         t.recording = t.settling = false
         if (guarded) state.textContent = '正在本机识别问题…'
         // Aborting a fetch cannot stop an already running local process.
         // Wait for that slot and discard superseded turns before dispatch.
         await recognizing
         if (!current(t)) return
-        recognizing = audio ? api('voiceTranscribe',{audio,logoTerms:t.doc.logoTerms || []}).catch(() => null) : Promise.resolve(null)
+        const markContext = (t.hasMark || t.joiningMark) && visual.chineseMark()
+        recognizing = audio ? api('voiceTranscribe',{audio,logoTerms:t.doc.logoTerms || [],markContext})
+          .catch(() => null) : Promise.resolve(null)
         t.decoding = recognizing
         const result = await recognizing
         t.clip = ''
@@ -371,7 +377,22 @@
           dismiss()
           return report('请单独再说一次操作指令。',idle,false)
         }
-        const edit = localRequest(text)
+        // Joined automatic audio may request a logo preview only. Never
+        // replay a review, another edit, navigation or an undo from it.
+        const edit = localRequest(text,false,t.joiningMark)
+        if (!edit && (t.hasMark || t.joiningMark) && canRequestEdit(t.id) && visual.retryLogo(text,t.joiningMark)) {
+          transcript(text)
+          dismiss()
+          return report('已定位刚才的标志，没听清操作。要移除可直接说“删掉”，原稿还没改。','请补充操作',false)
+        }
+        if (t.joiningMark && !edit?.logo) {
+          if (/别|不要|保留|取消|不删|不刪|放弃/.test(text)) {
+            t.refused = true
+            localResult = {id:t.id,refused:true}
+          }
+          dismiss()
+          return
+        }
         if (t.previousJump && text && t.page === preview.proofPage() && samePage(t.id) &&
             t.doc === project && t.version === revision && canRequestEdit(t.id)) {
           const page = await t.previousJump
@@ -484,15 +505,17 @@
     function pendingTranscript(name,args,meta,resume) {
       const t = turn
       if (!localFallback || !automatic || !t || !current(t) || t.answered ||
-          !meta?.speechId || meta.speechId !== t.id ||
-          !['paper_task','locate_source','explain_paper','propose_delete'].includes(name)) return
+          !meta?.speechId || meta.speechId !== t.id) return
+      const followMark = (t.hasMark || t.joiningMark) &&
+        ['compile','compile_and_show','propose_delete','paper_task','locate_source','explain_paper'].includes(name)
+      if (!followMark && !['paper_task','locate_source','explain_paper','propose_delete'].includes(name)) return
       const parts = [args?.target,args?.query,args?.question,args?.instruction].filter(a=>typeof a==='string').join(' ')
-      if (!/标志|标识|徽标|商标|图标|logo|第.{0,6}[图表]|(?:figure|table)\b/i.test(parts)) return
+      if (!followMark && !/标志|标识|徽标|商标|图标|logo|第.{0,6}[图表]|(?:figure|table)\b/i.test(parts)) return
       const stamp = sequence
       let timer
       // Allow extra time when a page is missing or a logo request may
       // contain a negation. Finish as soon as the transcript is ready.
-      const limit = !/第?[一二三四五六七八九十百千零两0-9]+\s*页|page\s*\d/i.test(parts) ||
+      const limit = followMark || !/第?[一二三四五六七八九十百千零两0-9]+\s*页|page\s*\d/i.test(parts) ||
         /标志|标识|徽标|商标|图标|logo/i.test(parts) ? 2800 : 1200
       const delay = new Promise(done=>{ timer = setTimeout(done,limit) })
       return Promise.race([t.wait,delay]).then(()=>{
@@ -576,12 +599,12 @@
         mode === 'quotes' ? (ask ? '讲解未通过核对 · 改读原文' : '原文摘录') : '依据不足'
       report((page ? 'PDF 第 '+page+' 页。' : '')+(lead ? lead+' ' : '')+(result?.text || '没有找到足够的原文依据。'),label)
     }
-    function logoRequest(text,deletion = false,typed = false) {
-      return window.VoiceIntent.logo(text,deletion,() => visual.takeLogo(typed),
+    function logoRequest(text,deletion = false,typed = false,split = false) {
+      return window.VoiceIntent.logo(text,deletion,() => visual.takeLogo(typed,split),
         region => window.VoiceLogo.correction(session,region,typed))
     }
-    function localRequest(text,typed = false) {
-      const logo = logoRequest(text,false,typed)
+    function localRequest(text,typed = false,split = false) {
+      const logo = logoRequest(text,false,typed,split)
       if (logo) return logo.error ? null : {logo,target:'logo'}
       const issue = window.VoiceAgent.issueNumber(text)
       if (issue && window.VoiceAgent.intent(text) === 'repair')

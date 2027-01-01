@@ -1094,12 +1094,11 @@
       id:++serial,speechId:call.lastAudioId,logo:true,checked:true}
     controls()
     prepareLogo(job,request)
-    return {logoStarted:true,status:request.region ? '正在本机核对标志。等待编辑器的看图任务，无需再调用其他工具。' :
-      '正在本机核对指定页上的候选标志。等候局部预览，未写入，不要再次调用工具。'}
+    return {logoStarted:true,status:'正在本机核对标志，未写入。等候选小图和建议编号出现后再请用户确认。确认后自动编译，勿另行编译。'}
   }
   async function prepareLogo(job,request) {
     const live = () => job === writing && call === job.session && call.ready && inProject() && !muted &&
-      job.speechId === call.lastAudioId && !codex && !plan.state && !pending && !document.querySelector('dialog[open]')
+      !job.controller.signal.aborted && !codex && !plan.state && !pending && !document.querySelector('dialog[open]')
     try {
       const info = await window.VoiceLogo.prepare(job,request,live,text => {
         taskStatus = '正在核对标志'
@@ -1121,7 +1120,11 @@
       const found = info.localCandidate ? info.where+'找到一个候选标志，' : '标志已定位，'
       const text = found+(review ? '请核对图片，再说确认或放弃。' : '请在面板核对图片并确认。')
       if (guard) guard.report(text)
-      notifyMini(job.session,job.speechId,text+(review ? '建议编号 '+review.id : ''))
+      // A preview can finish after another utterance. Its review ticket
+      // starts at display time, never at the original request or early assent.
+      const notice = text+(review ? '建议编号 '+review.id : '')
+      if (review && call.hearing) review.deferredNotice = notice
+      else notifyMini(job.session,call.lastAudioId,notice)
       proposal.scrollIntoView({block:'nearest'})
     } catch (err) {
       if (writing !== job) return
@@ -1746,7 +1749,9 @@
       onSpeechStart:id => {
         if (call !== session) return
         spokenPage = speechPage(id,preview.proofPage())
-        if (writing?.logo && writing.speechId !== id) cancelWriting()
+        // Speech onset (including an echo or an early "确认") cannot
+        // authorize or cancel a read-only trial. Stop/mute, explicit cancel,
+        // source changes and invalidated previews still abort it.
         if (!guard) {
           if (reader?.localFallback) reader.begin(id)
           else if (reader) reading.clear()
@@ -1757,16 +1762,24 @@
         }
         // Cancel stale work once at the actual onset. A server-side yield
         // may arrive after the replacement request has already started.
-        if (locating || (writing && !writing.source.automatic)) {
+        if (locating || (writing && !writing.logo && !writing.source.automatic)) {
           if (['locating','checking','draft'].includes(plan.state)) plan.pause()
-          if (writing && !writing.source.automatic) cancelWriting()
+          if (writing && !writing.logo && !writing.source.automatic) cancelWriting()
           source.cancel()
           taskEpoch++
           locating = null
         }
         guard.begin(id)
       },
-      onSpeechEnd:id => { if (call === session && (guard || reader?.localFallback)) reader.end(id) },
+      onSpeechEnd:id => {
+        if (call !== session) return
+        if (guard || reader?.localFallback) reader.end(id)
+        if (review?.deferredNotice && review.session === session && pending?.logo &&
+            !proposal.hidden && id === session.lastAudioId) {
+          notifyMini(session,id,review.deferredNotice)
+          delete review.deferredNotice
+        }
+      },
       ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni:includeImages,gateway,duck,
         ticket:!miniServer && !miniKey ? () => api('modelbest',{command:'ticket',provider:miniProvider,revision:profile.revision,omni:includeImages}) : null} : {}),
       tools, instructions,
@@ -1818,6 +1831,9 @@
         if (receipt) return receipt
         const waiting = !routed && reader?.pendingTranscript(name,args,meta,() => handleTool(name,args,meta,true))
         if (waiting) return waiting
+        if ((writing?.logo || pending?.logo) && ['compile','compile_and_show'].includes(name))
+          return {error:writing?.logo ? '正在核对标志，原稿未改。等待候选小图，不单独编译原稿。' :
+            '标志尚未移除。请先核对候选小图，单独说确认后自动编译。'}
         // MiniCPM may dispatch its next call before an async lookup resolves.
         // Only dependent operations wait. Playback, stop and status stay live.
         if (locating && ['read_selection','propose_edit','rewrite_selection'].includes(name)) {
@@ -1836,6 +1852,20 @@
           'locate_source','explain_paper','propose_delete','history_edit','file_version','paper_task','fix_compile_error','paper_plan','plan_control'].includes(name)
         if (sensitive && !takeSpeech(meta)) {
           const error = '未执行，请等提示出现后，单独再说一次指令。'
+          message(error)
+          return {error}
+        }
+        if (name === 'review_edit' && writing?.logo) {
+          // An early confirmation is never queued for the next proposal.
+          if (typeof args?.phrase === 'string' && meta.speechId > writing.speechId &&
+              ['放弃','取消','取消修改','放弃修改','cancel','discard'].includes(args.phrase.trim()))
+            return actions.cancelRewrite()
+          const error = '标志仍在核对，未执行。请等候选小图出现后再单独说确认。'
+          message(error)
+          return {error}
+        }
+        if (name === 'review_edit' && !review && !pending) {
+          const error = '当前没有待确认的建议，未修改。请先指定要改的内容，不要重复确认。'
           message(error)
           return {error}
         }
@@ -1882,7 +1912,7 @@
           },
           plan:startPlan, control:plan.control,
           locate:(query, remove) => {
-            const logo = remove && (reader?.logoRequest || window.VoiceIntent.logo)(query,true)
+            const logo = (reader?.logoRequest || window.VoiceIntent.logo)(query,remove)
             if (logo) return startLogo(logo)
             if (plan.state === 'choice') return plan.choose(query)
             const next = followUp

@@ -564,3 +564,42 @@ test('page-local figures and tables share the physical address across follow-ups
   assert.equal(route('图7讲了什么','',prior).target.page,undefined)
   assert.ok(route('第十三页第一个图和第十五页第一个表讲了什么').target.error)
 })
+
+test('a recent single mark can resolve a short edit and its optional compile tail, never an approval', () => {
+  const mark = {page:1,region:'top-left',brand:'acme'}
+  for (const text of ['删掉','删掉。让它重新编译。','删掉。然后重新编译。','删掉,然后重新编译。','刪掉那個標誌之後重新編譯',
+    '删掉它','把这个 logo 给删掉','请帮我删掉刚才你说的标志','去掉那个标志，再编译一下']) {
+    assert.equal(logo(text,false,()=>mark),mark,text)
+    assert.ok(!logo(text,false,()=>null)?.region,text)
+  }
+  for (const text of ['','请','编译','重新编译','然后重新编译','确认','取消','删掉它然后确认','别删掉',
+    '删掉它再删掉标题','去掉那个标志并编译吗','去掉那个标志然后修改摘要','左上角的标志区调','删掉标题'])
+    for (const deletion of [true,false]) logo(text,deletion,()=>assert.fail(text))
+  for (const text of ['删除左上角那个标志','删掉左上角的标志，然后重新编译。'])
+    assert.deepEqual(logo(text),{page:null,region:'top-left',brand:''})
+  for (const text of ['删除左上角苹果标志','删除左上角的 Acme 标志并修改摘要','删除第一页左上角的 Acme 标志，再确认'])
+    assert.ok(logo(text)?.error,text)
+})
+
+test('provider target plus a full instruction cannot discard a conflicting brand, page or corner', () => {
+  const command='把第一页左上角的 Acme 标志去掉，然后重新编译。'
+  for (const hint of ['第1页左上角的 Acme 标志','第1页左上角','第一页左上角的标志','Acme 标志'])
+    assert.deepEqual(logo(logoParts(hint,command)),{page:1,region:'top-left',brand:'acme'},hint)
+  for (const hint of ['第2页左上角','第1页右上角','第1页左上角的 Other 标志'])
+    assert.ok(logo(logoParts(hint,command))?.error,hint)
+})
+
+test('garbled operation may prompt a clarification only for the same exact page, corner and brand', () => {
+  const {unclearLogo} = require('../../frontend/js/voice-intent')
+  for (const text of ['把第一页的左上角的Meta的标志区调。','第一页的左上角的Meta,标志,编译。',
+    '第1頁左上角的麥塔標誌取定。']) {
+    assert.equal(unclearLogo(text,1,'top-left','meta'),true,text)
+    assert.equal(unclearLogo(text,2,'top-left','meta'),false,text)
+    assert.equal(unclearLogo(text,1,'top-right','meta'),false,text)
+    assert.equal(unclearLogo(text,1,'top-left','acme'),false,text)
+    assert.equal(logo(text),null,text)
+  }
+  for (const text of ['不要动第一页左上角的Meta标志区调','第1页图里左上角的Meta标志区调',
+    '第一页左上角的Meta标志什么颜色？','第一页左上角的Meta标志确认','左上角的Meta标志区调'])
+    assert.equal(unclearLogo(text,1,'top-left','meta'),false,text)
+})

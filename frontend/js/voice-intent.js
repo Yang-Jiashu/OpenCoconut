@@ -132,11 +132,11 @@
     return {target,instruction:remove ? '删除' : q}
   }
 
-  // Limited to read-only PDF questions. Never correct an edit or confirmation.
+  // Normalize script variants. Phonetic repairs below are for reading only.
   const glyphs = {圖:'图',頁:'页',標:'标',誌:'志',註:'注',張:'张',幾:'几',個:'个',這:'这',號:'号',
     節:'节',論:'论',講:'讲',說:'说',總:'总',結:'结',預:'预',訓:'训',練:'练',數:'数',據:'据',樣:'样',
     兩:'两',軸:'轴',線:'线',當:'当',對:'对',應:'应',們:'们',側:'侧',裡:'里',裏:'里',寫:'写',麼:'么',處:'处',請:'请',問:'问',
-    幫:'帮',發:'发',傳:'传',僅:'仅',機:'机',別:'别',後:'后',刪:'删',麥:'麦',邁:'迈',識:'识',隱:'隐',該:'该',將:'将',轉:'转',開:'开',換:'换',確:'确'}
+    幫:'帮',發:'发',傳:'传',僅:'仅',機:'机',別:'别',後:'后',刪:'删',麥:'麦',邁:'迈',識:'识',譯:'译',編:'编',隱:'隐',該:'该',將:'将',轉:'转',開:'开',換:'换',確:'确'}
   // Only a short asset stem reaches the local recognizer. Never put a
   // project path, TeX source or provider-generated instruction into its prompt.
   function logoTerms(files) {
@@ -204,6 +204,22 @@
     if (page) return '定位到第'+page+'页，'+raw
     // A complete instruction can repeat a shorter mark name or location.
     if (q.replace(/\s/g,'').includes(h.replace(/\s/g,''))) return raw
+    // A provider can repeat the same address in numerals and in words.
+    // Only remove identical constraints from a simple, noun-only target.
+    const mark = /^((?:第?[零一二三四五六七八九十百千两0-9]+页)?)(?:的)?([左右][上下]角)?(?:的)?([a-z][a-z0-9]{1,29}?)?(?:的)?(?:标志|徽标|商标|标识|图标|logo)?$/.exec(h.replace(/\s/g,''))
+    if (mark) {
+      const [,sheet,corner,token] = mark
+      const brand = token === 'logo' ? '' : token
+      if (sheet && pages.some(m=>reference(m)!==navigation(sheet)) ||
+          corner && regions.slice(0,4).some(([,re])=>re.test(q) && !re.test(corner)))
+        return hint+' '+raw
+      const words = q.match(/[a-z][a-z0-9]*/g) || []
+      if (brand && words.some(x=>x!==brand && x!==brand+'logo' && !['logo','pdf'].includes(x)))
+        return hint+' 和 '+raw
+      const rest = (pages.length ? '' : sheet)+(corner && !q.includes(corner) ? corner : '')+
+        (brand && !words.includes(brand) && !words.includes(brand+'logo') ? brand : '')
+      return rest+(/logo|标志|徽标|商标|标识|图标/.test(q) ? '' : '标志')+' '+raw
+    }
     return hint+' '+raw
   }
   // A normal visual context (e.g. a previous figure) cannot authorize an
@@ -213,6 +229,21 @@
     let q = normalized(raw.replace(/[\u3400-\u9fff]/g,c=>glyphs[c] || c)).replace(/首页|封面页?/g,'第一页')
     // The second utterance may begin with "then" after a separate jump.
     q = q.replace(/^(?:然后|接着)[,\s]*(?=(?:请|帮我|把|将|删|去掉|移除|隐藏))/,'')
+    // Compiling is already part of an accepted edit. Never treat a tail
+    // like “然后重新编译” as permission to apply, or strip any other action.
+    q = q.replace(/\s*[,。;]?\s*(?:之?后|然后|并且|接着|并|再|让它)\s*[,。]?\s*(?:再)?(?:重新)?编译(?:一下)?[。.!]*$/,'')
+    const command = q.replace(/\s/g,'').replace(/[。.!]+$/,'').replace(/^(?:请|麻烦)?(?:帮我|给我)?(?:把|将)?/,'')
+    const verb = /^(?:删[掉除了]?|去掉|隐藏|移除|去除)|(?:给我|给|帮我)?(?:删[掉除了]?|去掉|隐藏|移除|去除)$/
+    const object = command.replace(verb,'')
+    if (resolveMark && q.length<=120 && (object!==command || deletion && object) &&
+        (object || /^(?:删除|删掉|去掉|隐藏|移除|去除)$/.test(command)) &&
+        /^(?:(?:刚才|刚刚)(?:你?说的|提到的|的)?)?(?:(?:这个|那个)(?:标志|logo|徽标|商标|标识|图标)?|它|标志)?$/.test(object) &&
+        (object!=='标志' || /刚才|刚刚/.test(command))) {
+      const mark = resolveMark()
+      if (mark) return mark
+      if (/标志|logo|徽标|商标|标识|图标/.test(object))
+        return {error:'上个标志的位置或品牌未能核实，请再指定页码和页角。'}
+    }
     // Accept only a navigation prefix followed by one ordinary logo edit.
     // All other conjunctions, conflicts and approvals still go through the
     // single-object checks below.
@@ -226,25 +257,20 @@
       q = jumpTo[1]+rest
     }
     // “对，删掉左上角那个” is a new location request, not approval.
-    const correction = /^(?:对(?:的)?,?)?(?:请)?(?:帮我)?(删掉|删除|去掉|移除|隐藏)?([左右][上下])角的?那个(?:标志|logo|徽标|图标)?[。.!]?$/.exec(q.replace(/\s+/g,''))
-    if (correction && (deletion || correction[1])) {
+    const correction = /^(?:对(?:的)?,?)?(?:请)?(?:帮我)?(?:把)?(删掉|删除|去掉|移除|隐藏)?([左右][上下])角的?那个(标志|logo|徽标|图标)?(删掉|删除|去掉|移除|隐藏)?[。.!]?$/.exec(q.replace(/\s+/g,''))
+    if (correction && (deletion || correction[1] || correction[4])) {
       const region = regions.find(([,pattern])=>pattern.test(correction[2]))[0]
-      return resolveCorrection?.(region) || {error:'请重新指定标志的页码、页角和品牌。'}
+      const prior = resolveCorrection?.(region)
+      if (prior) return prior
+      if (!correction[3] || /^对/.test(q))
+        return {error:'请重新指定标志的页码、页角和品牌。'}
     }
     if (!/logo|标志|徽标|商标|标识|图标/.test(q)) return null
     if (!deletion && !/删|移除|去掉|隐藏|拿掉|抹掉|去除|\b(?:remove|hide|delete)\b/.test(q)) return null
     const refused = {error:'请单独指定一页的一个标志，例如“去掉第一页左上角的 Meta logo”。'}
     if (noImage(q) || /不|别|取消|保留|所有|每页|全文|替换|改成|文件|什么|怎么|能否|[?？吗]|(?:\.pdf|\.tex|\.cls|\.sty)\b|\b(?:don['’]?t|not|never|keep|all|every|instead|replace|how)\b/.test(q) ||
-        /[上下哪那另]一?页|最后一页|和|以及|还有|然后|确认|回退|\b(?:and|next|previous|last)\b/.test(q))
+        /[上下哪那另]一?页|最后一页|和|以及|还有|然后|确认|回退|标题|摘要|修改|改写|插入|编译|\b(?:and|next|previous|last)\b/.test(q))
       return refused
-    if (resolveMark && q.length <= 120) {
-      const command = q.trim().replace(/[。.!！]+$/,'').replace(/\s+/g,'')
-        .replace(/^(?:请|麻烦)?(?:帮我)?把?/,'')
-      const mark = command.replace(/^(?:删[掉除]?|去掉|隐藏|移除)|(?:删[掉除]?|去掉|隐藏|移除)$/,'')
-      if ((deletion || mark !== command) &&
-          /^(?:(?:刚才|刚刚)的?)?(?:这个|那个)(?:标志|logo|徽标|商标|标识|图标)$/.test(mark))
-        return resolveMark() || {error:'上个标志的位置或品牌未能核实，请再指定页码和页角。'}
-    }
     // Only treat a phonetic spelling as a brand when it qualifies a mark.
     // It remains a constraint on visual evidence, never evidence by itself.
     const text = q.replace(/首页|封面页?/g,'第一页').replace(/这一页/g,'这页')
@@ -271,6 +297,12 @@
     if (words.length > 2 || words.length === 2 && words[0].endsWith('logo')) return refused
     if (words.length) words[words.length-1] = words[words.length-1].replace(/(.)logo$/,'$1')
     const brand = words.join('')
+    if (corners.length && !brand && !Object.keys(address).length) {
+      // Unknown brands or other Chinese modifiers cannot silently become
+      // a request to remove whichever mark occupies this corner.
+      const remainder = other.replace(/请|麻烦|帮我|给我|把|将|删除|删[掉了]?|去掉|移除|隐藏|拿掉|抹掉|去除|标志|徽标|商标|标识|图标|这个|那个|角|的|上方|方|本页|这页|当前页|直接|一下|先|再|给|在|上/g,'')
+      if (/[\u3400-\u9fff]/.test(remainder)) return refused
+    }
     if (!corners.length) {
       // A page-wide search requires an explicit brand. Never silently widen
       // a spatial, figure-relative or multiple-object command to a whole page.
@@ -282,6 +314,19 @@
       return {page,brand}
     }
     return {page,...address,region:corners[0][0],brand}
+  }
+  // Only decide whether to ask a follow-up. Punctuation and garbled
+  // verbs cannot grant an edit or change a previously verified address.
+  function unclearLogo(text,page,region,brand) {
+    if (typeof text !== 'string' || text.length > 100 || !page || !region || !brand) return false
+    const phrase = normalized(text.replace(/[\u3400-\u9fff]/g,c=>glyphs[c] || c))
+      .replace(/[,、。.!\s]/g,'')
+    if (/不|别|取消|保留|[?吗]|确认|放弃|什么|哪|怎么|颜色|大小|解释|修改|换成|回退/.test(phrase)) return false
+    const match = /^(.+[左右][上下]角.{0,30}(?:标志|徽标|标识|图标|logo))[\u3400-\u9fff]{1,4}$/.exec(phrase)
+    if (!match) return false
+    const address = logo(match[1],true)
+    return !!(address && address.page === page && address.region === region && address.brand === brand &&
+      !address.figure && !address.ordinal && !address.pageFigure)
   }
   function normalized(raw) {
     return raw.normalize('NFKC').trim().toLowerCase()
@@ -693,7 +738,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate,logo,logoParts,logoTerms,navigation,resolveQuestion,pageViewRequested,inspectPage,editRequest}
+  const lib = {route,allows,visual,heard,coordinate,logo,unclearLogo,logoParts,logoTerms,navigation,resolveQuestion,pageViewRequested,inspectPage,editRequest}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

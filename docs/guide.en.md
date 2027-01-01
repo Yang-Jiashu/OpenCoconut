@@ -493,7 +493,9 @@ Wait for a successful build and start a MiniCPM-o call in automatic mode. Say �
 
 Check the thumbnail, file and line before saying “确认” separately to apply and compile, or “放弃” to discard. Say “回退” while still in the file to undo. The edit uses `\phantom{…}` to preserve the space and keeps the original asset.
 
-If you specify a corner, the automatic call also sends a close-up of that region to the voice model for verification. Charges may apply. The template source stays local. When the corner is inside a figure, the difference must lie within that corner of the figure. A boundary estimated from a caption is insufficient.
+You can also ask “第一页左上角是什么标志？” The editor crops the top left 55% of the PDF page along each axis for the voice model. If the observation and visible letters identify a single brand, follow up within 30 seconds with “删掉” or “删掉那个标志之后重新编译”. Speaking during the trial no longer cancels it. Early approvals are ignored. Wait for the thumbnail before confirming.
+
+For a corner edit, all changed pixels must fit inside the requested quarter of the page. When a single clearly named logo matches the request, the candidate goes straight to local review. For 30 seconds in the same call, the editor can reuse the verified position for the same named mark and corner if the project files and PDF are unchanged. Each proposal still needs a new confirmation. Other candidates may require sending a close-up to the voice model under the current call permissions. Charges may apply. The template source stays local. For a corner inside a figure, the difference must lie within that corner of the figure. A boundary estimated from a caption is insufficient.
 
 If you omit the page, the assistant uses the visible page. On page one of the Llama 3 report, “删掉左下角的麦塔标志” points to the wrong corner. If the only match is at the top left, the assistant reports the mismatch and withholds the crop and edit. Within 30 seconds on the same page and revision, say “对，删掉左上角那个” to correct the corner. Check the proposal before confirming. Repeat the full request if the page or revision changed.
 

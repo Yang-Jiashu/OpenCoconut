@@ -82,6 +82,23 @@ def _short_clip(pcm):
     return True
 
 
+def _trim_padding(pcm):
+    """Keep 300 ms around speech, including pauses and quiet consonants."""
+    samples = memoryview(pcm).cast('h')
+    step = _RATE // 100
+    margin = 30 * step
+    first = last = None
+    for i in range(0, len(samples), step):
+        block = samples[i:i + step]
+        if sum(x*x for x in block) > 160**2 * len(block):
+            if first is None:
+                first = i
+            last = i + len(block)
+    if first is None:
+        return pcm
+    return pcm[2 * max(0, first - margin):2 * (last + margin)]
+
+
 def _vocabulary(data, pcm):
     """Only short single-word brand spellings. Never take a free-form prompt."""
     prompt = '简体中文。论文编辑，润色摘要，修改标题，公式里的平方和立方。PDF，页码，页面，截图，图标。'
@@ -91,6 +108,10 @@ def _vocabulary(data, pcm):
     if any(not isinstance(s, str) or not re.fullmatch('[A-Za-z][A-Za-z0-9]{1,19}', s)
            for s in words):
         return prompt
+    # Balance opposing operations after a Chinese question about a
+    # verified mark. Never prompt an approval, address or free-form text.
+    if data.get('markContext') is True:
+        return '简体中文。页面，页角，' + '、'.join(words) + ' 标志。显示、隐藏、保留、删除、编译。'
     # The short-command vocabulary avoids priming long sentences on
     # clips with very little speech. Keep product names next to their nouns.
     if _short_clip(pcm):
@@ -114,9 +135,14 @@ def transcribe(data):
         cli, model = runtime
         # A non-"-" output basename keeps the CLI's console callback enabled
         # with stdin input. No file output formats are selected.
-        args = [str(cli), '-m', str(model), '-l', 'auto', '-np', '-nt', '-sns',
-                '--prompt', _vocabulary(data, pcm),
-                '-of', 'unused', '-f', '-']
+        language = 'zh' if data.get('markContext') is True else 'auto'
+        if language == 'zh':
+            pcm = _trim_padding(pcm)
+        args = [str(cli), '-m', str(model), '-l', language, '-np', '-nt', '-sns']
+        if language == 'zh':
+            # Avoid repeatedly guessing a short command at higher temperatures.
+            args.append('-nf')
+        args.extend(['--prompt', _vocabulary(data, pcm), '-of', 'unused', '-f', '-'])
         env = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR') if k in os.environ}
         result = subprocess.run(args, cwd=cli.parent, env=env, input=_wav(pcm),
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

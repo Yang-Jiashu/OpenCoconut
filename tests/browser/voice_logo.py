@@ -45,9 +45,18 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
             e.content.includes('看图任务 request='))
           const original = api
           window.logoTrials = 0
-          window.api = (op,...rest) => {
-            if (op === 'voiceLogoTrial') window.logoTrials++
-            return original(op,...rest)
+          window.api = async (op,...rest) => {
+            if (op === 'voiceTranscribe') return {text:''}
+            if (op !== 'voiceLogoTrial') return original(op,...rest)
+            window.logoTrials++
+            const result = await original(op,...rest)
+            // Hold the response of a real trial. Speech during comparison
+            // must never apply the unreviewed change or cancel the trial.
+            if (window.holdTrial) {
+              window.holdTrial = false
+              await new Promise(resolve => { window.releaseTrial = resolve })
+            }
+            return result
           }
         }""")
 
@@ -56,8 +65,7 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
     assert not page.is_visible('#voiceInspect') and not page.is_checked('#voiceParagraphs')
     query = '第一页左上角的 '+brand+' logo'
 
-    def request():
-        count = page.evaluate('shots().length')
+    def request(count):
         page.wait_for_function("n=>shots().length>n || $('voiceWork').classList.contains('failed')",
                                arg=count, timeout=60000)
         assert page.evaluate("shots().length") > count, page.inner_text('#voiceWork')
@@ -74,15 +82,24 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
                     evidence='能看到 '+what+' 字样')
 
     def proposed():
-        page.wait_for_function("!$('voiceLogoCard').hidden || $('voiceWork').classList.contains('failed')")
+        page.wait_for_function("!$('voiceLogoCard').hidden || $('voiceWork').classList.contains('failed')",
+                               timeout=60000)
         assert page.is_visible('#voiceLogoCard'), page.inner_text('#voiceWork')
         assert page.evaluate('file') == cls and page.evaluate('cm.getValue()===old')
         assert page.is_visible('#voicePrompt') and page.is_hidden('#voiceReplacement')
         assert 'error' in tool('read_selection')
         assert not page.evaluate("JSON.stringify(mockMini.events).includes('includegraphics')")
         assert not page.evaluate("JSON.stringify(mockMini.events).includes('Private template text')")
-        assert not page.evaluate("name=>shots().at(-1).content.toLowerCase().includes(name)",arg=brand.lower())
+        assert not page.evaluate("name=>shots().at(-1)?.content.toLowerCase().includes(name)",arg=brand.lower())
         return tool('get_status')['proposal_id']
+
+    def ask_corner(answer):
+        count = page.evaluate('shots().length')
+        command('explain_paper', target='第一页左上角', question='第一页左上角是什么标志？')
+        page.wait_for_function('n=>shots().length===n+1',arg=count)
+        token = page.evaluate("shots().at(-1).content.match(/request=([0-9a-f]+)/)[1]")
+        observe(token,answer)
+        page.wait_for_function("() => !$('voiceAnswer').hidden")
 
     if pages == 2:
         # The header mark matches the outer page corner but is too small
@@ -94,33 +111,32 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
         assert command('propose_delete',query='第 1 页右下角的标志')['logoStarted']
         page.wait_for_function("$('voiceWork').classList.contains('failed')",timeout=60000)
         assert page.evaluate("!shots().length && $('voiceProposal').hidden")
-        assert command('paper_task',target=query,instruction='去掉')['logoStarted']
-        token = request()
+        # An asset name inconsistent with the requested brand cannot
+        # take the local shortcut. A conflicting vision answer must fail.
+        other = '第一页左上角的 Other logo'
+        shots = page.evaluate('shots().length')
+        assert command('paper_task',target=other,instruction='去掉')['logoStarted']
+        token = request(shots)
         assert 'error' in observe('old-ticket',brand)
-        observe(token,'Other')
+        observe(token,brand)
         page.wait_for_function("$('voiceWork').classList.contains('failed')")
         assert page.is_hidden('#voiceProposal')
-        assert command('propose_delete',query=query)['logoStarted']
-        token = request()
+        shots = page.evaluate('shots().length')
+        assert command('propose_delete',query=other)['logoStarted']
+        token = request(shots)
         page.click('#voiceLogoCancel')
         assert 'error' in observe(token,brand)
         assert page.is_hidden('#voiceProposal')
+        shots = page.evaluate('shots().length')
         assert command('propose_delete',query=query)['logoStarted']
-        observe(request(),brand)
         ticket = proposed()
+        assert page.evaluate('shots().length') == shots
+        assert '候选' in page.inner_text('#voiceLogoSource')
         (paper/'outside.txt').write_text('external edit')
         assert 'error' in tool('review_edit',proposal_id=ticket,phrase='确认')
         speech(page)
         assert 'error' in tool('review_edit',proposal_id=ticket,phrase='确认')
         assert (paper/cls).read_bytes()==original and page.is_hidden('#voiceProposal')
-
-        def ask_corner(answer):
-            count = page.evaluate('shots().length')
-            command('explain_paper', target='第一页左上角', question='第一页左上角是什么标志？')
-            page.wait_for_function('n=>shots().length===n+1',arg=count)
-            token = page.evaluate("shots().at(-1).content.match(/request=([0-9a-f]+)/)[1]")
-            observe(token,answer)
-            page.wait_for_function("() => !$('voiceAnswer').hidden")
 
         # An ambiguous answer or an intervening turn cannot authorize a trial.
         ask_corner('Acme 和 Other 两个')
@@ -130,12 +146,6 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
         speech(page)
         speech(page)
         assert 'error' in tool('propose_delete',query='那个标志')
-        # A valid reference still needs fresh, independent visual evidence.
-        ask_corner(brand)
-        assert command('propose_delete',query='那个标志')['logoStarted']
-        observe(request(),'Other')
-        page.wait_for_function("$('voiceWork').classList.contains('failed')")
-        assert (paper/cls).read_bytes()==original and page.is_hidden('#voiceProposal')
 
     # A unique named asset in the wrong corner triggers a local clarification.
     # Do not send an unexpected region or manufacture an approval ticket.
@@ -149,12 +159,40 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
     assert not tool('get_status').get('proposal_id')
     assert (paper/cls).read_bytes() == original
     assert command('propose_delete',query='对，删掉左上角那个')['logoStarted']
-    observe(request(),brand)
+    observe(request(shots),brand)
     ticket = proposed()
     assert page.evaluate('logoTrials') == trials + 1
     assert page.evaluate("""mockMini.frames().filter(e=>e.input.video_frames[0]!==
         mockMini.frames()[0].input.video_frames[0]).length===shots().length""")
     assert (paper/cls).read_bytes()==original
+    command('review_edit', proposal_id=ticket, phrase='放弃')
+    assert page.is_hidden('#voiceProposal') and (paper/cls).read_bytes() == original
+
+    # Reproduce the handoff from a corner question to a spoken deletion.
+    # The same unique asset and matching pixel difference suffice for a
+    # *candidate*. No second model image or pre-approval is required.
+    ask_corner(brand)
+    shots, trials = page.evaluate('[shots().length,logoTrials]')
+    page.evaluate('window.holdTrial = true')
+    assert command('propose_delete',query='删掉那个标志之后重新编译')['logoStarted']
+    page.wait_for_function("typeof window.releaseTrial === 'function'",timeout=60000)
+    assert 'error' in tool('compile')
+    speech(page)
+    early = tool('review_edit',proposal_id=ticket,phrase='确认')
+    assert '候选' in early.get('error',''), early
+    assert not tool('get_status').get('proposal_id')
+    assert page.is_visible('#voiceLogoCancel') and page.is_hidden('#voiceProposal')
+    assert (paper/cls).read_bytes() == original
+    # A new utterance before the card appeared cannot be used retroactively.
+    speech(page)
+    page.evaluate("window.releaseTrial(); delete window.releaseTrial")
+    ticket = proposed()
+    assert page.evaluate('[shots().length,logoTrials]') == [shots,trials+1]
+    assert '候选' in page.inner_text('#voiceLogoSource')
+    assert 'error' in tool('compile_and_show',page=1)
+    assert 'error' in tool('review_edit',proposal_id=ticket,phrase='确认')
+    assert page.is_visible('#voiceLogoCard') and (paper/cls).read_bytes() == original
+
     def corner():
         return page.evaluate("""async () => {
             const pdf=await preview.doc.getPage(1), view=pdf.getViewport({scale:2})
@@ -179,7 +217,7 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
     assert corner() == visible
     page.click('#voiceStop')
     assert not page.is_checked('#voiceAutoContext') and not errors, errors
-    print('Single-crop logo review, confirmation, PDF refresh and exact undo passed',pages)
+    print('Corner handoff, early speech, independent confirmation, PDF refresh and exact undo passed',pages)
 
 
 def guarded(page, url, paper):
@@ -190,7 +228,7 @@ def guarded(page, url, paper):
     def enable(p):
         p.evaluate("""() => {
             const original = api
-            window.phrases = ['第一页左上角是什么标志？','去掉那个标志','确认']
+            window.phrases = ['第一页左上角是什么？','删掉，然后重新编译','确认']
             window.api=(op,...args)=>{
                 if (op==='voiceTranscribe') return Promise.resolve({text:phrases.shift()})
                 if (op==='voiceAsrStatus') return Promise.resolve({available:true})
@@ -206,18 +244,15 @@ def guarded(page, url, paper):
 
     tool, _ = start(page,url,configure_writer=enable)
     page.wait_for_function('!busy && compiled===revision && preview.numPages===2',timeout=60000)
-    previous = None
-    for n in [1,2]:
-        speech(page)
-        page.wait_for_function('n=>logoPrompts().length===n',arg=n,timeout=50000)
-        token = page.evaluate("logoPrompts().at(-1).content.match(/request=([0-9a-f]+)/)[1]")
-        assert token != previous
-        previous = token
-        tool('report_visual', request=token, certain=True, observation='Acme 标志', evidence='Acme 蓝色字样')
-        if n == 1:
-            page.wait_for_function("() => $('voiceAnswer').textContent.includes('Acme')")
-            assert page.is_hidden('#voiceProposal')
-    page.locator('#voiceLogoCard').wait_for()
+    speech(page)
+    page.wait_for_function('logoPrompts().length===1',timeout=50000)
+    token = page.evaluate("logoPrompts().at(-1).content.match(/request=([0-9a-f]+)/)[1]")
+    tool('report_visual', request=token, certain=True, observation='Acme 标志', evidence='Acme 蓝色字样')
+    page.wait_for_function("() => $('voiceAnswer').textContent.includes('Acme')")
+    assert page.is_hidden('#voiceProposal')
+    speech(page)
+    page.locator('#voiceLogoCard').wait_for(timeout=60000)
+    assert page.evaluate('logoPrompts().length') == 1
     assert (paper/'demo.cls').read_bytes() == before
     speech(page)
     reply = tool('review_edit',proposal_id=1,phrase='确认')

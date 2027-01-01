@@ -93,13 +93,25 @@
       last = {doc:preview.doc,owner:project,version:revision,edition:pages.dataset.documentId,
         viewer:page,target:{page,navigated:true}}
     }
-    function takeLogo(typed) {
-      const mark = last?.mark
-      if (!mark) return
+    function hasLogo(typed = false, split = false) {
+      const mark = last?.mark, steps = split ? 2 : 1
+      return !!(mark && live() && context() && last.viewer && last.viewer === last.location.page &&
+        session.lastAudioId === mark.turn + (typed ? 0 : steps) && turnId() <= mark.sequence+steps &&
+        performance.now()-mark.at <= 30000)
+    }
+    // A recognizer may return the exact address followed by an unclear
+    // verb. Keep one retry on the original evidence and original expiry.
+    // This does not infer an action, issue a ticket or extend the TTL.
+    function retryLogo(text,split) {
+      if (!hasLogo(false,split) || last.mark.retried ||
+          !window.VoiceIntent.unclearLogo(text,last.location.page,last.location.region,last.mark.brand)) return
+      Object.assign(last.mark,{turn:session.lastAudioId,sequence:turnId(),retried:true})
+      return true
+    }
+    function takeLogo(typed,split) {
+      if (!hasLogo(typed,split)) return
+      const mark = last.mark
       delete last.mark
-      if (!live() || !context() || !last.viewer || last.viewer !== last.location.page ||
-          session.lastAudioId !== mark.turn + (typed ? 0 : 1) || turnId() > mark.sequence+1 ||
-          performance.now()-mark.at > 30000) return
       return {page:last.location.page,region:last.location.region,brand:mark.brand}
     }
     function clear(moved = false) {
@@ -552,9 +564,11 @@
           if (automatic && last?.location === location && location.scope === 'page' &&
               /^(?:top|bottom)-(?:left|right)$/.test(location.region)) {
             const brand = window.VoiceLogo.referenceBrand(intent.question,result)
-            if (brand) last.mark = {brand,turn:item.turn,sequence:turnId(),at:performance.now()}
+            if (brand) last.mark = {brand,chinese:/[\u3400-\u9fff]/.test(intent.question),turn:item.turn,sequence:turnId(),at:performance.now()}
           }
           details.textContent = '模型指出的依据 · '+result.evidence+'\n'+details.textContent
+          if (last?.mark && last.location === location)
+            details.textContent += '\n已定位这个标志。要移除时可直接说“删掉”，看到候选图后再说“确认”。'
           describe(result.observation,mode === 'voice' ? '语音模型看图 · 请核对' : 'AI 看图 · 已二次复核')
         }
         if (autoSend) void ask()
@@ -569,7 +583,7 @@
         if (active()) report('未能核对该处源码或 PDF，请检查位置或重新编译。','未完成定位')
       }
     }
-    return {run,receive,context,clear,onPage,pendingPage,takeLogo,forget:() => { last = null },
+    return {run,receive,context,clear,onPage,pendingPage,hasLogo,takeLogo,retryLogo,chineseMark:()=>!!last?.mark?.chinese,forget:() => { last = null },
       deselect() { if (job?.selection || last?.target.selection) reading.clear(true) },
       close() { clear(true); changed.disconnect(); pages.removeEventListener('scroll',navigated) }}
   }

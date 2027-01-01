@@ -1,7 +1,7 @@
 'use strict'
 // The local scanner and the edition comparison select a source span to
-// hide. An explicit brand without a corner gets a local candidate for the
-// user's review. Corner requests still require a fresh visual observation.
+// hide. A uniquely named page mark with a proven crop can go straight to
+// review. An uncertain source or a figure still needs a visual observation.
 ;(() => {
   const corners = {
     'top-left':['左上角',[0,0,.5,.5]], 'top-right':['右上角',[.5,0,1,.5]],
@@ -10,9 +10,18 @@
   const stale = '项目或 PDF 已变化，请重新编译后再指定标志。'
   const words = s => s.normalize('NFKC').toLowerCase().match(/[a-z0-9]+/g) || []
   const corrections = new WeakMap()
+  const verifiedCorners = new WeakMap()
   const contains = ([l,t,r,b], [x,y,right,bottom]) => x>=l && y>=t && right<=r && bottom<=b
   const cornerOf = bounds => Object.entries(corners).find(([,entry])=>contains(entry[1],bounds))
   const matchesAsset = (hit,brand) => words(hit.asset.split('/').pop().replace(/\.[^.]+$/,'')).includes(brand)
+  function namedCorner(index,hit,request) {
+    if (request.correction || index.candidates.length !== 1) return false
+    // The general scanner also finds weak hints like "logotype-chart".
+    // Use the fast path only for a stand-alone name such as acme-logo.pdf.
+    const name = hit.asset.split('/').pop().normalize('NFKC').toLowerCase()
+    const pair = /^(?:([a-z][a-z0-9]{1,29})[-_ ](?:logo|wordmark|emblem)|(?:logo|wordmark|emblem)[-_ ]([a-z][a-z0-9]{1,29}))\.(?:pdf|png|jpe?g)$/.exec(name)
+    return !!pair && (!request.brand || request.brand === (pair[1] || pair[2]))
+  }
   // These status messages can be spoken by the session. Keep filenames,
   // user-provided strings and model output out of the message.
   function clarify(job,text) {
@@ -29,6 +38,8 @@
       '没有找到唯一可编辑的标志。当前支持项目模板或正文用 includegraphics 引入的独立 Logo 文件。')
     return hits[0]
   }
+  const wordmarkTokens = text => words(text.normalize('NFKC').replace(/\b[a-z0-9](?:\s+[a-z0-9]\b)+/gi,
+    group => group.replace(/\s+/g,'')))
   function recognized(value,brand) {
     if (!window.VoiceVisual.valid(value)) return false
     const text = value.observation+' '+value.evidence
@@ -37,18 +48,26 @@
     // Require visible letters. Do not accept a substring such as "metadata".
     // The model may transcribe the entire wordmark letter by letter.
     // Join a *complete* spelled word, so "M E T A D A T A" still fails.
-    const tokens = words(value.evidence.normalize('NFKC').replace(/\b[a-z0-9](?:\s+[a-z0-9]\b)+/gi,
-      group => group.replace(/\s+/g,'')))
+    const tokens = wordmarkTokens(value.evidence)
     return tokens.includes(brand) || tokens.some((w,i)=>w+tokens[i+1] === brand)
   }
   // A follow-up may only narrow the next independent check. Keep a single
   // visible brand token, never a model-provided coordinate or instruction.
   function referenceBrand(question,value) {
-    if (!/标志|图标|标识|徽标|商标|logo/i.test(question) || !recognized(value,'')) return
+    if (!recognized(value,'')) return
     const evidence = value.evidence, answer = value.observation
-    if (/多个|两[个处种]|几个|分别|以及|或是|\b(?:multiple|several|two|both)\b/i.test(question+answer+evidence)) return
-    const visible = words(evidence)
-    const names = new Set(words(answer).filter(w => /^[a-z][a-z0-9]{1,29}$/.test(w) &&
+    const mark = /标志|图标|标识|徽标|商标|logo|emblem|wordmark/i
+    if (/颜色|配色|色号|色彩|大小|尺寸|\b(?:colou?rs?|size)\b/i.test(question)) return
+    if (!mark.test(question)) {
+      // A bare "what is in the top left?" must elicit an explicit mark,
+      // not a color, shape, caption or another property of the page.
+      const q = question.normalize('NFKC').replace(/\s+/g,'')
+      if (!mark.test(answer) || !/[左右][上下]角(?:上|里|处)?(?:的|那里|那个|这里)?(?:是|有|能看到|看到了|看到)(?:个|一个)?(?:什么|啥)(?:东西)?[呢呀啊]?[?。!]*$/.test(q)) return
+    }
+    if (/多个|两[个处种]|几个|分别|以及|或是|\b(?:multiple|several|two|both)\b/i.test(question+answer+evidence) ||
+        /[a-z0-9]\s*(?:和|或|与|、)\s*[a-z0-9]/i.test(answer+' '+evidence)) return
+    const visible = wordmarkTokens(evidence)
+    const names = new Set(wordmarkTokens(answer).filter(w => /^[a-z][a-z0-9]{1,29}$/.test(w) &&
       !/^(?:the|is|logo|icon|emblem|wordmark|pdf|blue|black|white|red|green)$/.test(w) && visible.includes(w)))
     if (names.size === 1) return [...names][0]
   }
@@ -114,6 +133,12 @@
         (!request.correction || request.correction === previous) &&
         performance.now() < previous.expires && contains(box,previous.box)) return previous.box
     if (request.correction) throw Error(stale)
+    // A repeated request on the identical edition need not typeset the
+    // whole document again. This stores only coordinates. Never reuse an
+    // image, model verdict or approval, or widen a corner to another scope.
+    const reuse = key && request.region && verifiedCorners.get(job.session)
+    if (reuse && reuse.key === key && reuse.page === page && reuse.region === request.region &&
+        performance.now() < reuse.expires && contains(box,reuse.box)) return reuse.box
     const text = original.slice(0,hit.start)+hit.replacement+original.slice(hit.end)
     step('正在副本中隐藏标志并试编译…\n'+hit.path+' · 第 '+hit.line+' 行')
     job.trial = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
@@ -131,7 +156,11 @@
       box:named ? [0,0,1,1] : box,signal})
     check()
     if (!proof?.ok) clarify(job,proof?.error || '无法核对标志位置，未发送图片。')
-    if (proof.page === page && contains(box,proof.box)) return proof.box
+    if (proof.page === page && contains(box,proof.box)) {
+      if (key && request.region) verifiedCorners.set(job.session,
+        {key,page,region:request.region,box:proof.box,expires:performance.now()+30000})
+      return proof.box
+    }
     const match = named && cornerOf(proof.box)
     if (named && !match && proof.page !== page)
       clarify(job,where+'没有匹配到标志。可编辑的候选在第 '+proof.page+' 页，请核对页码后重说。')
@@ -153,13 +182,13 @@
     if (!Number.isInteger(page) || page<1 || page > item.doc.numPages) throw Error('请指定有效的 PDF 页码。')
     const target = {...request,page,ask:'visual'}
     const scope = window.DocumentAddress.plan(target).scope
-    const inFigure = scope === 'figure', localCandidate = request.region == null
+    const inFigure = scope === 'figure', pageOnly = request.region == null
     // Only a uniquely named page asset may omit the corner. The whole page
     // is a local search constraint, never the frame sent to the model.
-    if (localCandidate ? scope !== 'page' || !/^[a-z][a-z0-9]{1,29}$/.test(request.brand || '') :
+    if (pageOnly ? scope !== 'page' || !/^[a-z][a-z0-9]{1,29}$/.test(request.brand || '') :
         !Object.hasOwn(corners,request.region))
       clarify(job,'请指定标志的品牌或所在页角。')
-    const [label,quadrant] = localCandidate ? ['', [0,0,1,1]] : corners[request.region]
+    const [label,quadrant] = pageOnly ? ['', [0,0,1,1]] : corners[request.region]
     const check = () => {
       if (!live() || !fresh(item) || signal.aborted) throw Error(stale)
       if (!request.page && preview.proofPage() !== page) throw Error('预览页已变化，请重新指定页码和页角。')
@@ -184,14 +213,17 @@
     const index = await api('voiceLogoCandidates',{},null,signal)
     check()
     item.stamp = index.stamp
-    const hit = choose(job,index,request.brand,localCandidate)
+    const hit = choose(job,index,request.brand,pageOnly)
     if (!project.files.includes(hit.path)) throw Error(stale)
     const original = (await api('read',{file:hit.path},null,signal)).replace(/\r\n?/g,'\n')
     check()
     if (original.slice(hit.start,hit.end) !== hit.original) throw Error(stale)
     const bounds = await checkPosition(job,item,hit,original,request,page,box,where,inFigure,check,step)
     check()
-    if (localCandidate) where += cornerOf(bounds)?.[1][0] || ''
+    if (pageOnly) where += cornerOf(bounds)?.[1][0] || ''
+    // checkPosition has proven exactly one change on this page inside
+    // the requested quadrant. Only a user can approve the visible crop.
+    const localCandidate = pageOnly || scope === 'page' && namedCorner(index,hit,request)
     // A few pixels of padding give the recognizer context, without sending
     // a whole quadrant, editor text, other pages or the desktop.
     const region = {page,box:bounds.map((x,i) => i<2 ? Math.max(box[i],x-.006) : Math.min(box[i],x+.006))}
@@ -200,7 +232,7 @@
     if (!url) clarify(job,'标志已定位，无法生成局部图，请重试。')
     // A filename is a search hint, not a claim about what the mark says.
     // Show the actual visible difference before the independent review turn.
-    let observation = '素材名称匹配 · 请核对候选标志'
+    let observation = (request.brand ? '素材名称匹配' : '页角位置匹配')+' · 请核对候选标志'
     if (!localCandidate) {
       if (!await unchanged(item,signal)) throw Error(stale)
       check()

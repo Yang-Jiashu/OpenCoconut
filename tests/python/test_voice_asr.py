@@ -91,6 +91,26 @@ class VoiceAsrTests(unittest.TestCase):
         for seconds in (1, 4):
             self.assertIn('Demo 标志', prompt(['Demo'], seconds))
 
+    def test_chinese_mark_followup_keeps_internal_pauses_without_prompting_consent(self):
+        padding = bytes(32000)
+        voice = b'\x34\x12' * 16000
+        pcm = padding + voice + padding + voice + padding
+        _request(pcm, logoTerms=['Demo'], markContext=True)
+        args = self.run.call_args.args[0]
+        self.assertEqual(args[args.index('-l')+1], 'zh')
+        prompt = args[args.index('--prompt')+1]
+        self.assertIn('Demo', prompt)
+        self.assertIn('-nf', args)
+        self.assertIn('保留', prompt)
+        self.assertNotRegex(prompt, '确认|删掉|去掉|放弃|同意|执行')
+        with wave.open(io.BytesIO(self.run.call_args.kwargs['input']), 'rb') as clip:
+            self.assertEqual(clip.readframes(clip.getnframes()), bytes(9600)+voice+padding+voice+bytes(9600))
+        _request(pcm, logoTerms=['Demo'], markContext='yes')
+        args = self.run.call_args.args[0]
+        self.assertEqual(args[args.index('-l')+1], 'auto')
+        self.assertEqual(self.run.call_args.kwargs['input'], voice_asr._wav(pcm))
+        self.assertEqual(voice_asr._trim_padding(padding), padding)
+
     def test_explicit_absolute_paths_override_defaults(self):
         other = self.root / 'local model.bin'
         self.model.rename(other)

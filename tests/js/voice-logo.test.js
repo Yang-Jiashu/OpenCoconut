@@ -13,6 +13,8 @@ function editor() {
   const state = {page:1,trials:0,frames:0,now:0,edition:'42',evidence:'Meta'}
   const window = {
     DocumentAddress:require('../../frontend/js/document-address'),
+    VoicePDF:{resolve:async()=>({page:1,figure:1,basis:'graphic',
+      box:[.06,.06,.29,.29],objectBox:[.06,.06,.48,.48]})},
     VoiceVisual:{
       valid:v=>v?.certain,
       raster:async(_,crop)=>{ state.crop=crop; state.duringRender?.(); return 'crop' },
@@ -52,7 +54,8 @@ function editor() {
     if (!target || target.error) throw Error('missing correction')
     return window.VoiceLogo.prepare(job,target,()=>true,()=>{})
   }
-  return {request,index,state,session,card,show:window.VoiceLogo.show,clarification:()=>job.clarification}
+  return {request,index,state,session,card,show:window.VoiceLogo.show,
+    referenceBrand:window.VoiceLogo.referenceBrand,clarification:()=>job.clarification}
 }
 
 const wrong = '删掉左下角的麦塔标志'
@@ -98,8 +101,64 @@ test('a mark on another page requires an explicit corrected page or navigation',
   assert.equal(e.state.frames,0)
   const proposal = await e.request('删掉第一页左上角的 Meta 标志')
   assert.equal(proposal.region.page,1)
-  assert.equal(e.state.frames,1)
+  assert.equal(proposal.localCandidate,true)
+  assert.equal(e.state.frames,0)
   assert.equal(e.state.trials,1)
+})
+
+test('an open corner question remembers one explicit, visibly supported wordmark',async()=>{
+  const e=editor(), question='第一页左上角是什么？'
+  const answer={certain:true,observation:'左上角是 Meta 的标志',evidence:'蓝色符号旁写着 Meta'}
+  const brand=e.referenceBrand(question,answer)
+  assert.equal(brand,'meta')
+  assert.equal(e.referenceBrand('左上角有什么？',{...answer,evidence:'蓝色标志旁的字母 M E T A'}),'meta')
+  for (const q of ['第一页左上角是什么颜色？','左上角的标志是什么颜色？','左上角的背景是什么？','第一页有什么？','右边的字是什么？'])
+    assert.equal(e.referenceBrand(q,answer),undefined,q)
+  for (const change of [{certain:false},{evidence:'Metadata'},{evidence:'蓝色符号'},
+      {observation:'左上角是 Meta 字样'},{observation:'可能是 Meta 的标志'},
+      {observation:'Meta 和 Acme 两个标志'},{observation:'Meta 和 Acme 的标志'},{observation:'Acme 的标志'}])
+    assert.equal(e.referenceBrand(question,{...answer,...change}),undefined)
+  const proposal=await e.request({brand,page:1,region:'top-left'})
+  assert.equal(proposal.localCandidate,true)
+  assert.equal(e.state.trials,1)
+  assert.equal(e.state.frames,0)
+  assert.equal(e.card.voiceLogoCard.hidden,true)
+})
+
+test('an exact brand or a corner-only request can review a single named page logo locally',async()=>{
+  for (const query of ['删除第一页左上角的 Meta 标志','删除左上角的标志','去掉第一页左上角的 logo']) {
+    const e=editor()
+    e.session.pageBudget=()=>assert.fail('the local candidate must not wait for the vision model')
+    const proposal=await e.request(query)
+    assert.equal(proposal.localCandidate,true)
+    assert.equal(proposal.where,'第 1 页左上角')
+    assert.equal(e.state.trials,1)
+    assert.equal(e.state.frames,0)
+    assert.equal(e.state.crop.page,1)
+    assert.deepEqual(Array.from(e.state.crop.box,v=>Math.round(v*1000)),[94,114,186,146])
+    assert.equal(e.card.voiceLogoCard.hidden,true)
+    e.show(proposal)
+    assert.match(e.card.voiceLogoSource.textContent,/候选标志/)
+    assert.equal(e.card.voiceLogoImage.src,'crop')
+  }
+})
+
+test('a corner cannot accept a misplaced, ambiguous, stale or unrelated image',async()=>{
+  for (const change of [
+    e=>e.state.difference={ok:true,page:1,box:[.45,.1,.55,.12]},
+    e=>e.state.difference={ok:true,page:2,box:[.1,.12,.18,.14]},
+    e=>e.state.difference={error:'试编译还改变了其他内容'},
+    e=>e.index.candidates.push({...e.index.candidates[0],asset:'assets/other-logo.pdf'}),
+    e=>e.index.partial=true,
+    e=>e.state.duringRender=()=>e.index.stamp='changed',
+    e=>e.state.duringRender=()=>e.state.page=3
+  ]) {
+    const e=editor()
+    change(e)
+    await assert.rejects(e.request('删除左上角的标志'),/页角|试编译|多个|完整核对|变化/)
+    assert.equal(e.state.frames,0)
+    assert.equal(e.card.voiceLogoCard.hidden,true)
+  }
 })
 
 test('a named page-only request presents the actual crop locally and never needs a model frame',async()=>{
@@ -160,14 +219,31 @@ test('unnamed, ambiguous and unrecognized page marks never start a blind page tr
   assert.equal(e.state.frames,0)
 })
 
-test('a corner still needs a fresh visual result and accepts a fully spelled wordmark',async()=>{
+test('a figure, a non-unique source or an uncertain name still requires visual evidence',async()=>{
+  for (const change of [
+    (e,target)=>target.figure=1,
+    e=>e.index.candidates.push({...e.index.candidates[0],asset:'assets/other-logo.pdf'}),
+    e=>e.index.candidates[0].asset='assets/metadata-logo.pdf',
+    e=>e.index.candidates[0].asset='assets/wordmark.png'
+  ]) {
+    const e=editor(), target={page:1,region:'top-left',brand:'meta'}
+    change(e,target)
+    e.state.evidence='Other'
+    await assert.rejects(e.request(target),/未能从局部图确认/)
+    assert.equal(e.state.frames,1)
+  }
+})
+
+test('a weak filename needs a fresh visual result and accepts a fully spelled wordmark',async()=>{
   const target={page:1,brand:'meta',region:'top-left'}
   const correct=editor()
+  correct.index.candidates[0].asset='assets/logo.pdf'
   correct.state.evidence='黑色字母 M E T A'
   assert.equal((await correct.request(target)).localCandidate,false)
   assert.equal(correct.state.frames,1)
   for (const evidence of ['Metadata','M E T A D A T A','Other','可能是 Meta',null]) {
     const e=editor()
+    e.index.candidates[0].asset='assets/logo.pdf'
     e.state.evidence=evidence
     e.state.unsent=evidence===null
     const diagnostic=evidence===null ? /未收到看图结果/ : /未能从局部图确认/
@@ -179,4 +255,26 @@ test('a corner still needs a fresh visual result and accepts a fully spelled wor
   e.state.difference={error:'试编译还改变了其他内容，未生成标志修改。'}
   await assert.rejects(e.request({page:1,brand:'meta'}),/试编译/)
   assert.equal(e.state.frames,0)
+})
+
+test('an identical corner can reuse geometry only within one unchanged edition and expires without sliding', async()=>{
+  const e = editor()
+  const text = '去掉第一页左上角的Meta标志'
+  const first = await e.request(text)
+  e.state.now = 24000
+  const second = await e.request(text)
+  assert.notEqual(first,second)
+  assert.equal(e.state.trials,1)
+  assert.equal(e.state.frames,0)
+  e.state.now = 30001
+  await e.request(text)
+  assert.equal(e.state.trials,2)
+  e.index.stamp = 'new file'
+  await e.request(text)
+  assert.equal(e.state.trials,3)
+  e.state.edition = '43'
+  await e.request(text)
+  assert.equal(e.state.trials,4)
+  await assert.rejects(e.request(wrong),/左下角.*左上角/)
+  assert.equal(e.state.trials,5)
 })
