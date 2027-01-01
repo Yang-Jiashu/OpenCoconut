@@ -651,3 +651,46 @@ test('cancelling the only proof restores an empty viewer, with no recent documen
   }
   assert.equal(await preview.showProof(pdf('hidden'), 1), false)
 })
+
+test('new TeX pages get a painted frame before work on text layers and nonvisible sheets', async () => {
+  const {preview, jobs, root, pdf, frame} = viewer()
+  const doc = pdf('reflow', 93)
+  doc.info = {sync:'new-map', incremental:1}
+  root.clientHeight = 1000
+  await preview.show(doc)
+  await frame()
+  assert.deepEqual(jobs.map(job=>job.n), [1,2])
+  jobs[0].finish()
+  await frame()
+  assert.equal(root.children[0].dataset.state, 'ready')
+  assert.equal(root.children[0].children.length, 1)
+  assert.equal(jobs.length, 2)
+  jobs[1].finish()
+  await frame()
+  assert.equal(root.children[1].dataset.state, 'ready')
+  assert.equal(root.children[1].children.length, 1)
+  assert.equal(jobs.length, 2)
+  await frame()
+  assert.equal(root.children[0].children[1].className, 'textLayer')
+  assert.equal(root.children[1].children[1].className, 'textLayer')
+  assert.ok(jobs.some(j=>j.n===3))
+})
+
+test('a slow adjacent page cannot starve selection or revive stale layers after switching', async () => {
+  const {preview, jobs, root, pdf, frame} = viewer()
+  const doc = pdf('first', 93)
+  doc.info = {sync:'sync'}
+  root.clientHeight = 1000
+  await preview.show(doc)
+  await frame()
+  jobs[0].finish()
+  for (let i=0;i<4;i++) await frame()
+  assert.equal(root.children[0].children[1].className, 'textLayer')
+  assert.equal(root.children[1].dataset.state,'loading')
+  await preview.show(pdf('other', 93))
+  jobs[1].finish()
+  await frame()
+  assert.equal(root.children[1].dataset.state,'loading')
+  assert.equal(root.children[0].children[0].dataset.state,'fallback')
+  assert.equal(root.children[0].children.length,1)
+})

@@ -120,7 +120,7 @@ python3 tools/setup_page_engine.py
 
 For cross-page edits, follow the [native build instructions](../tools/native_build/README.md), run `python3 tools/setup_native_engine.py` and restart. The app detects the optional binary automatically.
 
-Opening a source file can start an isolated XeTeX worker. Eligible large projects can prepare one or three workers during the final pass of the first build. These workers expire after 20 idle seconds. A file switch can target a chapter the worker has yet to read. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and a clear SyncTeX location. Edits can change up to five adjacent lines of plain text or one line of an existing simple formula, preserving source line counts.
+Opening a source file can start an isolated XeTeX worker. Eligible large projects can prepare up to four workers during the final pass of the first build. macOS and Linux check memory pressure at launch and before replenishing workers. These workers expire after 20 idle seconds. A file switch can target a chapter the worker has yet to read. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and a clear SyncTeX location. Edits can change up to five adjacent lines of plain text or one line of an existing simple formula, preserving source line counts.
 
 - **Native engine** workers can wait just before reading the selected chapter. They follow reflow for up to six pages starting at the first affected page, stopping when the page-builder fingerprint matches and at least one later page remains. Unresolved reflow falls back to a regular build.
 - **Stock engine** workers support single-page edits on the first 24 pages with at least two later pages remaining. They typeset the next page to check that it stays unchanged.
@@ -129,7 +129,7 @@ Both paths check source positions, auxiliary file prefixes and PDF navigation be
 
 ### Measuring edits with no matching PDF
 
-The offline workers run in isolated copies and can handle a new edit or voice trial. If an input or cross-reference changes unexpectedly, the editor falls back to normal typesetting. The title-page preview can skip expensive package features. For supported NiceTabular grids, a lighter pass can prepare references. The full PDF always runs with the regular template.
+The offline workers run in isolated copies and can handle a new edit or voice trial. If an input or cross-reference changes unexpectedly, the editor falls back to normal typesetting. The title-page preview can skip expensive package features. For supported NiceTabular grids, a lighter pass prepares references. The final pass keeps PGF positioning and transforms and skips unused cell anchors. Set `OPENCOCONUT_GRID=0` to disable that final-pass optimization.
 
 Run this on your own source ZIP. Replace the filename and all three snippets. The first snippet must occur once. The tool tests two different changes, one as a trial and one as a manual edit, and rejects PDF reuse. Timings exclude model latency, file import and PDF display. Setup and the default two-second idle interval are reported separately. Use `--pause 0` to edit immediately.
 
@@ -139,11 +139,38 @@ python3 tools/benchmark_edits.py paper.zip --edit main.tex 'original text' 'tria
 
 The `incremental_page` field identifies the first replaced page. Zero means a normal build. The `native_cut` flag indicates a successful engine-level stop. The values `full_ms` and `validation_ms` measure a complete PDF build and a trial respectively. Local previews do not count. Compare first builds, immediate edits and edits after idle time separately.
 
-### From an immediate edit after switching files to the painted PDF
+### Immediate edits in the Mac app
+
+These timings use an isolated copy of the installed OpenCoconut.app with WKWebView on an Apple M5 with 16 GiB running macOS 26.3.1. Each version completed three runs, each with its own installed engine, cached packages and a fresh import of the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783). All values are milliseconds. [Individual timings](benchmarks/xetex-macos-93p.csv)
+
+| Action | Median at 7fc617e | New median | New range |
+| --- | ---: | ---: | ---: |
+| Open to the first page of the full PDF | 9,519 | 7,433 | 7,366–7,664 |
+| Change a coefficient on page 8 | 815 | 667 | 662–700 |
+| Rewrite two lines on page 1 | 788 | 784 | 575–834 |
+| Move text back from page 2 by shortening a paragraph | 1,287 | 969 | 964–977 |
+| Return to page 8 for three more coefficient changes per run | 1,248 | 945 | 876–1,113 |
+
+Opening excludes app startup and ZIP import. Each operation positions the viewport and switches files, even when returning to the same file. The timer starts at text replacement as soon as the editor unlocks. It includes scheduling, saving, compilation, transfer and painting. Timing ends one frame after the target canvases of the new full PDF are ready, including both pages for reflow. The next operation starts immediately. Export and validation run after all six edits. Continuous single-character typing has a separate debounce.
+
+macOS reported a memory pressure warning at the start of all six completed runs. Three additional attempts returned no complete window timings and are excluded. Two occurred during development and one during the final comparison. The driver now checks for visibility changes. The cause of those interruptions is unknown.
+
+All 21 PDFs from the three updated runs matched independent full builds for page size, words and positions, links, outlines, named destinations and pixels at 72 DPI.
+
+Windows also gets the table, reference and visible-page scheduling changes. Native XeTeX standby and incremental reflow currently target macOS and Linux. With native and standby workers disabled, a stock Tectonic build of the same report on the Mac also passed the page-by-page comparison. We did not measure latency on other platforms.
+
+Keep the window visible. This example measures the first formula edit. Repeat `--edit` for subsequent changes and use `1:2` for reflow. Add `--copy-vendor` to copy the installed dependencies to a new path, which may trigger additional operating system checks.
+
+```sh
+python3 tools/benchmark_macos.py paper.zip --pages 93 --capture run1 \
+  --edit pretraining/model_architecture.tex '= A C^\alpha.' '= D C^\alpha.' 8 '= DC'
+```
+
+### Earlier Chromium measurements at 01458e2 and 7fc617e
 
 We used disposable copies of the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783) on an Apple M5 with 16 GiB of RAM and Chromium 149. Each version used its own native engine. Each column reports medians in milliseconds over three runs with fresh projects and cached TeX packages. [Individual timings](benchmarks/xetex-zero-wait-93p.csv)
 
-| Action | Auto at 01458e2 | Updated auto | Updated immediate click |
+| Action | Auto at 01458e2 | Auto at 7fc617e | Immediate click at 7fc617e |
 | --- | ---: | ---: | ---: |
 | Open project to first page of the full PDF | 12,808 | 9,133 | 9,019 |
 | Change a coefficient on page 8 | 6,457 | 640 | 535 |

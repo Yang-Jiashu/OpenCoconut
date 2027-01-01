@@ -310,6 +310,9 @@ window.Preview = class Preview {
         if (canvas.dataset.state === 'resizing') canvas.dataset.state = 'fallback'
       }
     }
+    // A fresh TeX document gets the next frame for the visible pixels.
+    // Retain the ordinary scroll/resize/verified-undo path.
+    this.canvasFirst = replacement?.info?.sync && !replacement.info.replay ? 3 : 0
     this.root.dataset.renderId = String(++this.renderId)
     // Keep a single detached page only for a server-verified undo/redo.
     // Never carry this cache through a project switch, resize or collapse.
@@ -504,7 +507,17 @@ window.Preview = class Preview {
     for (const n of this.fallback.keys()) {
       if (!wanted.has(n)) this.evict(n)
     }
-    if (!this.fallback.size) {
+    // Starting a neighboring PDF.js render and creating hundreds of text
+    // spans here can block the actual canvas swap in WebKit. Let visible
+    // sheets paint first. Never hold selection indefinitely for a slow or
+    // broken neighbor. A stationary viewer must also resume prefetch.
+    const canvasFirst = this.canvasFirst > 0
+    if (canvasFirst && visible.some(n => this.active.get(n)?.ready)) {
+      const complete = visible.every(n => this.active.get(n)?.ready || this.active.get(n)?.error)
+      this.canvasFirst = complete ? 0 : this.canvasFirst - 1
+      this.schedule()
+    }
+    if (!canvasFirst && !this.fallback.size) {
       for (const n of [next, back, next?.[ahead]]) {
         if (!n) continue
         const size = this.pixels(n)
@@ -549,7 +562,7 @@ window.Preview = class Preview {
         slot.reported = true
         this.onError(slot.error)
       }
-      if (slot?.ready && !slot.layer && node.dataset.state !== 'proof') this.selectable(node, slot)
+      if (!canvasFirst && slot?.ready && !slot.layer && node.dataset.state !== 'proof') this.selectable(node, slot)
     }
   }
 

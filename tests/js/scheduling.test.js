@@ -92,7 +92,10 @@ function editor({holdRead = false} = {}) {
       run("project.files = []; compiled = revision; preview.numPages = 93; preview.sync = 'base'")
     },
     saves:() => requests.filter(r => r.op === 'save'),
-    edit(value, origin = '+input', line){ text = value; events.change(cm, {origin, from:{line}}) },
+    edit(value, origin = '+input', line, removed){
+      text = value
+      events.change(cm, {origin, from:{line}, text:value.split('\n'), removed})
+    },
     auto(enabled){ ui.auto.checked = enabled; ui.auto.onchange() },
     enter(shiftKey = false){ events.keydown({key:'Enter',ctrlKey:true,shiftKey,preventDefault(){}}) },
     ctrlS(){ events.keydown({key:'s',ctrlKey:true,preventDefault(){}}) },
@@ -711,4 +714,48 @@ test('a warm editor without local preview also coalesces sustained input', async
   await e.tick(45)
   assert.equal(e.builds.length,1)
   assert.equal(e.saves().at(-1).text,'abcd7')
+})
+
+test('a single selection replacement is a complete edit but follow-up typing still coalesces', async () => {
+  for (const origin of ['+input', null]) {
+    const e = editor()
+    e.longPaper()
+    e.edit('D', origin, 2, ['A'])
+    await e.tick(15)
+    assert.equal(e.builds.length,0)
+    await e.tick(1)
+    assert.deepEqual(e.saves().map(s => s.text), ['D'])
+    assert.equal(e.builds.length,1)
+    e.builds[0].finish('changed')
+    await e.tick(50)
+    e.edit('E', origin, 2, ['D'])
+    await e.tick(100)
+    assert.equal(e.builds.length,1)
+    e.edit('End')
+    await e.tick(200)
+    assert.equal(e.builds.length,2)
+    assert.equal(e.saves().at(-1).text,'End')
+  }
+})
+
+test('selection replacement honors cancellation, compositions and typing-only actions', async () => {
+  const e = editor()
+  e.longPaper()
+  e.events.compositionstart()
+  e.edit('词', '+input', 5, ['旧词'])
+  await e.tick(500)
+  assert.equal(e.builds.length,0)
+  e.events.compositionend()
+  e.auto(false)
+  await e.tick(500)
+  assert.equal(e.builds.length,0)
+  for (const [added, removed, origin] of [['', ['abc'], '+input'], ['x', [''], '+input'],
+           ['suffix', ['prefix'], 'completion']]) {
+    const t = editor()
+    t.edit(added, origin, 5, removed)
+    await t.tick(199)
+    assert.equal(t.builds.length,0)
+    await t.tick(1)
+    assert.equal(t.builds.length,1)
+  }
 })

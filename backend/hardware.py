@@ -169,3 +169,35 @@ def _snapshot():
 def profile():
     """Return a JSON-safe copy. Unknown performance-core count and memory are zero."""
     return _snapshot().copy()
+
+
+def reserve_capacity(profile):
+    """Recheck headroom at launch and refill, independently of cached CPU info.
+
+    This limits optional isolated workers only. Never cancel the foreground
+    compilation because memory pressure changed while a PDF was being built.
+    """
+    if not profile.get('parallel') or profile.get('memoryMiB', 0) < 8192:
+        return 0
+    maximum = 4 if profile['memoryMiB'] >= 16384 and profile.get('cores', 0) >= 8 else 1
+    system = profile.get('platform')
+    if system == 'darwin':
+        pressure = _sysctl('kern.memorystatus_vm_pressure_level')
+        if pressure >= 4:
+            return 0
+        if pressure >= 2:
+            return min(maximum, 2)
+    elif system == 'linux':
+        # MemAvailable accounts for reclaimable caches. The static profile
+        # already caps RAM and CPUs to the container's limits.
+        for line in _read(Path('/proc/meminfo')).splitlines():
+            if line.startswith('MemAvailable:'):
+                parts = line.split()
+                if len(parts) == 3 and parts[2] == 'kB' and parts[1].isdigit():
+                    available = int(parts[1]) // 1024
+                    if available < 512:
+                        return 0
+                    if available < 2048:
+                        return min(maximum, 2)
+                break
+    return maximum

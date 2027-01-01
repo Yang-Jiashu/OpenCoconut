@@ -141,3 +141,19 @@ class AccelerationStatusTests(unittest.TestCase):
         self.assertEqual(result['graph'], dict(enabled=False, hits=2, misses=1, size=1, capacity=4))
         with patch.dict(os.environ, OPENCOCONUT_GRAPH='1'):
             self.assertTrue(server.action(dict(op='acceleration'))['graph']['enabled'])
+
+
+class ReserveCapacityTests(unittest.TestCase):
+    def test_pressure_is_sampled_again_on_each_refill(self):
+        profile = hw._policy('darwin', 'arm64', 10, 4, 16 * GIB)
+        with patch.object(hw, '_sysctl', side_effect=[1, 2, 4, 1]):
+            self.assertEqual([hw.reserve_capacity(profile) for _ in range(4)], [4, 2, 0, 4])
+
+    def test_available_memory_and_processor_limits(self):
+        for arch in ('arm64', 'x86_64'):
+            with patch.object(hw, '_read', return_value='MemAvailable: 1024000 kB'):
+                self.assertEqual(hw.reserve_capacity(hw._policy('linux', arch, 8, 8, 16 * GIB)), 2)
+                self.assertEqual(hw.reserve_capacity(hw._policy('linux', arch, 6, 6, 8 * GIB)), 1)
+            with patch.object(hw, '_read', return_value='MemAvailable: 100000 kB'):
+                self.assertEqual(hw.reserve_capacity(hw._policy('linux', arch, 8, 8, 16 * GIB)), 0)
+            self.assertEqual(hw.reserve_capacity(hw._policy('win32', arch, 10, 8, 32 * GIB)), 0)

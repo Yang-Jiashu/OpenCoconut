@@ -3,6 +3,7 @@ import gzip
 import os
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -89,7 +90,6 @@ class KernelGuards(unittest.TestCase):
 @unittest.skipUnless(tex_kernel.enabled(), 'Optional native engine required')
 class KernelInputTests(unittest.TestCase):
     def test_input_buffers_survive_nested_files_unicode_and_rebinding(self):
-        import subprocess
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             # The same name may be redefined. Distinct names with a matching
@@ -125,3 +125,47 @@ Complete.
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(run.returncode, 0, run.stdout[-800:])
             self.assertGreater((root/'check.pdf').stat().st_size, 0)
+
+    def test_parameter_reclamation_handles_delimiters_nesting_and_empty_groups(self):
+        # Repeated long groups recycle the exact tail even when nested calls
+        # consume or discard earlier arguments in a different order.
+        source = br"""\documentclass{article}
+\begin{document}
+\def\check#1#2{\edef\received{#1}\def\expected{#2}\ifx\received\expected\else\errmessage{bad argument}\fi}
+\def\swap#1,#2;{#2#1}
+\def\identity#1{#1}
+\def\expandpair#1#2{\swap{#1},{#2};}
+\check{\expandpair{ab}{{c,d;}}}{{c,d;}ab}
+\check{\swap{},{};}{}
+\check{\swap x,{y};}{yx}
+\check{\expandpair{}{\identity{z}}}{z}
+\check{\expandpair{\identity{ab}}{\noexpand\relax}}{\relax ab}
+\def\relay#1#2#3#4#5#6#7#8#9{#9#2#8#1#7#3#6#4#5}
+\check{\relay{12}{}{3}{4}{}{56}7{8}9}{981273564}
+\def\discard#1{}
+\def\longlist{\discard{DATA}}
+\newcount\remaining\remaining=20
+\loop\longlist\advance\remaining by -1\ifnum\remaining>0\repeat
+\begin{tabular}{cc}\identity{a}&b\\c&\expandpair{d}{}\end{tabular}
+\end{document}
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'check.tex').write_bytes(source.replace(b'DATA', b'{abc;,}' * 1500))
+            result = subprocess.run([tex_kernel.ENGINE, '--only-cached', '--untrusted', '-r', '0', 'check.tex'],
+                                    cwd=root, timeout=30, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(result.returncode, 0, result.stdout[-800:])
+
+    def test_failed_argument_scans_exit_with_tex_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for bad in (br'\foo{ok}{missing', br'\foo{ok}{bad\par}', br'\foo{ok}}'):
+                with self.subTest(bad=bad):
+                    source = br'\documentclass{article}\begin{document}\def\foo#1#2{#1#2}'
+                    (root / 'check.tex').write_bytes(source + bad + br'\end{document}')
+                    result = subprocess.run([tex_kernel.ENGINE, '--only-cached', '--untrusted', '-r', '0', 'check.tex'],
+                                            cwd=root, timeout=30, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    self.assertGreater(result.returncode, 0, result.stdout[-800:])
+                    self.assertIn(b'foo', result.stdout)

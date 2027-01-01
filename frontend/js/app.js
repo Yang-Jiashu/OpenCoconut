@@ -420,6 +420,14 @@ async function load(next, name, voiceGuard) {
   }
 }
 
+// Replacing selected text is one edit even when CodeMirror reports it
+// as ordinary input. Leave deletions, insertions and repeated keystrokes on
+// the typing debounce. Composition commits have a separate timer below.
+function selectionReplacement(change) {
+  return (!change.origin || change.origin === '+input') &&
+    change.removed?.some(line => line.length) && change.text?.some(line => line.length)
+}
+
 function scheduleEdit(wait, quick) {
   if (composing) {
     afterComposition = true
@@ -473,7 +481,8 @@ cm.on('change', (_, change) => {
     const burst = typing && (warmEdit() || (preview.instant && !$('instant').hidden))
     lastInput = now
     // Coalesce adjacent changes in one operation (e.g. figure + graphicx).
-    const wait = committedEdits.has(change.origin) ? 16 : burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay
+    const committed = committedEdits.has(change.origin) || (!typing && selectionReplacement(change))
+    const wait = committed ? 16 : burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay
     scheduleEdit(wait, typing ? 320 : 120)
   } else status('已修改 · 待编译')
 })

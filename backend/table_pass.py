@@ -1,10 +1,12 @@
-"""Private auxiliary-only pass for large, plain NiceTabular grids.
+"""Bounded XeTeX fast paths for large, plain NiceTabular grids.
 
 For the supported package pair each nonempty cell emits a PGF rectangle.
 A grid with no cell anchors can still emit its box, baseline and position
 mark without registering the named rectangle and building an unused path.
-Never use this overlay for the published PDF or for a convergence check.
+Only the private draft may omit PGF transforms. Final output still uses
+PGF to position each cell, including its normal rounding and graphics state.
 """
+import os
 from pathlib import Path
 import re
 
@@ -26,15 +28,19 @@ _UNSAFE_CELL = re.compile(br'\\(?:node|draw|path|coordinate|begin|end|special|Co
 # Check the loaded versions inside the worker, including offline/user bundles.
 # Do the half-dimension operations separately: a single scaled point of
 # rounding affects later rows, especially inside a resized or rotated table.
-# Use the driver's center mark and picture serial directly. Retain the actual
-# cell box so deferred writes inside its contents still reach the auxiliary.
-_PASS = b''.join(line.strip() for line in br"""
+def _compact(data):
+    return b''.join(line.strip() for line in data.splitlines())
+
+
+_START = _compact(br"""
 \makeatletter\ExplSyntaxOn
 \str_if_eq:eeT{\csname ver@nicematrix.sty\endcsname}{2022/03/11~v6.8~Enhanced~arrays~with~the~help~of~PGF/TikZ}{
 \str_if_eq:eeT{\csname ver@pgfcore.sty\endcsname}{2021/05/15~v3.1.9a~(3.1.9a)}{
 \str_if_eq:eeT{\csname ver@pgfsys-xetex.def\endcsname}{2021/05/15~v3.1.9a~(3.1.9a)}{
 \cs_if_exist:NT\__nicematrix_node_for_cell:{
 \cs_set_protected:Npn\__nicematrix_node_for_cell:{
+""")
+_DIMENSIONS = _compact(br"""
 \global\pgf@picmaxx=.5\wd\l__nicematrix_cell_box
 \global\pgf@picminx=-\pgf@picmaxx
 \pgf@x=\ht\l__nicematrix_cell_box
@@ -46,6 +52,10 @@ _PASS = b''.join(line.strip() for line in br"""
 \global\pgf@picminy=-\pgf@picmaxy
 \global\advance\pgf@picmaxy by \pgf@y
 \global\advance\pgf@picminy by \pgf@y
+""")
+_END = br'}}}}}\ExplSyntaxOff\makeatother'
+# Only a private draft can replace PGF scopes with a center mark.
+_PASS = _START + _DIMENSIONS + _compact(br"""
 \global\advance\pgf@picture@serial@count by 1\relax
 \setbox\l__nicematrix_cell_box=\hbox{
 \hbox to 0pt{\kern\pgf@picmaxx
@@ -55,9 +65,13 @@ _PASS = b''.join(line.strip() for line in br"""
 \ht\l__nicematrix_cell_box=\pgf@picmaxy
 \dp\l__nicematrix_cell_box=-\pgf@picminy
 \box_use_drop:N\l__nicematrix_cell_box
-}}}}}
-\ExplSyntaxOff\makeatother
-""".splitlines())
+""") + _END
+
+# Keep PGF's actual picture, resources and transformation matrix in output.
+# Computing the bounding box directly only skips unused named cell anchors.
+_RENDER = (_START + br'\pgfpicture\pgfsetbaseline\c_zero_dim\pgfrememberpicturepositiononpagetrue'
+           + _DIMENSIONS + br'\pgftransformxshift{\pgf@picminx}'
+           + br'\pgfqboxsynced{\l__nicematrix_cell_box}\endpgfpicture' + _END)
 
 
 def _grid_size(data):
@@ -81,8 +95,10 @@ def _grid_size(data):
     return size
 
 
-def prepare(main, stamp, overlay):
-    """Update only an isolated prepass overlay, never the document on disk."""
+def prepare(main, stamp, overlay, *, render=False):
+    """Update a disposable source tree, leaving the original files intact."""
+    if render and os.environ.get('OPENCOCONUT_GRID') == '0':
+        return False
     if not stamp or str(main) not in stamp:
         return False
     budget, size, loaded, source = _LIMIT, 0, False, None
@@ -118,5 +134,5 @@ def prepare(main, stamp, overlay):
     if not begin:
         return False
     pos = begin.end()
-    overlay[Path(main.name)] = source[:pos] + _PASS + source[pos:]
+    overlay[Path(main.name)] = source[:pos] + (_RENDER if render else _PASS) + source[pos:]
     return True

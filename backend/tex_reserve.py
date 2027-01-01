@@ -107,6 +107,33 @@ def changed(main, info, stamp):
         return rel
 
 
+class Launch:
+    """Prepare the first workers alongside the final TeX pass, never ahead of
+    validated draft input. Taking the result is a nonblocking ownership transfer.
+    """
+    task = None
+
+    def __init__(self, main, stamp, chapters, overlay, seed, job):
+        if _refilling.acquire(False):
+            try:
+                self.task = _refill_pool.submit(start, main, stamp, chapters, overlay, seed, job)
+                self.task.add_done_callback(lambda _: _refilling.release())
+            except RuntimeError:
+                _refilling.release()
+
+    def take(self):
+        task = self.task
+        if task and task.done() and not task.cancelled() and not task.exception():
+            self.task = None
+            return task.result()
+
+    def close(self):
+        task, self.task = self.task, None
+        if task:
+            task.cancel()
+            task.add_done_callback(_discard_worker)
+
+
 def start(main, stamp, chapters, overlay, seed, job, *, count=None):
     try:
         return _start(main, stamp, chapters, overlay, seed, job, count)
@@ -121,16 +148,15 @@ def _start(main, stamp, chapters, overlay, seed, job, count):
     from .voice_check import isolated_pass
     profile = hardware.profile()
     if (not chapters or not seed or not tex_kernel.enabled() or not profile['standby']
-            or os.environ.get('OPENCOCONUT_PREAMBLE') == '0' or not Path('/dev/fd').is_dir()
-            or not page_pdf.available()):
+            or os.environ.get('OPENCOCONUT_PREAMBLE') == '0' or not Path('/dev/fd').is_dir()):
         return
     if sum(v[2] for v in stamp.values() if v[0] != 'dir') > 32 * 1024 * 1024:
         return
-    if count is None:
-        if (not profile['parallel'] or profile.get('memoryMiB', 0) < 8192
-                or sum(map(len, chapters.values())) < 256 * 1024):
+    initial = count is None
+    if initial:
+        count = hardware.reserve_capacity(profile)
+        if not count or sum(map(len, chapters.values())) < 256 * 1024:
             return
-        count = 3 if profile.get('memoryMiB', 0) >= 16384 and profile.get('cores', 0) >= 8 else 1
     root = Path(main.name)
     source = overlay.get(root, chapters[root])
     prefix = preamble._prefix(source, None)
@@ -149,11 +175,13 @@ def _start(main, stamp, chapters, overlay, seed, job, count):
         # jumping past a dense first section needn't run those tables again.
         entries = [m.start() for m in page_checkpoint._INPUT.finditer(source)
                    if len(gate or prefix) < m.start() < page_checkpoint._LIMIT]
-        ahead = source[:entries[max(1, len(entries)//8)]] if count >= 3 and len(entries) >= 2 else None
+        ahead = source[:entries[(len(entries)+7)//8]] if len(entries) >= 2 else None
         for slot in range(count):
-            forward = ahead if slot == count-1 else None
-            worker = preamble._Pass(main, None, overlay, forward or gate or prefix, source, root)
+            forward = ahead if initial and count >= 2 and slot == count-1 else None
+            opening = source[:entries[0]] if entries and slot == 1 else None
+            worker = preamble._Pass(main, None, overlay, forward or opening or gate or prefix, source, root)
             worker.forward = bool(forward)
+            worker.ahead = ahead
             worker.staged_stamp = stamp
             pending.append(worker)
             worker.shared = True
@@ -165,6 +193,10 @@ def _start(main, stamp, chapters, overlay, seed, job, count):
             worker.overrides = overlay
             worker.extra = extra
             worker.start(lambda d: isolated_pass(main, root, seed, overlay, d, stamp, job))
+        # Cold loading the optional native PDF module can hold the Python
+        # interpreter lock. Let the final typesetter start independently.
+        if not page_pdf.available():
+            return
         first = pending.pop(0)
         first.spares, pending = pending, []
         return first
@@ -223,6 +255,10 @@ def _select(worker, focus):
 
 def closest(worker):
     """Only the owner of an untimed worker may pick a later safe gate."""
+    # A refill can finish while the last PDF is travelling to WebKit.
+    # Give it until the next real edit, without blocking either request.
+    if worker.pending:
+        finish_refill(worker, adopt=True)
     if worker.shared and worker.remainder is not None:
         for alternate in worker.spares:
             if (alternate.forward and bind(alternate, worker.info)
@@ -233,17 +269,72 @@ def closest(worker):
     return worker
 
 
-def refill(worker, stamp, overlay, seed, job):
+def _replace_chapter(standby, focus, data, stamp, overlay):
+    # The worker owns a private tree. Do not follow a replaced path.
+    slot = standby.cwd / focus
+    if slot.is_symlink() or not slot.is_file() or not slot.resolve().is_relative_to(standby.cwd):
+        raise ValueError('Expected an isolated chapter')
+    slot.write_bytes(data)
+    standby.overrides = overlay
+    standby.overlay = preamble._other_files(overlay, Path(standby.main.name))
+    standby.staged_stamp = stamp
+
+
+def _push_ahead(worker, stamp, overlay, data):
+    """Let a spare that has already loaded LaTeX read the opening chapter.
+
+    Only commit input to this private pipe after installing the current
+    source. A failed build discards all such passes. Binding to another
+    revision requires an unchanged prefix and the exact new input stamp.
+    """
+    if len(worker.spares) < 2 or any(w.forward for w in worker.spares):
+        return
+    spare = worker.spares[0]
+    gate = spare.ahead
+    if (not gate or not gate.startswith(spare.prefix) or spare.writer or spare.tail
+            or len(gate) - len(spare.prefix) > 16384 or spare.child.poll() is not None):
+        return
+    try:
+        _replace_chapter(spare, worker.focus, data, stamp, overlay)
+        body = gate[len(spare.prefix):]
+        # The pipe is nonblocking. Never pause a real edit on a speculative
+        # write, even when a long prefix exceeds the kernel pipe capacity.
+        sent = os.write(spare.child.stdin.fileno(), body)
+        spare.tail = body[sent:]
+        spare.prefix = gate
+        spare.forward = True
+    except (OSError, ValueError):
+        worker.spares.remove(spare)
+        spare.close()
+
+
+def refill(worker, stamp, overlay, seed, job, data):
     """Copy inputs concurrently. A slow disk cannot delay the current PDF."""
     profile = hardware.profile()
     if (not worker.shared or not worker.remainder or not worker.info.chapters
             or not profile['parallel'] or profile.get('memoryMiB', 0) < 8192
             or sum(map(len, worker.info.chapters.values())) < 256 * 1024
-            or len(worker.spares) >= 2 or not _refilling.acquire(False)):
+            or not _refilling.acquire(False)):
         return
     try:
+        capacity = hardware.reserve_capacity(profile)
+        # Prefixes beyond the updated chapter have seen the previous
+        # revision. The oldest remaining spare has had the most time to
+        # load packages. Move it forward while the current pass runs.
+        for spare in list(worker.spares):
+            if spare.forward:
+                worker.spares.remove(spare)
+                preamble.retire(spare)
+        while len(worker.spares) > capacity:
+            preamble.retire(worker.spares.pop())
+        count = min(2, capacity - len(worker.spares))
+        if not count:
+            _refilling.release()
+            return
+        if capacity >= 4:
+            _push_ahead(worker, stamp, overlay, data)
         worker.pending = _refill_pool.submit(start, worker.main, stamp, worker.info.chapters,
-                                             overlay, seed, job, count=1)
+                                             overlay, seed, job, count=count)
         worker.pending.add_done_callback(lambda _: _refilling.release())
     except RuntimeError:
         _refilling.release()
@@ -260,7 +351,9 @@ def finish_refill(worker, *, adopt=False):
         return
     if adopt and task.done() and not task.cancelled() and not task.exception():
         if task.result():
-            worker.spares = [*worker.spares, task.result()]
+            first = task.result()
+            worker.spares = [*worker.spares, first, *first.spares]
+            first.spares = ()
     else:
         task.cancel()
         task.add_done_callback(_discard_worker)
@@ -270,7 +363,8 @@ def advance(consumed, info, overlay):
     """Carry unused passes across a verified one-chapter edit. Each has an
     independent input tree. Only unopened chapters can be updated this way.
     """
-    finish_refill(consumed, adopt=True)
+    if consumed.pending and consumed.pending.done():
+        finish_refill(consumed, adopt=True)
     if not consumed.spares or consumed.remainder is None:
         return False
     focus = consumed.focus
@@ -284,7 +378,7 @@ def advance(consumed, info, overlay):
         for standby in list(consumed.spares):
             if standby.forward and standby.staged_stamp != info.stamp:
                 consumed.spares.remove(standby)
-                standby.close()
+                preamble.retire(standby)
         if not consumed.spares:
             return False
         for standby in consumed.spares:
@@ -292,14 +386,13 @@ def advance(consumed, info, overlay):
                 return False
             if standby.staged_stamp == info.stamp:
                 continue
-            slot = standby.cwd / focus
-            if slot.is_symlink() or not slot.is_file() or not slot.resolve().is_relative_to(standby.cwd):
-                return False
-            slot.write_bytes(overlay.get(focus, info.chapters[focus]))
-            standby.overrides = overlay
-            standby.overlay = preamble._other_files(overlay, Path(standby.main.name))
+            _replace_chapter(standby, focus, overlay.get(focus, info.chapters[focus]), info.stamp, overlay)
+        consumed.spares.sort(key=lambda s: s.forward)
+        if consumed.spares[0].forward:
+            return False
         first = consumed.spares.pop(0)
         first.spares, consumed.spares = consumed.spares, ()
+        first.pending, consumed.pending = consumed.pending, None
         preamble.publish(first, info)
         return True
     except (OSError, ValueError):

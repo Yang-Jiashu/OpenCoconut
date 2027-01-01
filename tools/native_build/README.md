@@ -4,7 +4,7 @@ This optional build applies the [OpenCoconut patch](../../native/xetex/engine.pa
 
 XeTeX can pause before opening the chapter under edit. At each page break it records a fingerprint of selected page-builder fields and pending nodes. An isolated worker can stop when a fingerprint matches or when it reaches the requested limit. A match alone cannot prove that arbitrary TeX macros have the same state. The application also checks the edit, source map, auxiliary files and PDF before reusing later pages. The bridge batches sequential font-map reads, and the PDF driver can reuse maps loaded while the worker waited for an edit.
 
-Within each TeX pass, a small table caches control sequence names and indices. Hits compare the full Unicode name and still resolve the current definition. Sequential source reads use partial blocks of up to 8 KiB so that a pipe can pause at a chapter boundary. The token scanner skips exhausted macro argument lists before dispatching to the general scanner.
+Within each TeX pass, a small table caches control sequence names and indices. Hits compare the full Unicode name and still resolve the current definition. Sequential source reads use partial blocks of up to 8 KiB so that a pipe can pause at a chapter boundary. The token scanner skips exhausted macro argument lists before dispatching to the general scanner. When matching macro arguments, XeTeX reads ordinary tokens directly from token lists. It keeps parameter substitution, outer commands, alignment transitions and file input on the original scanner. Successfully matched arguments record their final list node so XeTeX can recycle each list without walking the whole argument again. Incomplete arguments stay on the original error path.
 
 ## Local build
 

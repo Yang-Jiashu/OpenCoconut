@@ -1,8 +1,9 @@
-"""Verify auxiliary-only grid acceleration and conservative opt-outs."""
+"""Verify draft and final grid acceleration and conservative opt-outs."""
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from backend import compiler, table_pass
 
@@ -46,6 +47,21 @@ class TablePassTests(unittest.TestCase):
         self.assertEqual(self.tables.read_bytes(), GRID * 4)
         self.assertFalse(self.prepare(overlay))
 
+    def test_output_retains_pgf_positioning_and_can_be_disabled(self):
+        stamp = compiler._stamp(self.root)
+        overlay = {}
+        with patch.dict(table_pass.os.environ, OPENCOCONUT_GRID='0'):
+            self.assertFalse(table_pass.prepare(self.main, stamp, overlay, render=True))
+            self.assertFalse(overlay)
+        with patch.dict(table_pass.os.environ, OPENCOCONUT_GRID='1'):
+            self.assertTrue(table_pass.prepare(self.main, stamp, overlay, render=True))
+        source = overlay[Path('paper.tex')]
+        self.assertIn(br'\pgfpicture', source)
+        self.assertIn(br'\pgfqboxsynced', source)
+        self.assertIn(br'ver@pgfsys-xetex.def', source)
+        self.assertNotIn(table_pass._PASS, source)
+        self.assertEqual(source.count(b'\n'), MAIN.count(b'\n'))
+
     def test_small_or_custom_grids_and_referenced_nodes_stay_native(self):
         for fragment in (b'', br'\CodeAfter', br'\Block{2-2}', br'\tikz', br'\pgfset{foo}',
                          br'\begin{NiceMatrix}', br'\begin{NiceTabular}{ll}[name=x]\end{NiceTabular}',
@@ -57,6 +73,7 @@ class TablePassTests(unittest.TestCase):
                 overlay = {Path('tables.tex'): GRID * 4 + fragment if fragment else GRID}
                 before = overlay.copy()
                 self.assertFalse(self.prepare(overlay))
+                self.assertFalse(table_pass.prepare(self.main, compiler._stamp(self.root), overlay, render=True))
                 self.assertEqual(overlay, before)
         (self.root / 'nicematrix.sty').write_bytes(b'% local package')
         self.assertFalse(self.prepare({}))
@@ -88,5 +105,11 @@ class TablePassTests(unittest.TestCase):
         self.assertTrue(self.prepare(overlay))
         original = typeset(native=True)
         self.assertIn(br'\pgfsyspdfmark', original)
+        self.main.write_bytes(overlay[Path('paper.tex')])
+        self.assertEqual(typeset(), original)
+        self.main.write_bytes(MAIN)
+        overlay = {}
+        with patch.dict(table_pass.os.environ, OPENCOCONUT_GRID='1'):
+            self.assertTrue(table_pass.prepare(self.main, compiler._stamp(self.root), overlay, render=True))
         self.main.write_bytes(overlay[Path('paper.tex')])
         self.assertEqual(typeset(), original)

@@ -425,9 +425,13 @@ def _release(worker):
     global _consuming
     with _lock:
         _consuming = None
-    # Once the child is reaped and the complete PDF has independent owners,
-    # removing hundreds of *private* input files can run off the request path.
-    if worker.kernel and worker.child.poll() is not None and _reaping.acquire(False):
+    retire(worker)
+
+
+def retire(worker):
+    # An invalidated standby and a consumed pass both own private trees.
+    # Keep the deletion queue bounded even under rapid switching.
+    if worker.kernel and _reaping.acquire(False):
         try:
             _reaper.submit(worker.close).add_done_callback(lambda _: _reaping.release())
             return
@@ -565,7 +569,7 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
         # After a writing pause the next pass can use idle time instead of
         # competing with the PDF that the user is currently waiting for.
         if planned and worker.shared and refill:
-            refill(worker)
+            refill(worker, data)
         if not planned and on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
             job.check()
             # Do not delay the current input pipe while building the next

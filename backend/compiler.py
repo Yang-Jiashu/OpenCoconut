@@ -443,6 +443,14 @@ def _stage(main, warm, mode, tmp, overlay, sync=True, stamp=None):
     return args, cwd, out, deps
 
 
+def _render_tables(main, stamp, overlay):
+    # Keep the exact PGF graphics scopes and transforms on every real pass,
+    # including the ones that can supply later page checkpoints. A forced
+    # build, strict mode or a failed optimized run uses the original package.
+    if stamp and preamble.supplied_bbl(main, overlay):
+        table_pass.prepare(main, stamp, overlay, render=True)
+
+
 def _table_seed(main, stamp, overlay, job, work, deadline):
     """Bootstrap references only. Never publish this worker's layout or maps."""
     if not stamp or str(main.with_suffix('.bbl')) not in stamp:
@@ -455,7 +463,7 @@ def _table_seed(main, stamp, overlay, job, work, deadline):
         # font embedding and PDF output until the ordinary convergence run.
         # A bounded source scan can provide provisional label widths for
         # the draft only. Never pass these hints to the publishing engine.
-        hints = reference_seed.build(main, stamp, overlay) if tex_kernel.enabled() else {}
+        hints = reference_seed.build(main, stamp, overlay)
         args, cwd, out, deps = _stage(main, hints, 'warm' if hints else 'clean',
                                       work/'references', draft, False, stamp)
         args[1:1] = ['--only-cached', '--outfmt', 'xdv', '-r', '0' if hints else '1']
@@ -622,6 +630,7 @@ def prepare_edit(main, filename, token, job):
         if notes != info.notes or not _can_probe(main, entry.seed, overlay, stamp, stamp):
             return False
         pdf_speed.prepare(main, stamp, overlay, job, cached_only=True)
+        _render_tables(main, _layout_stamp(stamp), overlay)
         from .voice_check import isolated_pass
         worker = preamble.prepare(main, info, overlay, lambda d: isolated_pass(
             main, focus, entry.seed, overlay, d, stamp, job), focus=focus)
@@ -693,6 +702,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             if not force and not strict:
                 pdf_speed.prepare(main, stamp, overlay, job)
         layout = None if force or strict else _layout_stamp(stamp)
+        if interactive and previous and not fast:
+            _render_tables(main, layout, overlay)
         warm = previous.seed if previous and notes == previous.metadata.notes else {}
         probe = (bool(warm) and previous.metadata.comparable
                  and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
@@ -726,7 +737,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
 
                 parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack, prepare_next,
                                        finish_page=page_finisher(main, previous.metadata, job),
-                                       refill=lambda worker: tex_reserve.refill(worker, stamp, overlay, warm, job))
+                                       refill=lambda worker, data: tex_reserve.refill(worker, stamp, overlay, warm, job, data))
             else:
                 preamble.clear()
             if fast and not isinstance(parked, page_checkpoint.Result):
@@ -736,19 +747,19 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 overlay, notes = tex_compat.prepare(main, stamp)
                 native = overlay.copy()
                 pdf_speed.prepare(main, stamp, overlay, job)
+                _render_tables(main, layout, overlay)
             # Without BibTeX the normal engine can converge in one pass. Only
             # probe such a manuscript when the earlier pass actually survived.
             probe = probe and (parked is not None or Path(main.with_suffix('.bbl').name) in warm)
             deadline = time.monotonic() + 600
             if interactive and not previous:
                 warm = _table_seed(main, layout, overlay, job, Path(work), deadline)
+                _render_tables(main, layout, overlay)
             chapters = tex_reserve.snapshot(main, stamp) if interactive else None
-            reserve = None
+            launch = None
             if interactive and not previous and warm and chapters:
-                reserve = tex_reserve.start(main, stamp, chapters, overlay, warm, job)
-                if reserve:
-                    reservations = stack.enter_context(ExitStack())
-                    reservations.callback(reserve.close)
+                launch = tex_reserve.Launch(main, stamp, chapters, overlay, warm, job)
+                stack.callback(launch.close)
             changed_page = 0
             try:
                 if isinstance(parked, page_checkpoint.Result):
@@ -784,8 +795,10 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                               and previous.metadata.minute == minute)
                 entry = _cache.store(main, pdf if stamp is not None and seed else None,
                                      seed, info, retain=retain)
-            # After a page build the UI requests the focused file's next
-            # checkpoint asynchronously, without blocking this PDF response.
+            reserve = launch.take() if launch else None
+            if reserve:
+                reservations = stack.enter_context(ExitStack())
+                reservations.callback(reserve.close)
             if changed_page:
                 preamble.advance(main, previous.metadata, info, overlay)
             elif (reserve and seed == warm and native is not overlay and entry.seed
@@ -886,6 +899,7 @@ def proof(main, page, *, job, opening=False):
         if previous and notes != previous.metadata.notes:
             return None
         pdf_speed.prepare(main, stamp, overlay, job, cached_only=True)
+        _render_tables(main, _layout_stamp(stamp), overlay)
         rel = Path(main.name)
         source = overlay[rel] if rel in overlay else main.read_bytes()
         if previous and preamble.covers(main, previous.metadata, stamp, overlay, source):
