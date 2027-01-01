@@ -120,7 +120,7 @@ python3 tools/setup_page_engine.py
 
 For cross-page edits, follow the [native build instructions](../tools/native_build/README.md), run `python3 tools/setup_native_engine.py` and restart. The app detects the optional binary automatically.
 
-After a complete build, opening or returning to a source file can start one isolated XeTeX worker. It expires after 20 idle seconds. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and a clear SyncTeX location. Edits can change up to five adjacent lines of plain text or one line of an existing simple formula, preserving source line counts.
+Opening a source file can start an isolated XeTeX worker. Eligible large projects can prepare one or three workers during the final pass of the first build. These workers expire after 20 idle seconds. A file switch can target a chapter the worker has yet to read. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and a clear SyncTeX location. Edits can change up to five adjacent lines of plain text or one line of an existing simple formula, preserving source line counts.
 
 - **Native engine** workers can wait just before reading the selected chapter. They follow reflow for up to six pages starting at the first affected page, stopping when the page-builder fingerprint matches and at least one later page remains. Unresolved reflow falls back to a regular build.
 - **Stock engine** workers support single-page edits on the first 24 pages with at least two later pages remaining. They typeset the next page to check that it stays unchanged.
@@ -129,7 +129,7 @@ Both paths check source positions, auxiliary file prefixes and PDF navigation be
 
 ### Measuring edits with no matching PDF
 
-For large papers, selecting a source file can prepare a single offline TeX process in an isolated copy. It can handle a new edit or voice trial. If an input or cross-reference changes unexpectedly, the editor falls back to normal typesetting. The title-page preview can skip expensive package features. For supported NiceTabular grids, a lighter pass can prepare references. The full PDF always runs with the regular template.
+The offline workers run in isolated copies and can handle a new edit or voice trial. If an input or cross-reference changes unexpectedly, the editor falls back to normal typesetting. The title-page preview can skip expensive package features. For supported NiceTabular grids, a lighter pass can prepare references. The full PDF always runs with the regular template.
 
 Run this on your own source ZIP. Replace the filename and all three snippets. The first snippet must occur once. The tool tests two different changes, one as a trial and one as a manual edit, and rejects PDF reuse. Timings exclude model latency, file import and PDF display. Setup and the default two-second idle interval are reported separately. Use `--pause 0` to edit immediately.
 
@@ -139,15 +139,29 @@ python3 tools/benchmark_edits.py paper.zip --edit main.tex 'original text' 'tria
 
 The `incremental_page` field identifies the first replaced page. Zero means a normal build. The `native_cut` flag indicates a successful engine-level stop. The values `full_ms` and `validation_ms` measure a complete PDF build and a trial respectively. Local previews do not count. Compare first builds, immediate edits and edits after idle time separately.
 
-On an Apple M5 with cached packages, five fresh copies of the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783) took a median 12.46 s to build initially. File preparation took a median 270 ms, followed by two seconds of editing time. Median backend timings in milliseconds follow.
+### From an immediate edit after switching files to the painted PDF
 
-| Edit | Manual | Trial |
-| --- | ---: | ---: |
-| Formula on page 8 | 279 | 291 |
-| Two lines of prose on page 1 | 224 | 234 |
-| Shorten a paragraph so text flows back from page 2 | 687 | 695 |
+We used disposable copies of the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783) on an Apple M5 with 16 GiB of RAM and Chromium 149. Each version used its own native engine. Each column reports medians in milliseconds over three runs with fresh projects and cached TeX packages. [Individual timings](benchmarks/xetex-zero-wait-93p.csv)
 
-The [individual measurements](benchmarks/xetex-kernel-93p.csv) include one stock comparison (`baseline`), five warmed runs (1–5) and one run immediately after preparation (0). Immediate edits took 1,208–1,778 ms. In a separate Chromium run, click-to-display times were 425, 390 and 890 ms respectively. Use `--capture NEW_DIR` to keep complete PDFs and `python3 tools/verify_edit_pdfs.py FULL_DIR INCREMENTAL_DIR --pages 93` with PyMuPDF to compare text positions, pixels, links and outlines.
+| Action | Auto at 01458e2 | Updated auto | Updated immediate click |
+| --- | ---: | ---: | ---: |
+| Open project to first page of the full PDF | 12,808 | 9,133 | 9,019 |
+| Change a coefficient on page 8 | 6,457 | 640 | 535 |
+| Rewrite two lines on page 1 | 6,452 | 756 | 602 |
+| Shorten a paragraph so text flows back from page 2 | 1,891 | 1,265 | 1,220 |
+
+Opening excludes ZIP import and browser startup. Changes accumulate. The test positions the viewport, switches source files and writes as soon as the editor unlocks. It never waits for the worker. Timing starts at text replacement and includes scheduling, saving, the request and drawing. The test requires the new full document and waits one more frame after its visible target canvases are ready. Reflow requires both pages. After each measurement the test downloads and checks the PDF before the next switch. Background preparation can overlap these checks. The CSV also reports time from the file switch. Both of the first two edits triggered full builds on the older version.
+
+In one extended automatic run, three further edits back at the formula took 1,586, 1,253 and 1,256 ms. A first build still spends time on large tables and references. For supported templates, estimating label widths saves a draft pass. TeX resolves page numbers and references in the final typesetting run.
+
+Install Python Playwright, Chromium and PyMuPDF. Adapt each `--edit` to your archive with a filename, unique original snippet, replacement, page number or adjacent pair such as `1:2`, and a new visible text marker on the first target page. Omit `--auto` to click immediately. Use `--capture NEW_DIR` to keep complete PDFs.
+
+```sh
+python3 tools/benchmark_edit_display.py paper.zip --pages 93 --auto \
+  --edit pretraining/model_architecture.tex '= A C^\alpha.' '= D C^\alpha.' 8 '= DC'
+```
+
+Use `python3 tools/verify_edit_pdfs.py FULL_DIR INCREMENTAL_DIR --pages 93` to compare text positions, rendered pixels, links and outlines for the same edits. [Earlier backend measurements](benchmarks/xetex-kernel-93p.csv) include trials after a two-second pause and exclude PDF display.
 
 ### Local compiler timings
 

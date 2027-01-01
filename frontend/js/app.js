@@ -28,6 +28,7 @@ let saveOrigin = 'manual', compiledBase = false
 const committedEdits = new Set(['undo', 'redo', ...origins.keys(), 'paste', 'citation', 'figure',
   'replace','replaceAll','format','comment'])
 let autoDelay = 200, lastInput = -Infinity, unsavedSince = null, loadId = 0
+let composing = false, afterComposition = false
 const preview = new Preview($('pages'), error => status('预览失败', error.message))
 
 if (window.InstantPreview) preview.instant = new window.InstantPreview(preview)
@@ -104,12 +105,17 @@ function reportSaveError(error) {
 }
 
 function cancelAutoBuild() {
+  afterComposition = false
   clearTimeout(compileTimer)
   if (pending?.automatic) pending = false
 }
 
 function noteChange(typing = false) {
-  if (!typing) preview.instant?.clear()
+  afterComposition = false
+  if (!typing) {
+    preparation = null
+    preview.instant?.clear()
+  }
   revision++
   preview.clearProof()
   pending = false
@@ -140,17 +146,42 @@ $('toggleProfile').onclick = () => {
   build({force:true})
 }
 
-// Hint the source a user is likely to edit next. This returns no PDF.
-let lastPreparation = 0
-function prepareEdit(onActivity = false) {
-  if (!project || !file || project.strict || compiled !== revision || !preview.sync ||
-      preview.numPages < 12 || !/\.tex$/i.test(file)) return
-  // A worker times out after 20 seconds. A return to the editor after a
-  // reading pause is a useful hint. Never keep waking TeX on a timer.
-  if (onActivity && performance.now()-lastPreparation < 15000) return
-  lastPreparation = performance.now()
-  // A hint only. The server validates the PDF generation and input graph.
-  api('prepareEdit', {sync:preview.sync}).catch(() => {})
+// The server tracks one active file. Send one hint at a time and retain only
+// the latest target across rapid file switches. Never await a hint in build().
+let preparation, preparing
+function sameTarget(hint, name = file) {
+  return hint && hint.owner === project && hint.file === name && hint.sync === preview.sync
+}
+
+async function sendPreparation(hint) {
+  preparing = hint
+  hint.start = performance.now()
+  try {
+    hint.accepted = await api('prepareEdit', {file:hint.file, sync:hint.sync}) === true
+  } catch { hint.accepted = false }
+  preparing = null
+  const next = preparation
+  if (next && next !== hint) {
+    if (sameTarget(next, next.file) && !project.strict && compiled === revision && !busy)
+      sendPreparation(next)
+    else preparation = null
+  }
+}
+
+function prepareEdit(onActivity = false, name = file) {
+  if (!project || !name || project.strict || compiled !== revision || !preview.sync ||
+      preview.numPages < 12 || !/\.tex$/i.test(name) ||
+      (onActivity && (busy || cm.getOption('readOnly')))) return
+  // Accepted hints expire with the worker. A busy or unsupported backend
+  // returns false, so keep the normal debounce and retry only on later activity.
+  if (sameTarget(preparation, name) && (preparation.accepted === undefined ||
+      performance.now()-preparation.start < (preparation.accepted ? 15000 : 1000))) return
+  preparation = sameTarget(preparing, name) ? preparing : {owner:project, file:name, sync:preview.sync}
+  if (!preparing) sendPreparation(preparation)
+}
+
+function warmEdit() {
+  return sameTarget(preparation) && preparation.accepted && performance.now()-preparation.start < 15000
 }
 
 // A proof only serves the viewport, never downloads or build status.
@@ -185,6 +216,11 @@ async function requestProof(job, current) {
 // request, so work for an obsolete revision cannot pile up behind a long job.
 function build({force = false, automatic = false, resume = false, refresh = false, targetPage} = {}) {
   if (!project || (automatic && !$('auto').checked)) return
+  if (automatic && composing) {
+    afterComposition = true
+    return
+  }
+  afterComposition = false
   clearTimeout(compileTimer)
   if (force) {
     preview.instant?.clear()
@@ -237,8 +273,17 @@ async function runBuild(job, resume, refresh) {
     const opts = {client, resume, strict:!!project.strict}
     if (job.force) opts.force = true
     else if (file === project.main && Number.isInteger(editLine)) opts.editLine = editLine
-    if (!job.force && !refresh && compiled !== job.version) requestProof(job, current)
+    if (!job.force && !refresh && compiled !== job.version) {
+      // Give an accepted standby run a head start before doing a second
+      // source scan and decoding large images for a temporary proof.
+      if (warmEdit()) job.proofTimer = setTimeout(() => {
+        if (current() && !pending?.force && (!job.automatic || $('auto').checked)) requestProof(job, current)
+      }, 300)
+      else requestProof(job, current)
+    }
+    if (job.force || compiled !== job.version) preparation = null
     const blob = await api('build', opts, null, job.controller.signal)
+    clearTimeout(job.proofTimer)
     if (!current() || pending?.force) return
     const elapsed = Math.round(performance.now() - start)
     autoDelay = Math.min(400, Math.max(200, Math.round(elapsed / 4)))
@@ -284,6 +329,7 @@ async function runBuild(job, resume, refresh) {
     }
   } finally {
     clearTimeout(job.timer)
+    clearTimeout(job.proofTimer)
     if (busy === job) {
       const next = pending
       busy = pending = false
@@ -304,7 +350,11 @@ async function load(next, name, voiceGuard) {
   try {
     await save()
     const savedRevision = revision
-    const content = await api('read', {id: next.id, file: name})
+    const reading = api('read', {id: next.id, file: name})
+    // Overlap the disposable standby launch with reading and opening this
+    // file. Never hint a different project with the current PDF token.
+    if (ticket === loadId && project === next && !busy) prepareEdit(false, name)
+    const content = await reading
     if (ticket !== loadId || origin !== project || (locating && !voiceGuard())) return
     // Read-only blocks keystrokes, but a pending callback can still change
     // CodeMirror. Keep the current buffer and its history together.
@@ -331,6 +381,7 @@ async function load(next, name, voiceGuard) {
       next.positions.set(file, {cursor:cm.getCursor(), scroll:cm.getScrollInfo().top})
       if (name !== file) window.editorFiles?.remember(next,file,old)
     }
+    if (name !== file) lastInput = -Infinity
     project = next
     preview.instant?.clear()
     file = name
@@ -369,6 +420,30 @@ async function load(next, name, voiceGuard) {
   }
 }
 
+function scheduleEdit(wait, quick) {
+  if (composing) {
+    afterComposition = true
+    return
+  }
+  const launch = () => build({automatic:true})
+  // An edit can arrive before prepareEdit returns. Check at the early
+  // deadline and retain the original pause on refusal, expiry or timeout.
+  if (quick < wait && sameTarget(preparation) && preparation.accepted !== false) {
+    compileTimer = setTimeout(() => {
+      if (warmEdit()) launch()
+      else compileTimer = setTimeout(launch, wait - quick)
+    }, quick)
+  } else compileTimer = setTimeout(launch, wait)
+}
+
+// A long pause while choosing an IME candidate is not a completed edit.
+cm.getInputField().addEventListener('compositionstart', () => { composing = true })
+cm.getInputField().addEventListener('compositionend', () => {
+  composing = false
+  if (!afterComposition) return
+  afterComposition = false
+  scheduleEdit(200, 120)
+})
 cm.on('focus', () => prepareEdit(true))
 cm.on('mousedown', () => prepareEdit(true))
 cm.on('change', (_, change) => {
@@ -394,11 +469,12 @@ cm.on('change', (_, change) => {
     }
     // A longer pause during sustained local typesetting avoids repeatedly
     // starting two obsolete TeX processes between adjacent keystrokes.
-    const burst = preview.instant && !$('instant').hidden && now - lastInput < 400
+    const typing = now - lastInput < 400
+    const burst = typing && (warmEdit() || (preview.instant && !$('instant').hidden))
     lastInput = now
     // Coalesce adjacent changes in one operation (e.g. figure + graphicx).
     const wait = committedEdits.has(change.origin) ? 16 : burst ? 420 : preview.numPages >= 12 ? 200 : autoDelay
-    compileTimer = setTimeout(() => build({automatic:true}), wait)
+    scheduleEdit(wait, typing ? 320 : 120)
   } else status('已修改 · 待编译')
 })
 cm.on('cursorActivity', () => {

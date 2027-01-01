@@ -1,4 +1,4 @@
-"""One disposable, single-use TeX pass parked before the likely next edit.
+"""Single-use TeX passes parked before the likely next edit.
 
 Only the interactive, fixed-point path can consume it. A mismatch,
 expiry or pipe failure falls back to the normal compiler. Nothing is dumped
@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 
-from . import hardware, page_checkpoint, tex_compat, tex_kernel
+from . import build_graph, hardware, page_checkpoint, tex_compat, tex_kernel
 
 _IDLE_SECONDS = 20
 _RAPID_SECONDS = 0.9
@@ -85,7 +85,7 @@ def _main_sensitive(main, data, overlay):
     return _sensitive(main, data)
 
 
-def _other_inputs_safe(main, stamp, overlay, *, clock_reads=None):
+def _other_inputs_safe(main, stamp, overlay, *, clock_reads=None, extra=None):
     # Only needed at launch. Consumption requires an identical stamp and
     # identical overlays for every input other than the main source.
     budget = 8 * 1024 * 1024
@@ -97,8 +97,10 @@ def _other_inputs_safe(main, stamp, overlay, *, clock_reads=None):
         if data is None:
             if path.stat().st_size > budget:
                 return False
-            with path.open('rb') as stream:
+            with open(path, 'rb', opener=build_graph._open_source) as stream:
                 data = stream.read(budget + 1)
+        if extra is not None and not name.endswith('.tex'):
+            extra[path.relative_to(main.parent)] = data
         budget -= len(data)
         if budget < 0 or _sensitive(main, data):
             return False
@@ -131,8 +133,9 @@ atexit.register(clear)
 
 
 class _Pass:
-    timer = child = writer = prepared_pdf = None
-    kernel = chapter_gate = False
+    timer = child = writer = prepared_pdf = parsed = pending = None
+    kernel = chapter_gate = shared = forward = False
+    spares = chunks = ()
 
     def __init__(self, main, info, overlay, prefix, source, focus):
         self.main = main
@@ -161,7 +164,7 @@ class _Pass:
                 raise ValueError('Expected a private chapter')
             slot.write_bytes(br'\errmessage{Premature chapter read}')
         env = options[0] if options else None
-        if (self.isolated and getattr(self, 'original', None) and self.info.sync.boundaries
+        if (self.isolated and getattr(self, 'original', None) and (self.shared or self.info.sync.boundaries)
                 and tex_kernel.enabled()):
             env = tex_kernel.configure(args, self.out, env, parked=True)
             self.kernel = True
@@ -238,6 +241,13 @@ class _Pass:
                 and _other_files(overlay, self.focus) == self.overlay)
 
     def close(self):
+        if self.parsed or self.pending:
+            from . import tex_reserve
+            tex_reserve.collect(self)
+            tex_reserve.finish_refill(self)
+        for standby in self.spares:
+            standby.close()
+        self.spares = ()
         self.stop_feeding()
         if self.timer:
             self.timer.cancel()
@@ -388,6 +398,9 @@ def publish(worker, info):
             worker.info = info
             worker.arm()
             _idle = worker
+            if worker.shared:
+                from . import tex_reserve
+                tex_reserve.schedule(worker)
         except RuntimeError:
             worker.close()
 
@@ -431,7 +444,7 @@ def saved_chapter(main, previous, stamp):
     """
     with _lock:
         worker = _idle
-        if (not worker or not worker.chapter_gate or not stamp
+        if (not worker or not (worker.chapter_gate or worker.shared and worker.remainder is not None) or not stamp
                 or not worker.matches(main, previous, stamp, worker.overlay)):
             return
         focus = worker.focus
@@ -447,6 +460,23 @@ def saved_chapter(main, previous, stamp):
             return trial_overlay(main, previous, focus, worker.disk_body, data)
     except OSError:
         return
+
+
+def select(main, info, focus):
+    """The compiler lock serializes selection and consumption."""
+    from . import tex_reserve
+    with _lock:
+        return bool(_idle and _idle.shared and _idle.main == main and _idle.info is info
+                    and tex_reserve.select(_idle, focus))
+
+
+def advance(main, previous, info, overlay):
+    from . import tex_reserve
+    # A consumed pass is owned by the current build's ExitStack. Neither
+    # expiry nor a concurrent focus request can free it during this handoff.
+    worker = _consuming
+    return (worker and worker.main == main and worker.info is previous
+            and tex_reserve.advance(worker, info, overlay))
 
 
 def ready(main, info, focus):
@@ -471,7 +501,7 @@ def trial_overlay(main, info, focus, old, text):
         return
 
 
-def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=None, finish_page=None):
+def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=None, finish_page=None, refill=None):
     """Finish with the *current* body. The caller still verifies every auxiliary."""
     global _idle, _consuming
     with _lock:
@@ -482,6 +512,11 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
             return
         worker.timer.cancel()
     try:
+        if worker.shared:
+            from . import tex_reserve
+            holder = worker
+            worker = tex_reserve.closest(holder)
+            tex_reserve.collect(holder, worker)
         if not worker.matches(main, previous, stamp, overlay):
             return
         focus = worker.focus
@@ -501,6 +536,8 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
                 planned = page_checkpoint.plan(worker, data)
             except (ValueError, OverflowError, page_checkpoint.zlib.error):
                 pass
+        if worker.shared and not planned:
+            return
         if not planned and worker.remainder is None and not data.startswith(worker.prefix):
             return
         # Stop the nonblocking writer before Job.finish switches the same
@@ -527,6 +564,8 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
             _consuming = worker
         # After a writing pause the next pass can use idle time instead of
         # competing with the PDF that the user is currently waiting for.
+        if planned and worker.shared and refill:
+            refill(worker)
         if not planned and on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
             job.check()
             # Do not delay the current input pipe while building the next

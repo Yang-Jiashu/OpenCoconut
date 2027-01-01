@@ -23,7 +23,72 @@
  
 --- a/crates/engine_xetex/xetex/xetex-xetex0.c
 +++ b/crates/engine_xetex/xetex/xetex-xetex0.c
-@@ -16913,6 +16913,8 @@
+@@ -3691,6 +3691,21 @@
+ /*:1434*/
+ 
+ 
++/* Cache positive control-sequence lookups, never their definitions. TeX
++ * retains the name-to-index mapping but can rebind a command at any time.
++ * Compare the full sequence, including non-BMP characters, on every hit. */
++struct oc_name {
++    int32_t length, id;
++    UnicodeScalar chars[32];
++};
++static struct oc_name oc_names[8192];
++
++void oc_reset_names(void);
++void oc_reset_names(void)
++{
++    memset(oc_names, 0, sizeof oc_names);
++}
++
+ int32_t
+ id_lookup(int32_t j, int32_t l)
+ {
+@@ -3699,6 +3714,14 @@
+     int32_t p;
+     int32_t k;
+     int32_t ll;
++    struct oc_name *entry = NULL;
++    if (l > 0 && l <= 32 && !in_initex_mode) {
++        const UnicodeScalar *s = buffer + j;
++        uint32_t key = (uint32_t) l * 281u + s[0] * 137u + s[l-1] * 31u + s[l/2];
++        entry = &oc_names[key & 8191];
++        if (entry->length == l && !memcmp(s, entry->chars, l * sizeof *s))
++            return entry->id;
++    }
+ 
+     h = 0;
+ 
+@@ -3778,6 +3801,11 @@
+     }
+ 
+ found:
++    if (entry && p != UNDEFINED_CONTROL_SEQUENCE) {
++        memcpy(entry->chars, buffer + j, l * sizeof *buffer);
++        entry->length = l;
++        entry->id = p;
++    }
+     return p;
+ }
+ 
+@@ -5166,7 +5194,14 @@
+ restart:
+     cur_cs = 0;
+ 
+-    if (cur_input.state != TOKEN_LIST) { /*355:*/
++    /* Macro expansion accounts for most calls. Pop exhausted argument
++     * lists before entering the slower file and alignment scanner. */
++    while (cur_input.state == TOKEN_LIST && cur_input.loc == TEX_NULL &&
++           cur_input.index == PARAMETER) {
++        input_ptr--;
++        cur_input = input_stack[input_ptr];
++    }
++    if (__builtin_expect(cur_input.state != TOKEN_LIST, 0)) { /*355:*/
+     texswitch:
+         if (cur_input.loc <= cur_input.limit) {
+             cur_chr = buffer[cur_input.loc];
+@@ -16913,6 +16948,8 @@
  }
  
  
@@ -32,7 +97,7 @@
  void
  main_control(void)
  {
-@@ -16922,6 +16924,10 @@
+@@ -16922,6 +16959,10 @@
          begin_token_list(LOCAL(every_job), EVERY_JOB_TEXT);
  
  big_switch: /* big_switch */
@@ -130,4 +195,181 @@
 +            oc_before_input(name_of_file);
          handle = ttstub_input_open (name_of_file, (ttbc_file_format) filefmt, 0);
      }
+ 
+@@ -140,6 +143,7 @@
+     (*f)->savedChar = -1;
+     (*f)->skipNextLF = 0;
+     (*f)->handle = handle;
++    (*f)->next = (*f)->filled = 0;
+ 
+     if (mode == AUTO) {
+         /* sniff encoding form */
+@@ -173,6 +177,35 @@
+ }
+ 
+ 
++/* After BOM detection UFILE is sequential. A partial read can stop at a
++ * pipe boundary. Never try to fill the entire block before returning. */
++static inline int
++oc_read_byte(UFILE *f)
++{
++    if (f->next == f->filled) {
++        ssize_t n = ttstub_input_read_partial(f->handle, (char *) f->bytes, sizeof f->bytes);
++        if (n < 0)
++            _tt_abort("unable to read XeTeX source");
++        if (n == 0)
++            return EOF;
++        f->next = 0;
++        f->filled = (unsigned short) n;
++    }
++    return f->bytes[f->next++];
++}
++
++static int
++oc_read_utf16_unit(UFILE *f)
++{
++    int a = oc_read_byte(f);
++    if (a == EOF)
++        return EOF;
++    int b = oc_read_byte(f);
++    if (b == EOF)
++        return 0xfffd;
++    return f->encodingMode == UTF16BE ? (a << 8) | b : (b << 8) | a;
++}
++
+ static void
+ buffer_overflow(void)
+ {
+@@ -241,17 +274,17 @@
+             byteBuffer = xmalloc(buf_size + 1);
+ 
+         /* Recognize either LF or CR as a line terminator; skip initial LF if prev line ended with CR.  */
+-        i = ttstub_input_getc (f->handle);
++        i = oc_read_byte(f);
+         if (f->skipNextLF) {
+             f->skipNextLF = 0;
+             if (i == '\n')
+-                i = ttstub_input_getc (f->handle);
++                i = oc_read_byte(f);
+         }
+ 
+         if (i != EOF && i != '\n' && i != '\r')
+             byteBuffer[bytesRead++] = i;
+         if (i != EOF && i != '\n' && i != '\r')
+-            while (bytesRead < buf_size && (i = ttstub_input_getc(f->handle)) != EOF && i != '\n' && i != '\r')
++            while (bytesRead < buf_size && (i = oc_read_byte(f)) != EOF && i != '\n' && i != '\r')
+                 byteBuffer[bytesRead++] = i;
+ 
+         if (i == EOF && errno != EINTR && bytesRead == 0)
+@@ -384,25 +417,25 @@
+ 
+     switch (f->encodingMode) {
+         case UTF8:
+-            c = rval = ttstub_input_getc(f->handle);
++            c = rval = oc_read_byte(f);
+             if (rval != EOF) {
+                 uint16_t extraBytes = bytesFromUTF8[rval];
+                 switch (extraBytes) {
+                 /* note: code falls through cases! */
+                 case 3:
+-                    c = ttstub_input_getc(f->handle);
++                    c = oc_read_byte(f);
+                     if (c < 0x80 || c >= 0xC0)
+                         goto bad_utf8;
+                     rval <<= 6;
+                     rval += c;
+                 case 2:
+-                    c = ttstub_input_getc(f->handle);
++                    c = oc_read_byte(f);
+                     if (c < 0x80 || c >= 0xC0)
+                         goto bad_utf8;
+                     rval <<= 6;
+                     rval += c;
+                 case 1:
+-                    c = ttstub_input_getc(f->handle);
++                    c = oc_read_byte(f);
+                     if (c < 0x80 || c >= 0xC0)
+                         goto bad_utf8;
+                     rval <<= 6;
+@@ -411,8 +444,8 @@
+                     break;
+ 
+                 bad_utf8:
+-                    if (c != EOF)
+-                        ttstub_input_ungetc(f->handle, c);
++                    if (c != EOF && f->next)
++                        f->next--;
+                 case 5:
+                 case 4:
+                     bad_utf8_warning();
+@@ -429,45 +462,22 @@
+             break;
+ 
+         case UTF16BE:
+-            rval = ttstub_input_getc(f->handle);
+-            if (rval != EOF) {
+-                rval <<= 8;
+-                rval += ttstub_input_getc(f->handle);
+-                if (rval >= 0xd800 && rval <= 0xdbff) {
+-                    int lo = ttstub_input_getc(f->handle);
+-                    lo <<= 8;
+-                    lo += ttstub_input_getc(f->handle);
+-                    if (lo >= 0xdc00 && lo <= 0xdfff)
+-                        rval = 0x10000 + (rval - 0xd800) * 0x400 + (lo - 0xdc00);
+-                    else {
+-                        rval = 0xfffd;
+-                        f->savedChar = lo;
+-                    }
+-                } else if (rval >= 0xdc00 && rval <= 0xdfff)
++        case UTF16LE:
++            rval = oc_read_utf16_unit(f);
++            if (rval >= 0xd800 && rval <= 0xdbff) {
++                int lo = oc_read_utf16_unit(f);
++                if (lo >= 0xdc00 && lo <= 0xdfff)
++                    rval = 0x10000 + (rval - 0xd800) * 0x400 + (lo - 0xdc00);
++                else {
+                     rval = 0xfffd;
+-            }
++                    f->savedChar = lo;
++                }
++            } else if (rval >= 0xdc00 && rval <= 0xdfff)
++                rval = 0xfffd;
+             break;
+ 
+-        case UTF16LE:
+-            rval = ttstub_input_getc(f->handle);
+-            if (rval != EOF) {
+-                rval += (ttstub_input_getc(f->handle) << 8);
+-                if (rval >= 0xd800 && rval <= 0xdbff) {
+-                    int lo = ttstub_input_getc(f->handle);
+-                    lo += (ttstub_input_getc(f->handle) << 8);
+-                    if (lo >= 0xdc00 && lo <= 0xdfff)
+-                        rval = 0x10000 + (rval - 0xd800) * 0x400 + (lo - 0xdc00);
+-                    else {
+-                        rval = 0xfffd;
+-                        f->savedChar = lo;
+-                    }
+-                } else if (rval >= 0xdc00 && rval <= 0xdfff)
+-                    rval = 0xfffd;
+-            }
+-            break;
+-
+         case RAW:
+-            rval = ttstub_input_getc(f->handle);
++            rval = oc_read_byte(f);
+             break;
+ 
+         default:
+--- a/crates/engine_xetex/xetex/xetex-io.h
++++ b/crates/engine_xetex/xetex/xetex-io.h
+@@ -15,6 +15,10 @@
+     short skipNextLF;
+     short encodingMode;
+     void *conversionData;
++    /* Private to each input level. Encoding detection and seeks precede
++     * the first read. The bridge hashes the rest of a file on close. */
++    unsigned short next, filled;
++    unsigned char bytes[8192];
+ } UFILE;
+ 
  

@@ -26,6 +26,8 @@ _UNSAFE_CELL = re.compile(br'\\(?:node|draw|path|coordinate|begin|end|special|Co
 # Check the loaded versions inside the worker, including offline/user bundles.
 # Do the half-dimension operations separately: a single scaled point of
 # rounding affects later rows, especially inside a resized or rotated table.
+# Use the driver's center mark and picture serial directly. Retain the actual
+# cell box so deferred writes inside its contents still reach the auxiliary.
 _PASS = b''.join(line.strip() for line in br"""
 \makeatletter\ExplSyntaxOn
 \str_if_eq:eeT{\csname ver@nicematrix.sty\endcsname}{2022/03/11~v6.8~Enhanced~arrays~with~the~help~of~PGF/TikZ}{
@@ -33,7 +35,6 @@ _PASS = b''.join(line.strip() for line in br"""
 \str_if_eq:eeT{\csname ver@pgfsys-xetex.def\endcsname}{2021/05/15~v3.1.9a~(3.1.9a)}{
 \cs_if_exist:NT\__nicematrix_node_for_cell:{
 \cs_set_protected:Npn\__nicematrix_node_for_cell:{
-\pgfpicture\pgfsetbaseline\c_zero_dim\pgfrememberpicturepositiononpagetrue
 \global\pgf@picmaxx=.5\wd\l__nicematrix_cell_box
 \global\pgf@picminx=-\pgf@picmaxx
 \pgf@x=\ht\l__nicematrix_cell_box
@@ -45,9 +46,15 @@ _PASS = b''.join(line.strip() for line in br"""
 \global\pgf@picminy=-\pgf@picmaxy
 \global\advance\pgf@picmaxy by \pgf@y
 \global\advance\pgf@picminy by \pgf@y
-\pgftransformxshift{\pgf@picminx}
-\pgfqboxsynced{\l__nicematrix_cell_box}
-\endpgfpicture
+\global\advance\pgf@picture@serial@count by 1\relax
+\setbox\l__nicematrix_cell_box=\hbox{
+\hbox to 0pt{\kern\pgf@picmaxx
+\pgfsys@markposition{pgfid\the\pgf@picture@serial@count}\hss}
+\box_use_drop:N\l__nicematrix_cell_box}
+\wd\l__nicematrix_cell_box=2\pgf@picmaxx
+\ht\l__nicematrix_cell_box=\pgf@picmaxy
+\dp\l__nicematrix_cell_box=-\pgf@picminy
+\box_use_drop:N\l__nicematrix_cell_box
 }}}}}
 \ExplSyntaxOff\makeatother
 """.splitlines())

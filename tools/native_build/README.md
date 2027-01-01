@@ -4,6 +4,8 @@ This optional build applies the [OpenCoconut patch](../../native/xetex/engine.pa
 
 XeTeX can pause before opening the chapter under edit. At each page break it records a fingerprint of selected page-builder fields and pending nodes. An isolated worker can stop when a fingerprint matches or when it reaches the requested limit. A match alone cannot prove that arbitrary TeX macros have the same state. The application also checks the edit, source map, auxiliary files and PDF before reusing later pages. The bridge batches sequential font-map reads, and the PDF driver can reuse maps loaded while the worker waited for an edit.
 
+Within each TeX pass, a small table caches control sequence names and indices. Hits compare the full Unicode name and still resolve the current definition. Sequential source reads use partial blocks of up to 8 KiB so that a pipe can pause at a chapter boundary. The token scanner skips exhausted macro argument lists before dispatching to the general scanner.
+
 ## Local build
 
 Install a current stable Rust toolchain with Cargo, Python 3.9+, a C/C++ compiler and `patch`. Install the development libraries used by [Tectonic's build](https://github.com/tectonic-typesetting/tectonic/blob/tectonic%400.17.0/.github/actions/pkgconfig-deps/action.yml).
@@ -43,6 +45,7 @@ The changes in `dvipdfmx.patch` are distributed under GPL-2.0-or-later. The patc
 | `engine_xetex/xetex/xetex-shipout.c` | 2016–2018 The Tectonic Project | MIT |
 | `engine_xetex/xetex/xetex-xetex0.c` | 2016–2022 The Tectonic Project | MIT |
 | `engine_xetex/xetex/xetex-io.c` | 2016–2019 The Tectonic Project | MIT |
+| `engine_xetex/xetex/xetex-io.h` | 2016–2018 The Tectonic Project | MIT |
 | `bridge_core/support/support.c` | 2017–2021 the Tectonic Project | MIT |
 | `engine_xdvipdfmx/xdvipdfmx/dvipdfmx.c` | 1998–1999 Mark A. Wicks, 2002–2020 Jin-Hwan Cho, Matthias Franz, Shunsaku Hirata and the DVIPDFMx project team, 2006 SIL | GPL-2.0-or-later |
 

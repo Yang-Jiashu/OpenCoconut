@@ -1,4 +1,4 @@
-"""Compare two benchmark_edits --capture runs offline with PyMuPDF.
+"""Compare two benchmark_edits or benchmark_edit_display captures with PyMuPDF.
 
 Use a separate complete run with OPENCOCONUT_PAGE_ENGINE=0 as the reference.
 Both runs must use the same archive and edits. Rendering and comparison time
@@ -30,9 +30,10 @@ def _pixels(page, dpi):
 
 def _sequence(directory):
     names = {p.name for p in directory.glob('*.pdf')}
-    count = (len(names) - 1) // 2
+    stages = ('trial', 'manual') if any(n.endswith('-trial.pdf') for n in names) else ('manual',)
+    count = (len(names) - 1) // len(stages)
     expected = ['initial.pdf'] + [f'{i:03d}-{stage}.pdf'
-                                  for i in range(1, count + 1) for stage in ('trial', 'manual')]
+                                  for i in range(1, count + 1) for stage in stages]
     if count < 1 or names != set(expected):
         raise ValueError(f'Incomplete benchmark capture in {directory}')
     return expected

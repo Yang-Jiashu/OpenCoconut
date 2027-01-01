@@ -16,7 +16,7 @@ from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, hardware, stage_plan, tex_compat
 from . import page_checkpoint, pdf_speed, preamble, table_pass
-from . import synctex, tex_kernel
+from . import reference_seed, synctex, tex_kernel, tex_reserve
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
@@ -53,6 +53,7 @@ class _LastBuild(NamedTuple):
     sync: Optional[synctex.Index] = None
     graph: Optional[build_graph.Graph] = None
     rules: frozenset = frozenset()
+    chapters: Optional[dict] = None
 
 
 class _CheckedEdit(NamedTuple):
@@ -163,7 +164,7 @@ def _promote_trial(main, previous, stamp, minute, job):
         if stamp != _stamp(main.parent):
             raise ValueError('项目在编译期间发生变化，请重新编译。')
         info = _LastBuild(trial.comparable, stamp, minute, trial.base.notes, False, trial.index, graph,
-                          trial.rules)
+                          trial.rules, tex_reserve.snapshot(main, stamp))
         with _CACHE_LOCK:
             # The previous version is still useful for an immediate undo.
             # Across a minute boundary it can supply only a marked proof.
@@ -452,10 +453,17 @@ def _table_seed(main, stamp, overlay, job, work, deadline):
             return {}
         # Generate all labels including .out and nested .aux, but skip
         # font embedding and PDF output until the ordinary convergence run.
-        args, cwd, out, deps = _stage(main, {}, 'clean', work/'references', draft, False, stamp)
-        args[1:1] = ['--only-cached', '--outfmt', 'xdv', '-r', '1']
+        # A bounded source scan can provide provisional label widths for
+        # the draft only. Never pass these hints to the publishing engine.
+        hints = reference_seed.build(main, stamp, overlay) if tex_kernel.enabled() else {}
+        args, cwd, out, deps = _stage(main, hints, 'warm' if hints else 'clean',
+                                      work/'references', draft, False, stamp)
+        args[1:1] = ['--only-cached', '--outfmt', 'xdv', '-r', '0' if hints else '1']
+        options = {}
+        if tex_kernel.enabled():
+            options['env'] = tex_kernel.configure(args, out)
         result = job.run(args, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         timeout=min(18, deadline - time.monotonic()))
+                         timeout=min(18, deadline - time.monotonic()), **options)
         seed = _snapshot(out, main, deps) if not result.returncode else {}
         if (Path(main.with_suffix('.aux').name) in seed and
                 all(name.suffix in _AUX and not (main.parent / name).exists() for name in seed)
@@ -605,7 +613,7 @@ def prepare_edit(main, filename, token, job):
                 or focus.is_absolute() or '..' in focus.parts or focus.suffix.lower() != '.tex'
                 or str(main.parent / focus) not in info.graph.sources):
             return False
-        if preamble.ready(main, info, focus):
+        if preamble.select(main, info, focus) or preamble.ready(main, info, focus):
             return True
         stamp = _stamp(main.parent)
         if not stamp or info.stamp != stamp:
@@ -672,6 +680,9 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             if prepared:
                 return prepared
         interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
+        changed = tex_reserve.changed(main, previous.metadata, stamp) if interactive and previous else None
+        if changed:
+            preamble.select(main, previous.metadata, changed)
         fast = preamble.saved_chapter(main, previous.metadata, stamp) if interactive and previous else None
         if fast:
             overlay, notes = fast, previous.metadata.notes
@@ -695,6 +706,10 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 return _stage(main, seed, 'probe', directory / 'probe', inputs, stamp=layout)
 
             parked = candidate = None
+            if changed and probe and not preamble.ready(main, previous.metadata, changed):
+                # A save may win the race against a file-focus request. The
+                # old bytes are fixed by the previous dependency graph.
+                tex_reserve.recover(main, previous.metadata, stamp, changed, overlay, warm, job)
             if interactive and probe:
                 # The current TeX pass can finish while the next one reads the
                 # same prefix. Keep the candidate private until aux convergence
@@ -710,7 +725,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                         speculative.callback(candidate.close)
 
                 parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack, prepare_next,
-                                       finish_page=page_finisher(main, previous.metadata, job))
+                                       finish_page=page_finisher(main, previous.metadata, job),
+                                       refill=lambda worker: tex_reserve.refill(worker, stamp, overlay, warm, job))
             else:
                 preamble.clear()
             if fast and not isinstance(parked, page_checkpoint.Result):
@@ -726,6 +742,13 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             deadline = time.monotonic() + 600
             if interactive and not previous:
                 warm = _table_seed(main, layout, overlay, job, Path(work), deadline)
+            chapters = tex_reserve.snapshot(main, stamp) if interactive else None
+            reserve = None
+            if interactive and not previous and warm and chapters:
+                reserve = tex_reserve.start(main, stamp, chapters, overlay, warm, job)
+                if reserve:
+                    reservations = stack.enter_context(ExitStack())
+                    reservations.callback(reserve.close)
             changed_page = 0
             try:
                 if isinstance(parked, page_checkpoint.Result):
@@ -755,7 +778,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     pass  # The optimization must never turn a valid PDF into an error.
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
-            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph, frozenset(rules or ()))
+            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph, frozenset(rules or ()), chapters)
             with _CACHE_LOCK:
                 retain = bool(graph and previous and previous.metadata.graph
                               and previous.metadata.minute == minute)
@@ -763,7 +786,13 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                                      seed, info, retain=retain)
             # After a page build the UI requests the focused file's next
             # checkpoint asynchronously, without blocking this PDF response.
-            if interactive and not changed_page and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
+            if changed_page:
+                preamble.advance(main, previous.metadata, info, overlay)
+            elif (reserve and seed == warm and native is not overlay and entry.seed
+                  and _can_probe(main, entry.seed, overlay, stamp, stamp) and tex_reserve.bind(reserve, info)):
+                reservations.pop_all()
+                preamble.publish(reserve, info)
+            elif interactive and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
                 if (candidate and parked and seed == warm and info.comparable and info.graph
                         and candidate.matches(main, previous.metadata, stamp, overlay)):
                     speculative.pop_all()

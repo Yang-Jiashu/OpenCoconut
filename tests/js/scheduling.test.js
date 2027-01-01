@@ -9,7 +9,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 
 // Run the production event handlers against a virtual clock. Each simulated
 // compiler response can complete independently, even after abort or navigation.
-function editor() {
+function editor({holdRead = false} = {}) {
   let time = 0, seq = 0, text = '', releaseRender
   const timers = new Map(), ui = {}, events = {}, requests = [], builds = [], proofs = [], shown = []
   function element(id) {
@@ -32,7 +32,8 @@ function editor() {
     time = end
   }
   const cm = {
-    getValue:() => text, setValue:v => { text = v }, setOption(){}, clearHistory(){}, refresh(){},
+    getValue:() => text, setValue:v => { text = v }, setOption(){}, getOption(){}, clearHistory(){}, refresh(){},
+    getInputField:() => ({addEventListener(name,fn){ events[name] = fn }}),
     on(name, fn){ events[name] = fn }
   }
   const preview = {
@@ -63,6 +64,10 @@ function editor() {
     fetch(_, options) {
       const req = {...JSON.parse(options.body), time, headers:options.headers, signal:options.signal}
       requests.push(req)
+      if (req.op === 'prepareEdit' || (holdRead && req.op === 'read'))
+        return new Promise(resolve => {
+          req.reply = value => resolve({ok:true, headers:{get(){}}, json:() => ({value})})
+        })
       if (req.op !== 'build' && req.op !== 'proof') {
         return {ok:true, headers:{get(){}}, json:() => ({value:'example'})}
       }
@@ -81,7 +86,11 @@ function editor() {
   const run = source => vm.runInContext(source, context)
   run(script)
   run("project = {id:'a',main:'main.tex'}; file = 'main.tex'; old = ''")
-  return {run, ui, builds, proofs, shown, preview, tick,
+  return {run, ui, builds, proofs, shown, preview, tick, events, requests,
+    hints:() => requests.filter(r => r.op === 'prepareEdit'),
+    longPaper(){
+      run("project.files = []; compiled = revision; preview.numPages = 93; preview.sync = 'base'")
+    },
     saves:() => requests.filter(r => r.op === 'save'),
     edit(value, origin = '+input', line){ text = value; events.change(cm, {origin, from:{line}}) },
     auto(enabled){ ui.auto.checked = enabled; ui.auto.onchange() },
@@ -551,4 +560,155 @@ test('only an edit to the current main document can hint where to pause the next
   e.enter()
   await e.tick()
   assert.equal(e.builds[1].editLine, undefined)
+})
+
+
+test('read and prepare overlap, and an accepted hint speeds up the first edit', async () => {
+  const e = editor({holdRead:true})
+  e.longPaper()
+  const loading = e.run("load(project, 'intro.tex')")
+  await e.tick()
+  assert.deepEqual(e.requests.map(r => [r.op,r.file]), [['read','intro.tex'],['prepareEdit','intro.tex']])
+  assert.equal(e.hints()[0].sync,'base')
+  e.requests[0].reply('old')
+  await loading
+  e.events.focus()
+  e.edit('updated')
+  await e.tick(80)
+  e.hints()[0].reply(true)
+  await e.tick(39)
+  assert.equal(e.builds.length,0)
+  await e.tick(1)
+  assert.equal(e.hints().length,1)
+  assert.equal(e.builds[0].time,120)
+  assert.equal(e.saves()[0].file,'intro.tex')
+  assert.equal(e.saves()[0].text,'updated')
+  assert.equal(e.proofs.length,0)
+  e.builds[0].finish('already complete')
+  await e.tick(500)
+  assert.equal(e.proofs.length,0)
+  assert.deepEqual(e.shown,['already complete'])
+})
+
+test('refused and unanswered hints never block builds or accelerate the typing timer', async () => {
+  for (const reply of [false, undefined]) {
+    const e = editor()
+    e.longPaper()
+    e.events.focus()
+    if (reply !== undefined) e.hints()[0].reply(reply)
+    await e.tick()
+    e.events.mousedown()
+    e.edit('edited')
+    await e.tick(199)
+    assert.equal(e.hints().length,1)
+    assert.equal(e.builds.length,0)
+    await e.tick(1)
+    assert.equal(e.builds[0].time,200)
+    assert.equal(e.proofs.length,1)
+  }
+})
+
+test('a rejected hint can retry on later activity without waking the engine on a timer', async () => {
+  const e = editor()
+  e.longPaper()
+  e.events.focus()
+  e.hints()[0].reply(false)
+  await e.tick(2000)
+  assert.equal(e.hints().length,1)
+  e.events.mousedown()
+  e.hints()[1].reply(true)
+  await e.tick()
+  e.events.focus()
+  e.edit('new')
+  await e.tick(120)
+  assert.equal(e.hints().length,2)
+  assert.equal(e.builds.length,1)
+  await e.tick(299)
+  assert.equal(e.proofs.length,0)
+  await e.tick(1)
+  assert.equal(e.proofs.length,1)
+})
+
+test('only the last switched file can queue behind a running preparation', async () => {
+  const e = editor()
+  e.longPaper()
+  for (const name of ['a.tex','b.tex','c.tex']) await e.run("load(project, '"+name+"')")
+  assert.deepEqual(e.hints().map(r => r.file), ['a.tex'])
+  e.hints()[0].reply(true)
+  await e.tick()
+  assert.deepEqual(e.hints().map(r => r.file), ['a.tex','c.tex'])
+  e.hints()[1].reply(false)
+  await e.tick()
+  e.edit('latest')
+  await e.tick(199)
+  assert.equal(e.builds.length,0)
+  await e.tick(1)
+  assert.equal(e.builds[0].file,'c.tex')
+})
+
+test('a stale preparation cannot wake another project or enable its fast path', async () => {
+  const e = editor()
+  e.longPaper()
+  e.events.focus()
+  await e.run("load(project, 'old.tex')")
+  await e.run("load({id:'b',main:'new.tex',files:[]}, 'new.tex')")
+  e.hints()[0].reply(true)
+  await e.tick()
+  assert.equal(e.hints().length,1)
+  assert.equal(e.builds[0].id,'b')
+  e.builds[0].finish('new')
+  await e.tick()
+  e.edit('changed')
+  await e.tick(199)
+  assert.equal(e.builds.length,1)
+})
+
+test('accepted hints coalesce typing and wait for IME commit without stale builds', async () => {
+  const e = editor()
+  e.longPaper()
+  e.events.focus()
+  e.hints()[0].reply(true)
+  await e.tick()
+  for (let i=0; i<12; i++) { e.edit('abc'+i); await e.tick(100) }
+  e.events.compositionstart()
+  await e.tick(500)
+  e.edit('zhong')
+  await e.tick(500)
+  e.edit('中文')
+  await e.tick(500)
+  assert.equal(e.builds.length,0)
+  e.events.compositionend()
+  await e.tick(120)
+  assert.equal(e.builds.length,1)
+  assert.equal(e.saves().at(-1).text,'中文')
+})
+
+test('disabling automatic compilation drops a held composition request', async () => {
+  const e = editor()
+  e.events.compositionstart()
+  e.edit('中文')
+  await e.tick(500)
+  e.auto(false)
+  e.events.compositionend()
+  await e.tick(500)
+  assert.equal(e.builds.length,0)
+  assert.equal(e.saves().at(-1).text,'中文')
+})
+
+test('a warm editor without local preview also coalesces sustained input', async () => {
+  const e = editor()
+  e.longPaper()
+  e.events.focus()
+  e.hints()[0].reply(true)
+  await e.tick()
+  e.edit('a')
+  await e.tick(100)
+  for (let i=0; i<8; i++) {
+    e.edit('abcd'+i)
+    await e.tick(275)
+  }
+  assert.equal(e.builds.length,0)
+  await e.tick(45)
+  assert.equal(e.builds.length,1)
+  assert.equal(e.saves().at(-1).text,'abcd7')
 })

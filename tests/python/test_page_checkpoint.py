@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from backend import compiler, jobs, page_checkpoint as cp, page_pdf, preamble, synctex, voice_check
+from backend import compiler, jobs, page_checkpoint as cp, page_pdf, preamble, synctex, tex_kernel, voice_check
 
 
 def fixture(n=14, change=0, extra=False):
@@ -109,6 +109,18 @@ class EngineTests(unittest.TestCase):
     def focus(self, result):
         with jobs.register(self.main) as job:
             self.assertTrue(compiler.prepare_edit(self.main, 'first.tex', result.sync, job))
+
+    @unittest.skipUnless(tex_kernel.enabled(), 'Optional native engine required')
+    def test_save_can_arrive_before_file_focus(self):
+        base = self.build()
+        preamble.clear()
+        self.part.write_text('Immediate change here.\n\n')
+        with patch.object(jobs.Job, 'run', side_effect=AssertionError('unexpected full run')):
+            updated = self.build()
+        self.assertEqual(updated.incremental, 1)
+        self.assertNotEqual(base.etag, updated.etag)
+        with page_pdf._pdf.open(updated.path) as pdf:
+            self.assertEqual(len(pdf.pages), 15)
 
     def test_real_trial_promotion_manual_and_fallback(self):
         base = self.build()

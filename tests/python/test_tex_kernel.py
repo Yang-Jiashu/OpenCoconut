@@ -84,3 +84,44 @@ class KernelGuards(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tex_kernel.request(worker.out, 1, 8, base.boundaries)
             self.assertIsNone(cp.plan(worker, b'A\n'*14 + br'\input{missing}'))
+
+
+@unittest.skipUnless(tex_kernel.enabled(), 'Optional native engine required')
+class KernelInputTests(unittest.TestCase):
+    def test_input_buffers_survive_nested_files_unicode_and_rebinding(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            # The same name may be redefined. Distinct names with a matching
+            # length, first, middle and last character share the cache slot.
+            source = r"""\documentclass{article}
+\begin{document}
+\def\aaaaz#1{1#1}
+\def\abaaz#1{2#1}
+\ifnum\aaaaz{3}=13\relax\else\errmessage{First binding}\fi
+\ifnum\abaaz{4}=24\relax\else\errmessage{Name collision}\fi
+\def\aaaaz#1{3#1}
+\ifnum\aaaaz{5}=35\relax\else\errmessage{Redefinition}\fi
+\def\expected{é🙂}
+\input little.tex
+\ifx\actual\expected\else\errmessage{Little endian}\fi
+\let\actual\relax\input big.tex
+\ifx\actual\expected\else\errmessage{Big endian}\fi
+\let\actual\relax\input utf.tex
+\ifx\actual\expected\else\errmessage{UTF8}\fi
+Complete.
+\end{document}
+"""
+            (root / 'check.tex').write_text(source, encoding='utf8')
+            for name, codec in [('little', 'utf-16-le'), ('big', 'utf-16-be'), ('utf', 'utf-8')]:
+                width = len('a'.encode(codec))
+                # Put the supplementary code point across a block boundary.
+                head = '%\r\n' + r'\def\actual{é'
+                pad = (8192 - len(head.encode(codec))) // width - 1
+                data = '\ufeff%' + 'a' * pad + head[1:] + '🙂}\r\n'
+                (root / (name + '.tex')).write_bytes(data.encode(codec))
+            run = subprocess.run([tex_kernel.ENGINE, '--only-cached', '--untrusted', '-r', '0', 'check.tex'],
+                                 cwd=root, timeout=30, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(run.returncode, 0, run.stdout[-800:])
+            self.assertGreater((root/'check.pdf').stat().st_size, 0)

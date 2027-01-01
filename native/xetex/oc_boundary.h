@@ -41,6 +41,8 @@ static bool oc_valid;
 
 static void oc_begin(void)
 {
+    extern void oc_reset_names(void);
+    oc_reset_names();
     oc_boundary_stop = false;
     oc_trace = getenv("OC_XETEX_TRACE_V1");
     oc_request = oc_trace ? getenv("OC_XETEX_CUT_V1") : NULL;
