@@ -15,6 +15,7 @@ _VOLATILE = (b'filemoddate', b'creationdate', b'elapsedtime', b'randomseed',
              b'uniformdeviate', b'normaldeviate')
 _MEDIA = ('.pdf', '.jpg', '.jpeg', '.png', '.eps', '.gif', '.bmp',
           '.ttf', '.otf', '.pfb', '.woff', '.woff2')
+_SOURCE = ('.tex', '.ltx', '.cls', '.sty')
 
 
 def inputs(main, out, rules):
@@ -88,7 +89,7 @@ def _hash(name, size):
 
 
 def capture(main, rules, stamp, previous=None):
-    """Remember source digests for undo. Retain stamps for assets, styles and data."""
+    """Remember source and template digests for undo, with stamps for assets and data."""
     if not rules or not stamp:
         return None
     active = {str(main.parent / name) for name in rules}
@@ -102,13 +103,16 @@ def capture(main, rules, stamp, previous=None):
     for name, key in stamp.items():
         if key[0] == 'dir':
             continue
-        tex = name.lower().endswith('.tex')
-        # Local macros may use a timestamp (including that of an otherwise
-        # unread .tex). Scan those as well, but never ignore their stamp.
-        if not tex and (name not in active or name.lower().endswith(_MEDIA)):
+        lower = name.lower()
+        source = lower.endswith(_SOURCE)
+        # An overlay can hide the dependency on the original class or style.
+        # In exact mode fingerprint it too, but never mark an unlisted
+        # template as unused. A change to its bytes must force typesetting.
+        if name not in active and not (exact and source):
+            if lower.endswith('.tex'):
+                unused.add(name)
             continue
-        if tex and not exact and name not in active:
-            unused.add(name)
+        if lower.endswith(_MEDIA):
             continue
         budget -= key[2]
         if budget < 0:
@@ -116,9 +120,11 @@ def capture(main, rules, stamp, previous=None):
         if old and name in old.sources and previous.stamp.get(name) == key:
             required[name] = old.sources[name]
         else:
+            # Check other active text files for volatile macros too, but
+            # only source files can replay after their timestamp changes.
             digest = _hash(name, key[2])
             if digest is None:
                 return None
-            if tex:
+            if source:
                 required[name] = digest
     return Graph(required, frozenset(unused))

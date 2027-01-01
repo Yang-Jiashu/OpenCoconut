@@ -175,3 +175,23 @@ test('a full PDF preempts a superseded proof and skips any obsolete queued image
   assert.deepEqual(sent, ['proof','full'])
   assert.equal(stopped, 1)
 })
+
+test('stopping a build interrupts the obsolete image worker even without another PDF', async () => {
+  let stopped = 0, started = 0, current = true
+  class Worker {
+    postMessage() { started++ }
+    terminate() { stopped++ }
+  }
+  const window = {Worker}
+  vm.runInNewContext(script, {window, Worker, setTimeout, clearTimeout})
+  const prepare = window.preparePreviewData
+  const waiting = prepare({size:100000}, () => current)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(started,1)
+  prepare.cancelObsolete()
+  assert.equal(stopped,0)
+  current = false
+  prepare.cancelObsolete()
+  assert.equal(await waiting,undefined)
+  assert.equal(stopped,1)
+})

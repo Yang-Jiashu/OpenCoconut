@@ -36,14 +36,16 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
     original = (paper/cls).read_bytes()
 
     def enable(p):
-        assert not p.is_checked('#voiceAutoContext')
-        p.check('#voiceAutoContext')
+        assert not p.is_visible('#voiceAdvanced')
+        assert not p.locator('#voiceNotice input[type=checkbox]:visible').count()
+        assert '整页画面' in p.text_content('#voicePrivacy')
+        assert not p.evaluate('mockMini.events.length')
         p.evaluate("""() => {
           window.shots = () => mockMini.events.filter(e=>e.type==='input.standalone_event' &&
             e.content.includes('看图任务 request='))
         }""")
 
-    tool, command = start(page,url,configure_writer=enable)
+    tool, command = start(page,url,configure_writer=enable,quick=True)
     page.wait_for_function('n=>!busy && compiled===revision && preview.numPages===n',arg=pages,timeout=90000)
     assert not page.is_visible('#voiceInspect') and not page.is_checked('#voiceParagraphs')
     query = '第一页左上角的 '+brand+' logo'

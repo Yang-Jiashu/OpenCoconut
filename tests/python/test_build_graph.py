@@ -63,6 +63,34 @@ class GraphTests(unittest.TestCase):
         deps.write_bytes((f'{out}/main.aux : main.tex' + ' \\\n  ' + str(out / '.opencoconut/rev.tex')).encode())
         self.assertFalse(compiler._local_dependencies(out, deps))
 
+    def test_template_undo_matches_only_original_bytes_including_hidden_inputs(self):
+        for suffix in ('.cls', '.sty', '.ltx'):
+            source = self.root / ('local' + suffix)
+            for overlay in (None, 'main.bbl', 'plot.png'):
+                with self.subTest(suffix=suffix, overlay=overlay):
+                    rules = {'main.tex'}
+                    if overlay:
+                        (self.root / overlay).write_bytes(b'overlay input')
+                    else:
+                        rules.add(source.name)
+                    source.write_bytes(b'Alpha')
+                    before = compiler._stamp(self.root)
+                    graph = build_graph.capture(self.main, rules, before)
+                    self.assertIn(str(source), graph.sources)
+                    self.assertNotIn(str(source), graph.unused)
+                    replacement = self.root / 'save.tmp'
+                    replacement.write_bytes(b'Bravo')
+                    replacement.replace(source)
+                    self.assertFalse(graph.matches(before, compiler._stamp(self.root), {}))
+                    replacement.write_bytes(b'Alpha')
+                    replacement.replace(source)
+                    self.assertTrue(graph.matches(before, compiler._stamp(self.root), {}))
+                    source.write_bytes(br'\filemoddate{file.tex}')
+                    self.assertIsNone(build_graph.capture(self.main, rules, compiler._stamp(self.root)))
+                    source.unlink()
+                    if overlay:
+                        (self.root / overlay).unlink()
+
     def test_flat_folder_limit_before_mirroring(self):
         files = [self.main] * 2200
         with patch.object(Path, 'iterdir', return_value=iter(files)), patch.object(Path, 'symlink_to') as link:
@@ -142,6 +170,25 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(self.build(strict=True).reused)
         self.other.write_bytes(b'Strict mode')
         self.assertFalse(self.build(strict=True).reused)
+
+    def test_local_class_undo_restores_complete_pdf_and_sync_without_engine(self):
+        self.main.write_bytes(br'\documentclass{local}\begin{document}\heading\end{document}')
+        style = self.root / 'local.cls'
+        original = br'\LoadClass{article}\newcommand{\heading}{Alpha}'
+        style.write_bytes(original)
+        initial = self.build()
+        style.write_bytes(original.replace(b'Alpha', b'Bravo'))
+        edited = self.build()
+        self.assertFalse(edited.reused)
+        self.assertNotEqual(edited.etag, initial.etag)
+        style.write_bytes(original)
+        with patch.object(compiler, '_compile', side_effect=AssertionError('unexpected typesetting')):
+            undo = self.build(displayed=edited.etag)
+        self.assertEqual(undo.replay, 'revision')
+        self.assertEqual(undo.path.read_bytes(), initial.path.read_bytes())
+        self.assertEqual(undo.sync, initial.sync)
+        self.assertTrue(compiler.sync_map(self.main, undo.sync))
+        self.assertFalse(compiler.sync_map(self.main, edited.sync))
 
     def test_race_or_cancellation_does_not_activate_old_document(self):
         self.build()

@@ -24,9 +24,9 @@ Ask for several edits at once. Interrupt anytime, review each diff and say “Co
 
 > “Change the square in equation eq:power to a cube. Update the paragraph containing ‘quadratic penalty’ to say ‘cubic penalty’, keeping the equation reference and citation. Then shorten the abstract, mention the cubic penalty and keep the numbers.”
 
-The desktop app supports **2–8 edits per plan**, including edits across files. Each step gets a trial build in a copy, a separate approval and a full build before the next step starts. Pause to revise a step or cancel to keep only the changes already applied.
+The desktop app supports **2–8 edits per plan**, including edits across files. Each step gets a trial build in a copy, a separate approval and a full PDF update before the next step starts. Pause to revise a step or cancel to keep only the changes already applied.
 
-Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen. Enable voice confirmation and project passage sharing before the call. For complex rewrites, enable the text assistant too. [Setup and tests](docs/guide.en.md#multi-step-voice-editing) · [Example source](tools/demo/plan)
+Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen. Configure your voice service, then select **语音改稿 → 开始对话**. For complex rewrites, you can add a text assistant under **自定义权限与模型**. [Setup and tests](docs/guide.en.md#multi-step-voice-editing) · [Example source](tools/demo/plan)
 
 ## Try interrupting the assistant
 
@@ -37,7 +37,7 @@ Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download
 
 Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. After confirming, say **“Show page two”** to check the raw data. Nine of the 21 updates took more than a second.
 
-With [automatic sharing](docs/guide.en.md#ask-from-source-or-pdf) enabled, ask “What logo is in the top left of page one?” The assistant checks just that corner in the background. Layout questions use the entire page. Text questions start with the text layer. Turning pages sends no images.
+Ask “What logo is in the top left of page one?” The assistant [checks just that corner](docs/guide.en.md#ask-from-source-or-pdf) in the background. Layout questions use the entire page. Text questions start with the text layer. Turning pages sends no images.
 
 Press `/` on the home page to find a project. In the editor, use `Cmd / Ctrl + P` to open a file or `Cmd / Ctrl + Shift + F` to search the paper. Try a keyword, `Figure 2`, `Section 3` or `#78` and press Enter to jump to the source or PDF. Search runs locally without an API key.
 
@@ -52,7 +52,7 @@ Install [Python 3.9+](https://www.python.org/downloads/) and extract the [OpenCo
 | Double-click `启动.command` | Double-click `start.bat` | Run `sh start.sh` |
 
 - **Local editing** — Import an Overleaf source ZIP. Edits save and compile automatically. Double-click the PDF to jump to the source or type `\cite{` to find references. No AI account required.
-- **Full-duplex voice** — Configure MiniCPM-o or OpenAI Realtime in the desktop editor. Microphone audio and shared content go to the selected service. Charges may apply.
+- **Full-duplex voice** — Built-in MiniCPM-o and OpenAI Realtime calls send audio to the selected service and can share relevant passages, PDF crops or full pages as needed. Charges may apply. Customize permissions before starting a call.
 - **Plugins** — [VS Code](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) refreshes a side-by-side PDF on save. [Codex](plugins/opencoconut#english) can propose edits, compile and navigate pages in an authorized editor.
 
 ## How soon does a source edit reach the PDF?

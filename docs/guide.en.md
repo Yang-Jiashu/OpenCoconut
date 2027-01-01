@@ -121,11 +121,11 @@ We imported three arXiv source archives on Apple Silicon running macOS 26.3.1, P
 | [DeepSeek-V3](https://arxiv.org/abs/2412.19437v2) | 24 | 53 | 4.85 s | 3.35 s | 2 ms |
 
 - **Image cache.** For supported RGB and RGBA PNG files of at least one megapixel with an explicit display width, the compiler reuses lossless image objects in a temporary directory. It caches up to 32 images within 16 MiB and checks for replacements on every build. Sources stay untouched.
-- **Bibliographies.** When a supplied `.bbl` matches the previous BibTeX output byte for byte, the compiler can try one pass. It accepts the result only if all regenerated auxiliary files, including the bibliography and cross-references, are unchanged. Otherwise normal multi-pass compilation continues.
+- **Bibliographies.** When a supplied `.bbl` matches the previous BibTeX output byte for byte, the compiler can try one pass. It accepts the result only if all regenerated auxiliary files, including the bibliography and cross-references, are unchanged. Otherwise normal multi-pass compilation continues. If compatibility mode reads the supplied `.bbl` directly, a preloaded pass may also be reused after checking the unchanged bibliography, other inputs and auxiliary files.
 - **Large images.** Two transparent PNGs in Llama 3 contain over 100 million pixels combined. Reusing losslessly encoded image objects reduced median warm build time from 12.02 to 6.02 seconds. Median peak Tectonic RSS fell from about 938 to 273 MiB over three trials per mode. Initial image preparation took about 1.9 seconds. After edits, text and 72 dpi renders matched a full rebuild with the same compatibility settings on all 246 pages across the three reports.
 - **Editing.** Saving new content cancels obsolete builds for the same project. Changes to labels, contents or bibliography trigger normal multi-pass compilation. Visible PDF pages get priority, with nearby pages prepared in the direction of scrolling. A labeled previous frame stays visible during updates and zoom changes. Only nearby file tree rows are mounted.
 - **Build dependencies.** After a successful full build, OpenCoconut records the files read by Tectonic. Within the same clock minute, undo, redo or a change to an unused `.tex` file may restore the complete PDF and matching SyncTeX map. File additions, deletions, renames and changes to figures, bibliographies or styles trigger new checks. Original mode skips revision replay.
-- **Cache limits.** Projects and recent revisions share four slots. Temporary PDFs share a 96 MiB budget with a 32 MiB per-file limit. Auxiliary files and lossless image objects each have a 16 MiB total budget. The browser keeps up to three reduced page snapshots. Restoration requires matching project files and the same PDF identifier. Reopening across a clock-minute boundary triggers a background recheck. The server cache is released on shutdown.
+- **Cache limits.** Regular builds and recent revisions share four slots. Temporary PDFs share a 96 MiB budget with a 32 MiB per-file limit. Auxiliary files and lossless image objects each have a 16 MiB total budget. A separate slot can hold one pending trial with up to 32 MiB of PDF and 16 MiB of auxiliary files. The browser keeps up to three reduced page snapshots. Restoration requires matching project files and the same PDF identifier. Reopening across a clock-minute boundary triggers a background recheck. The server cache is released on shutdown.
 
 **Measured on an Apple M5.** We alternated six title edits per version of the editor using the [16-page InstantGS source](https://arxiv.org/abs/2612.29510), then checked the revised title in each PDF. Reusing the `.brf` file reduced warm builds from two TeX passes to one. The median fell from 1,660 ms on [da37e70](https://github.com/Yang-Jiashu/OpenCoconut/commit/da37e70) to 1,004 ms. All six undo and six redo operations hit the revision cache, with a median of 7.8 ms. Times cover the backend through complete PDF export and exclude saves, HTTP and painting. New inputs, expired or evicted entries and uncertain dependencies require fresh builds.
 
@@ -313,12 +313,14 @@ Click **断开 Codex** to keep talking without Codex. Closing the panel also end
 ### Direct calls from the editor
 
 1. Open **模型设置 → 实时语音设置**, choose your provider and enter an API key or a self-hosted endpoint. Voice settings are independent of the text assistant.
-2. Open **语音改稿**. Select source or PDF text, or name the target in your request. Check the shared content and model. Built-in MiniCPM-o and OpenAI Realtime enable **说“确认”后应用并编译** by default. The voice model can mishear commands and does not verify your voiceprint or identity. In noisy surroundings, uncheck this option before starting.
+2. Open **语音改稿** and check the service and sharing scope. Built-in MiniCPM-o and OpenAI Realtime calls default to automatic mode. Starting a call sends audio to the selected service and allows relevant passages, PDF crops or entire pages to be shared as needed for this call. Charges may apply. Select source or PDF text, or simply name the target.
 3. Click **开始对话** and allow microphone access. Try “Shorten this paragraph by one third and keep the equations and citations.”
 4. Wait for the suggestion to appear and review the changes. With voice confirmation enabled, say just “确认” (confirm) or “放弃” (discard) in a separate turn. Confirming by voice immediately applies the current call’s suggestion and starts a background build, even with auto-build off. You can keep talking and turning pages.
 5. Ask “Did it compile?” or “Show page two.” Say “End call” to turn off the microphone.
 
-You can always click **确认应用** or **放弃**. If you edit a suggestion by hand, only the buttons work. You can undo applied changes in the editor. External tools in Codex and CPM-o Desktop cannot approve suggestions or turn on the editor’s microphone.
+To limit sharing, open **自定义权限与模型** before the call. Leave automatic sharing, project passage sharing and protected narration off. Check the current selection. In noisy surroundings, disable voice confirmation and use the buttons. The model can mishear commands and does not verify identity. Manually revised suggestions require button approval.
+
+**返回自动模式** restores the defaults, including on-demand sharing, voice confirmation, undo and automatic local repair trials. The extra text assistant is off by default. Automatic mode is unavailable while Codex is connected or when using CPM-o Desktop. External tools cannot approve suggestions or turn on the editor’s microphone.
 
 ### Document excerpts
 
@@ -330,9 +332,9 @@ Excerpts are stored in plaintext on this computer, outside the paper. Copying a 
 
 After a successful build, click **截图** in the PDF toolbar. Choose a physical page to copy or save as PNG. This works offline without microphone or screen recording access. The screenshot contains only the PDF page.
 
-Enable **本次允许自动共享论文依据** before a built-in call. Ask “What does the first page look like?” or “What logo is in the top left?” The assistant renders the page or the requested corner in the background. Expand **查看画面依据** to inspect the image. “Go to page one” only navigates. Text questions use the text layer first. A whole-page summary of an image-only page can use the full page, while a narrow text lookup cannot automatically expand to the entire page. Each lookup can send up to 6,000 excerpt characters or one image. Charges may apply. Sharing is off by default and expires when the call ends.
+In automatic mode, ask “What does the first page look like?” or “What logo is in the top left?” The assistant renders the page or the requested corner in the background. Expand **查看画面依据** to inspect the image. “Go to page one” only navigates. Text questions use the text layer first. A whole-page summary of an image-only page can use the full page, while a narrow text lookup cannot automatically expand to the entire page. Each lookup can send up to 6,000 excerpt characters or one image. Charges may apply. Sharing permission ends with the call.
 
-Switch from questions to edits in the same call. Try “看第一页” followed by “把论文标题改成 Coastal Drift”. Review the diff, then say “确认” separately to apply and compile, or use the button. Say “回退” to undo. Simple plain-text title replacements and a single square-to-cube edit can run locally. For model-written drafts, share a selection or enable automatic sharing. The panel also accepts typed editing requests. With whisper.cpp installed, local recognition can catch missed page and editing requests. Use **纠正转写** to correct a transcript before resubmitting it.
+Switch from questions to edits in the same call. Try “看第一页” followed by “把论文标题改成 Coastal Drift”. Review the diff, then say “确认” separately to apply and compile, or use the button. Say “回退” to undo. Simple plain-text title replacements and a single square-to-cube edit can run locally. Model-written drafts require access to the relevant passage. The panel also accepts typed editing requests. With whisper.cpp installed, automatic mode also uses local speech recognition to catch missed page and editing requests. Use **纠正转写** to correct a transcript before resubmitting it.
 
 | Request | Evidence |
 | --- | --- |
@@ -346,18 +348,18 @@ Switch from questions to edits in the same call. Try “看第一页” followed
 
 You can also specify a page and paragraph. Editing requires a current PDF, a unique plain-text match and a matching line and page when SyncTeX is available. An ambiguous range, a paragraph boundary mismatch, a macro or math may prevent the edit. Select a clearer passage or use **定位到源码**. Say “确认” to apply and rebuild or “回退” to undo.
 
-Questions about the font or color of selected words use a tight crop. A text question about a scanned page without a text layer requires separate approval before sending the whole page. To choose a separate vision assistant, leave automatic sharing off and enable protected narration below.
+Questions about the font or color of selected words use a tight crop. In **自定义权限与模型**, you can leave automatic sharing off and use protected narration to choose a separate vision assistant.
 
 ### Ask about the paper
 
-To suppress direct voice model playback, turn on **只朗读核对过的回答和操作结果** before a call. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
+To suppress direct voice model playback, open **自定义权限与模型** and turn on **只朗读核对过的回答和操作结果** before a call. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
 
 - **在本机识别问题和改稿指令** is enabled when installed. Short clips from the same microphone go to whisper.cpp locally. The voice service still receives call audio. Without local recognition, retrieval depends on the voice model invoking a tool. Type the question if it misses the request. With CMake, a C++ compiler and curl installed, run `python3 tools/setup_voice_asr.py` from the project root (or use `py -3` on Windows). This downloads and verifies whisper.cpp and a multilingual model of about 141 MiB. Use `--mirror` for an alternate model download.
 - **用文字助手讲解并复核** is off by default. The editor reads source quotations. Opting in sends your question and excerpts to the configured text assistant for a Chinese explanation and a second review by the same service. This can incur two text requests per question. Failed checks fall back to quotations or an insufficient-evidence message. Review can miss errors.
 
 During a protected call, the editor suppresses all direct voice model audio and reads answers and action receipts with a local voice. Interrupt or select **再听一遍** to replay. If no local voice is available, read the panel. Ordinary calls retain unchecked duplex audio.
 
-Enabling this mode permits sharing up to 6,000 source characters per request with the voice service. For one-time sharing in an ordinary call, preview the excerpts and select **发送这些摘录并讲解**. Turning pages does not share PDF images. Asking questions grants no additional edit permissions.
+Enabling this mode permits sharing up to 6,000 source characters per request with the voice service. For one-time excerpt sharing, leave automatic sharing, project passage sharing and protected narration off, then preview the excerpts and select **发送这些摘录并讲解**. Turning pages does not share PDF images. Asking questions grants no additional edit permissions.
 
 ### Finding passages in long papers
 
@@ -385,7 +387,7 @@ The local index follows literal includes and reads captions, labels and image pa
 - **用本次语音模型看图** sends the question and one image of the relevant area to the voice service. Check the model’s observations against the thumbnail. This mode has no independent verification.
 - **用 AI 助手看图并复核** uses the configured image-capable assistant for up to two requests with the same crop. The same model reviews its answer. A failed review falls back to available PDF text.
 
-Both model options can incur charges. With automatic sharing off, typed or locally transcribed visual questions follow the selected image setting. If the voice model alone supplied the question, review the thumbnail and click to send. Each new call defaults to local lookup.
+Both model options can incur charges. With automatic sharing off, typed or locally transcribed visual questions follow the selected image setting. If the voice model alone supplied the question, review the thumbnail and click to send. The custom image setting resets to local lookup after each call.
 
 Document-wide PDF text searches for figures check the first 256 pages. You can specify a later page directly. Custom macros, missing captions, subfigures and multi-column layouts may prevent detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
@@ -393,7 +395,7 @@ Document-wide PDF text searches for figures check the first 256 pages. You can s
 
 When you specify a corner inside a figure, the difference must also lie within that corner of the figure. A boundary estimated from a caption cannot authorize a change. A logo baked into an image requires editing the original asset.
 
-After compiling with a current PDF, select MiniCPM-o and enable **本次允许自动共享论文依据** and voice confirmation before the call. Say “Remove the Meta logo at the top left of page 1.” No source selection or whole-page sharing is required.
+Wait for a successful build, then start a MiniCPM-o call in automatic mode. Say “Remove the Meta logo at the top left of page 1.” No source selection or manual page sharing is required.
 
 OpenCoconut finds a literal `\includegraphics` in a project source, class or style, then hides that occurrence in a temporary build. It checks the page count, page drawing commands and target-page pixel changes. This opt-in sends one close-up of the changed area to the voice model automatically and may incur charges. The template source stays local. Check the thumbnail, file and line before saying “确认” to apply and compile or “放弃” to discard. Say “回退” while still in the file to undo. The edit uses `\phantom{…}` to preserve the space and keeps the original asset.
 
@@ -401,9 +403,9 @@ This feature requires a specific physical page and corner and an independent ima
 
 ### Switching passages
 
-After you apply an edit, only text revised directly by the voice model during this call stays shared. The editor never automatically expands the selection. To switch passages, select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.
+After an edit, only the text revised directly by the voice model during this call stays shared. Name the next passage or select the new text and click **共享当前选区或光标**. Each selection is limited to 6,000 characters.
 
-Enable **允许语音定位并共享本项目的选段** before a call to switch passages across TeX files. Try “Find the title definition,” “Next paragraph” or “Select the paragraph containing line 12.” The editor searches locally. Only the chosen passage is shared. For multiple matches, pick a candidate in the panel or say “定位第二个”. With this permission off, click **共享当前选区或光标** to let the model read a new match. Permission expires when the call ends and is unavailable while Codex is connected.
+Automatic mode supports switching passages across TeX files. Try “Find the title definition,” “Next paragraph” or “Select the paragraph containing line 12.” The editor searches locally. Only the chosen passage is shared. For multiple matches, pick a candidate in the panel or say “定位第二个”. In custom mode with **允许语音定位并共享本项目的选段** off, click **共享当前选区或光标** to let the model read a new match. Permission expires when the call ends and is unavailable while Codex is connected.
 
 - “Remove the title text” keeps `\title{}`. Deleting the entire definition can break templates that use `\maketitle`. Check the deletion preview and say “确认” separately.
 - With spoken confirmation enabled, say “undo” or “redo” to restore an edit and rebuild. Undo while reviewing only discards the pending suggestion. The panel also provides undo and redo buttons.
@@ -419,11 +421,13 @@ Lookup does not expand TeX macros. It scans up to 96 `.tex` or `.ltx` files, wit
 
 **Local compiler fixes work with passage sharing off.** On connection and after a failed build, built-in CPM-o and OpenAI Realtime sessions check the first error for the current revision. When it is in the open file, a known correction is available and no other task or selection conflicts, the editor tests the change in a local copy. For example, it can comment out a sample section pasted before the document class. Review the diff, then say “确认” to apply and rebuild or “放弃” to discard.
 
-To opt out before a call, uncheck **自动试修当前文件的编译报错**. Ask to fix the first compiler error to target another file. If the model misses the command, click **在本机试修首个报错**. Local trials send no additional source to either model. If the editor cannot determine a fix, inspect the line before deciding whether to share it. Enable **允许语音定位并共享本项目的选段** for model-assisted edits across files. For complex edits, enable **本次通话用文字助手后台改稿** and check the displayed model and endpoint.
+To opt out before a call, open **自定义权限与模型** and uncheck **自动试修当前文件的编译报错**. Ask to fix the first compiler error to target another file. If the model misses the command, click **在本机试修首个报错**. Local trials send no additional source to either model. If the editor cannot determine a fix, inspect the line before deciding whether to share it. In custom mode, enable **允许语音定位并共享本项目的选段** for model-assisted edits across files. For complex edits, enable **本次通话用文字助手后台改稿** and check the displayed model and endpoint.
 
 Try “打开 methods.tex” (open only), “把第二个公式里的平方改成立方” (change the square in the second display to a cube) or “修复第一个编译错误” (fix the first compiler error). Display order counts blocks in the current file. PDF numbers can differ. Use a label such as eq:power across files. If several candidates match, say “定位第二个” to continue with the second.
 
 When the voice model calls paper_task, the editor locates the target, tries a local correction or requests a draft, and checks it in a private project copy. Review the change before saying “确认” to apply and rebuild, or “撤销” to undo. Dictation, deletion previews and quick prose rewrites use separate tools. The voice model can mishear the request or miss the tool call. A successful build cannot verify your scientific claims.
+
+**Reusing a trial build.** If you confirm in the same editor within the same clock minute, OpenCoconut can reuse the full trial PDF and SyncTeX map after checking the exact saved bytes, project files, dependencies and build settings. Undo can also reuse a matching compiled revision, including changes to class and style files. Across a minute boundary, eligible pages can show a labeled preview of the previous layout while a full build runs. First builds and trial builds still require typesetting.
 
 **试编译失败时让文字助手再修一次** is off by default. If enabled and the trial error points inside the proposed change, the editor can send one more request to the same writer with the original selection, instruction, failed suggestion, error category and relative line. This may cost extra. Full logs and neighboring text stay local. Failed trials leave the paper unchanged. Interrupt to cancel unfinished work.
 
@@ -433,7 +437,7 @@ Trials use cached packages and allow 96 MiB, 4,096 entries and 30 seconds. Run a
 
 Start desktop v0.3.0 or later. Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen and let the first build finish. The sample files are in [tools/demo/plan](../tools/demo/plan). The numbers and citation are fictional.
 
-1. Before a built-in MiniCPM-o or OpenAI Realtime call, enable voice confirmation and project passage sharing. For rewrites, enable the text assistant and check the provider and billing.
+1. Start a built-in MiniCPM-o or OpenAI Realtime call. In custom mode, enable voice confirmation and project passage sharing before connecting. For complex rewrites, you can add a text assistant after checking the provider and billing.
 2. Ask to cube the expression in eq:power, update the paragraph containing “quadratic penalty” while keeping both references, then shorten the abstract and mention the cubic penalty while keeping the numbers. Expand the list to check the order and targets.
 3. Review each diff after the trial build. Say “Confirm” separately for each one. The next step starts after a successful full build. Check the cube, equation reference, citation, 24 tasks and 3 seeds in the PDF.
 
@@ -445,7 +449,7 @@ Run `python3 tests/browser/voice_plan.py` with Playwright and Tectonic. It simul
 
 ### Keep talking while the text assistant edits
 
-Select a passage and open the voice panel. With built-in CPM-o or OpenAI Realtime, you can enable **本次通话用文字助手后台改稿** before starting a call. Check the displayed text model and endpoint. This option starts off for each call. Configure the text assistant under **模型设置**.
+Select a passage and open the voice panel. With built-in CPM-o or OpenAI Realtime, open **自定义权限与模型** and enable **本次通话用文字助手后台改稿** before starting a call. Check the displayed text model and endpoint. This option starts off for each call. Configure the text assistant under **模型设置**.
 
 The voice model can delegate a rewrite using a short instruction. The editor sends the shared passage and that instruction to the selected text assistant. Keep talking, navigate or request status while it works. Replacement requests supersede earlier drafts. Changing the shared target, editing the source, clicking **取消改稿** or ending the call discards pending results. Submitted requests may still incur charges.
 
@@ -476,12 +480,12 @@ Select source text, choose CPM-o Desktop in voice settings, save and click **允
 
 ### Navigating and sharing PDFs
 
-Interrupt by speaking or pressing **打断**. Ask to jump to a source line, select a paragraph or zoom in. Ask to compile and go to page three in one command. The editor keeps the previous preview if the build fails. For manual sharing during an ordinary call, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it. See [Ask about a figure](#ask-about-a-figure) for automatic region selection.
+Interrupt by speaking or pressing **打断**. Ask to jump to a source line, select a paragraph or zoom in. Ask to compile and go to page three in one command. The editor keeps the previous preview if the build fails. For manual sharing with automatic sharing and protected narration off, choose **预览待分享的 PDF 页**, review the entire page thumbnail and explicitly send it. See [Ask about a figure](#ask-about-a-figure) for automatic region selection.
 
 Calls send microphone audio and approved content to the selected service. API charges may apply. The editor retrieves paper content within your permissions. The model cannot capture the desktop or operate other apps. Ending the call, closing the panel or going home releases the microphone. Browser users need a loopback address or HTTPS.
 
 - **[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc/)** defaults to `gpt-realtime-mini`. Check **在本机记住密钥** to reuse the key after restarting. You can also set `OPENCOCONUT_AI_VOICE_KEY` before launch.
-- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Choose China (.cn) or [International (.ai)](https://platform.modelbest.ai/console/docs/api/o5_5) to match the site that issued your key. Check model access and available credit. For saved keys, the browser uses a single-use ticket and the local server authenticates the WebSocket to the chosen site. Temporary keys use a direct browser connection. Audio-only is the default. To keep sharing a full page during an ordinary call, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
+- **[CPM-o 内置双工 · ModelBest](https://platform.modelbest.cn/console/docs/api/o5_5)** is experimental. Choose China (.cn) or [International (.ai)](https://platform.modelbest.ai/console/docs/api/o5_5) to match the site that issued your key. Check model access and available credit. For saved keys, the browser uses a single-use ticket and the local server authenticates the WebSocket to the chosen site. Temporary keys use a direct browser connection. To keep sharing a full page with automatic sharing and protected narration off, enable **允许手动分享 PDF 单页** before connecting. In this mode one frame per second carries either the confirmed page or a blank image. The camera is never used. Mute continues to send silence. Interrupt stops local playback. End the call to disconnect.
 - **Verification and recording**. In one live Edge test with MiniCPM-o 5.5 on ModelBest.cn, saying “确认” changed x² to x³ in the source and the full two-page PDF. Using microphone activity to estimate speech boundaries, the new first page appeared about 1.57 s after speech began and 1.28 s after it ended. Timing varies with audio framing, network, model load and document complexity. For HTTP 401, check the provider and API key. With Playwright 1.60+, Chromium and a cached example TeX environment, run `python3 tools/record_minicpm.py --check` to test recording offline. Use `python3 tools/record_minicpm.py --output demo.webm` to make a real call in an isolated example. Recording starts after key entry and exports a silent WebM only after the model proposes an edit and the user applies it. Keep private content out of the recording.
 
 **Try interrupting a figure revision.** The [reviewer example](../tools/demo/reviewer) includes three runs of measured data, cues and recording commands. Use `--scene reviewer --with-audio` to record both sides of the conversation with FFmpeg. Screen recordings are silent by default.

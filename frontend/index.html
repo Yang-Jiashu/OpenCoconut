@@ -175,7 +175,9 @@
   <div id="voiceBody">
     <div id="voiceNotice">
       <b id="voiceDestination">正在读取语音设置…</b>
-      <p id="voicePrivacy">开始后，麦克风声音和下方选区可发送给 OpenAI，按 API 用量计费。改稿需你确认。</p>
+      <p id="voicePrivacy"></p>
+      <button id="voiceMode" class="link" type="button" aria-controls="voiceAdvanced" aria-expanded="false">自定义权限与模型</button>
+      <div id="voiceAdvanced" hidden>
       <div id="voiceChoices">
         <label><input id="voiceConfirm" type="checkbox" autocomplete="off" checked> 说“确认”后应用并编译</label>
         <small>说“回退”或“重做”可直接撤销或重做语音改稿。恢复整个文件需另说“确认”。</small>
@@ -209,6 +211,7 @@
       <small id="voiceWriterInfo" hidden></small>
       <label id="voiceRetryChoice" hidden><input id="voiceRetry" type="checkbox" autocomplete="off"> 试编译失败时让文字助手再修一次</label>
       <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
+      </div>
     </div>
     <div id="voiceConnected" hidden></div>
     <div id="voicePDFTarget" hidden>
@@ -334,15 +337,9 @@
       <p>“打断语音回答，翻回第 1 页。”</p>
     </div>
     <div id="voiceExamples"><b>试着说</b>
-      <p>“图 2 在哪一页？”“这页左上角是什么标志？”也可以在 PDF 里选中文字，说“讲讲这句话”。</p>
-      <p>“讲讲方法这一节，依据在哪？” “这篇论文解决了什么问题？”</p>
-      <p>“修复第一个编译错误。”</p>
+      <p>“第一页左上角是什么标志？”</p>
       <p>“把第二个公式里的平方改成立方。”</p>
-      <p>“定位论文标题定义。” “删除选区。”</p>
-      <p>“撤销上一步。” “重做。”</p>
-      <p>“保存版本，命名为投稿前。” “恢复到投稿前版本。”</p>
-      <p>“回到上次编译通过的版本。”</p>
-      <p>“编译一下，翻到 PDF 第三页。”</p>
+      <p>“修复第一个编译错误。”</p>
     </div>
   </div>
 </aside>

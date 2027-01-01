@@ -79,7 +79,7 @@
   }
   function ready() { return !loading && (!toggle.checked || (!reason.checked && vision.value !== 'assistant') || !!model) }
 
-  function create({session,reading,live,dispatch,selection,automatic,claimPage,canRequestEdit,requestEdit}) {
+  function create({session,reading,live,dispatch,selection,automatic,quick,claimPage,canRequestEdit,requestEdit}) {
     const state = $('voiceGuardState'), output = $('voiceAnswer'), heard = $('voiceHeard')
     const correct = $('voiceCorrect'), input = $('voiceQuestion')
     function transcript(text = '') {
@@ -95,7 +95,7 @@
     const note = $('voiceSpeakNote'), replay = $('voiceReplay'), form = $('voiceAsk')
     const guarded = reading.enabled
     const writer = guarded && reason.checked ? model : null
-    const localFallback = !guarded && localPage.checked && installed
+    const localFallback = !guarded && (quick || localPage.checked) && installed
     const useASR = localFallback || guarded && local.checked && installed
     const synth = window.speechSynthesis
     const capture = useASR && window.VoiceASR.create(() => {

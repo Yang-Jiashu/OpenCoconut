@@ -272,6 +272,7 @@ def exercise(driver, url):
     page.click('#voiceSave')
     page.locator('#voiceStart:enabled').wait_for()
     page.locator('#voiceDestination', has_text='ModelBest').wait_for()
+    page.click('#voiceMode')
     assert page.input_value('#voiceKey') == ''
     broken_settings = False
     page.click('#voiceSettingsOpen')

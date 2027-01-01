@@ -56,7 +56,7 @@ async function api(op, args = {}, upload = null, signal = undefined) {
     return null
   }
   const mime = r.headers.get('Content-Type')
-  if (op === 'build' && mime === 'application/pdf') {
+  if ((op === 'build' || op === 'proof') && mime === 'application/pdf') {
     const blob = await r.blob()
     blob.etag = r.headers.get('ETag')
     const info = r.headers.get('X-Compile')
@@ -253,9 +253,11 @@ async function runBuild(job, resume, refresh) {
     compiled = job.version
     const reused = blob === null || blob.info?.reused
     const replay = blob?.info?.replay || opts.replay
-    const label = replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
+    const label = replay === 'trial' ? '已复用试编译 PDF' :
+      replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
     status(label + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
-    $('status').title = (replay ? '编译依赖与已编译版本一致，直接复用该版本的完整 PDF 和源码定位。'
+    $('status').title = (replay === 'trial' ? '已核对保存内容和项目依赖，沿用刚才试编译的完整 PDF 和源码定位。'
+      : replay ? '编译依赖与已编译版本一致，直接复用该版本的完整 PDF 和源码定位。'
       : blob === null ? 'PDF 未变化，已复用预览。' : '') +
       '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'
   } catch (e) {

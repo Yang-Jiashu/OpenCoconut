@@ -118,7 +118,7 @@ def exercise(page, url, root, store):
     page.click('#voiceCancel')
     assert page.evaluate('!mockMini.socket && !mockMini.tracks.length')
 
-    def connect(site, expected):
+    def connect(site, expected, mode):
         page.click('#voiceStart')
         page.wait_for_function("() => mockMini.events[0]?.type === 'session.init'")
         assert page.evaluate(r"""() => {
@@ -129,12 +129,13 @@ def exercise(page, url, root, store):
         }""")
         # Redeem on the server side only. Never open an upstream connection.
         token = page.evaluate("mockMini.protocols[1].slice('oc-ticket.'.length)")
-        assert modelbest.redeem(root/'state', token) == (site, 'audio', expected)
+        assert modelbest.redeem(root/'state', token) == (site, mode, expected)
         page.evaluate("() => {mockMini.ready = true; mockMini.receive({type:'session.created'})}")
         page.click('#voiceStop')
         private()
 
-    connect('api.modelbest.cn', CN)
+    assert not page.is_visible('#voiceAdvanced')
+    connect('api.modelbest.cn', CN, 'omni')
     settings('modelbest')
     page.select_option('#voiceProvider', 'modelbest-ai')
     assert not page.is_checked('#voiceRemember') and not page.is_visible('#voiceForget')
@@ -145,7 +146,9 @@ def exercise(page, url, root, store):
     page.reload()
     open_voice()
     page.locator('#voiceDestination', has_text='ModelBest.ai').wait_for()
-    connect('api.modelbest.ai', INTL)
+    page.click('#voiceMode')
+    assert not page.is_checked('#voiceAutoContext')
+    connect('api.modelbest.ai', INTL, 'audio')
     settings('modelbest-ai')
     assert page.is_checked('#voiceRemember')
     page.check('#voiceForget')

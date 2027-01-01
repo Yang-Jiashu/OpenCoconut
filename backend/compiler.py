@@ -27,6 +27,9 @@ _LABEL_LOCK = threading.Lock()
 _AUX = ('.aux', '.toc', '.out', '.lof', '.lot', '.nav', '.snm', '.brf')
 _CACHE_LIMIT = 8 * 1024 * 1024
 _cache = BuildCache()
+# A verified edit is private until the same editor has saved exactly those
+# bytes. Never publish a suggestion as the current PDF, even transiently.
+_checked = BuildCache(max_projects=1)
 
 
 class Build(NamedTuple):
@@ -50,6 +53,17 @@ class _LastBuild(NamedTuple):
     graph: Optional[build_graph.Graph] = None
 
 
+class _CheckedEdit(NamedTuple):
+    base: _LastBuild
+    client: str
+    target: str
+    digest: bytes
+    minute: int
+    rules: frozenset
+    index: synctex.Index
+    comparable: bool
+
+
 def sync_map(main: Path, token):
     return _build_map(main, token, lambda entry, path: synctex.mapping(entry.metadata.sync, path),
                       lock=_SYNC_LOCK)
@@ -63,6 +77,95 @@ def trial_seed(main: Path, notes):
             and entry.metadata.stamp and entry.metadata.stamp == _stamp(main.parent)):
         return entry.seed
     return {}
+
+
+def trial_base(main, files):
+    """Only a complete prior build with the same isolated inputs can qualify."""
+    with _CACHE_LOCK:
+        entry = _cache.lookup(main)
+    info = entry and entry.metadata
+    if not (info and info.graph and info.sync and info.stamp and not info.strict and entry.seed):
+        return None
+    # The trial excludes private/hidden paths. A different namespace can
+    # change TeX lookup even if none of the previously read files changed.
+    actual = {str(main.parent / name) for name in files}
+    if actual != {path for path, key in info.stamp.items() if key[0] != 'dir'}:
+        return None
+    return info if info.stamp == _stamp(main.parent) else None
+
+
+def remember_trial(main, base, client, target, text, minute, work):
+    """Save the offline engine's own PDF, dependencies, auxiliaries and map."""
+    if minute != int(time.time() // 60) or base.stamp != _stamp(main.parent):
+        return
+    out, deps = work / 'out', work / 'deps'
+    pdf = out / main.with_suffix('.pdf').name
+    try:
+        rules = build_graph.inputs(main, out, deps)
+        seed = _snapshot(out, main, deps)
+        index = synctex.capture(pdf.with_suffix('.synctex.gz'), work / 'source')
+        if not (rules and seed and index and target in rules):
+            return
+        info = _CheckedEdit(base, client, str(main.parent / target), hashlib.sha256(text).digest(),
+                            minute, frozenset(rules), index, _can_compare(out, main, seed))
+        with _CACHE_LOCK:
+            previous = _cache.lookup(main)
+            if previous and previous.metadata is base:
+                _checked.store(main, pdf, seed, info)
+    except (OSError, ValueError):
+        pass  # A successful validation remains valid without a reusable copy.
+
+
+def _checked_edit(main, previous, stamp, minute, client):
+    if not (previous and client and stamp):
+        return None
+    with _CACHE_LOCK:
+        entry = _checked.lookup(main)
+        if not entry or not entry.etag:
+            return None
+        info = entry.metadata
+        if info.minute != minute or previous.metadata is not info.base:
+            _checked.clear()
+            return None
+    if info.client != client or stamp.keys() != info.base.stamp.keys():
+        return None
+    if any(info.base.stamp[p] != key for p, key in stamp.items() if p != info.target):
+        return None
+    try:
+        graph = build_graph.capture(main, info.rules, stamp, info.base)
+    except (OSError, ValueError):
+        return None
+    if not graph or graph.sources.get(info.target) != info.digest:
+        return None
+    return entry, graph
+
+
+def _promote_trial(main, previous, stamp, minute, job):
+    hit = _checked_edit(main, previous, stamp, minute, getattr(job, 'client', None))
+    if not hit:
+        return None
+    entry, graph = hit
+    trial = entry.metadata
+    with _CACHE_LOCK:
+        if _checked.lookup(main) is not entry:
+            return None
+        pdf = entry.export()
+        _checked.clear()
+    if not pdf:
+        return None
+    try:
+        job.check()
+        if stamp != _stamp(main.parent):
+            raise ValueError('项目在编译期间发生变化，请重新编译。')
+        info = _LastBuild(trial.comparable, stamp, minute, trial.base.notes, False, trial.index, graph)
+        with _CACHE_LOCK:
+            # The previous version is still useful for an immediate undo.
+            # Across a minute boundary it can supply only a marked proof.
+            active = _cache.store(main, pdf, entry.seed, info, retain=True)
+        return Build(pdf, active.etag, info.notes, True, False, trial.index.token, 'trial')
+    except BaseException:
+        pdf.unlink(missing_ok=True)
+        raise
 
 
 def figure_labels(main: Path, token):
@@ -269,6 +372,14 @@ def _can_probe(main, seed, overlay, before, now):
     # before the probe as well as checking all regenerated files afterward.
     source = main.with_suffix('.bbl')
     name = Path(source.name)
+    if name not in seed and (str(source) in before or str(source) in now or name in overlay):
+        # tex_compat can consume a supplied bibliography as a read-only
+        # input. There is no generated .bbl to compare in that case. A
+        # parked pass also requires unchanged non-main files and overlays.
+        return (str(source) in now and before.get(str(source)) == now[str(source)]
+                and Path(main.with_suffix('.aux').name) in seed
+                and not any(br'\bibdata' in data for key, data in seed.items() if key.suffix == '.aux')
+                and preamble.supplied_bbl(main, overlay))
     if name in overlay:
         return overlay[name] == seed.get(name)
     if not source.exists():
@@ -388,25 +499,29 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, park
         return pdf, seed, comparable, index, rules
 
 
-def _replay(main, stamp, minute):
+def _replay(main, stamp, minute, *, preview=False):
     """Reuse a full PDF only for a verified input graph, never a partial proof."""
     if not stamp:
         return None
     with _CACHE_LOCK:
         candidates = [_cache.lookup(main), *_cache.variants(main)]
     hashes = {}
+    earlier = None
     for i, candidate in enumerate(candidates):
         if not candidate or not candidate.etag:
             continue
         info = candidate.metadata
-        if not info.graph or info.strict or info.minute != minute:
+        if not info.graph or info.strict or (info.minute != minute and not preview):
             continue
         try:
             if info.graph.matches(info.stamp, stamp, hashes):
+                if info.minute != minute:
+                    earlier = earlier or (candidate, 'earlier')
+                    continue
                 return candidate, 'revision' if i else 'inputs'
         except (OSError, ValueError):
             return None
-    return None
+    return earlier
 
 
 def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False,
@@ -449,6 +564,10 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     info = entry.metadata = entry.metadata._replace(stamp=stamp)
                     return Build(path, entry.etag, info.notes, True, False,
                                  info.sync.token if info.sync else None, reason)
+        if previous and not strict:
+            prepared = _promote_trial(main, previous, stamp, minute, job)
+            if prepared:
+                return prepared
         overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
         layout = None if force or strict else _layout_stamp(stamp)
         native = overlay.copy()
@@ -556,7 +675,20 @@ def proof(main, page, *, job, opening=False):
         stamp = _stamp(main.parent)
         if not stamp or (previous and stamp == previous.metadata.stamp):
             return None
-        if previous and _replay(main, stamp, int(time.time() // 60)):
+        replay = previous and _replay(main, stamp, int(time.time() // 60), preview=True)
+        if replay:
+            entry, reason = replay
+            if reason != 'earlier' or stamp != _stamp(main.parent):
+                return None
+            # Same inputs, possibly different TeX clock. Render only the
+            # requested page while a new full build verifies this revision.
+            job.check()
+            with _CACHE_LOCK:
+                pdf = entry.export()
+            return Build(pdf, None, replay='earlier') if pdf else None
+        client = getattr(job, 'client', None)
+        if client and client.endswith('.proof') and _checked_edit(
+                main, previous, stamp, int(time.time() // 60), client[:-6]):
             return None
         overlay, notes = tex_compat.prepare(main, stamp)
         if previous and notes != previous.metadata.notes:

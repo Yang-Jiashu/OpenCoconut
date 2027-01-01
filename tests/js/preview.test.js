@@ -332,6 +332,71 @@ test('cancelled parsing cannot overwrite the displayed PDF or ETag', async () =>
   assert.equal(root.dataset.renderId, old)
 })
 
+test('superseded byte reads, PDF.js loads and page lookups release the build without waiting for stale work', async () => {
+  for (const stage of ['bytes','parser','page']) {
+    const {preview, pdf, root, errors} = viewer()
+    await preview.show(pdf('original'))
+    const pending = pdf('pending')
+    let reject, calls = 0, destroyed = 0
+    const stalled = () => new Promise((_,fail) => { calls++; reject = fail })
+    if (stage === 'bytes') pending.arrayBuffer = stalled
+    if (stage === 'page') pending.getPage = stalled
+    const open = preview.openPDF.bind(preview)
+    preview.openPDF = data => data !== pending ? open(data) : {
+      promise:stage === 'parser' ? stalled() : Promise.resolve(data),
+      destroy:async () => { destroyed++ }
+    }
+    const loading = preview.show(pending)
+    await flush()
+    assert.equal(calls, 1)
+    if (stage === 'parser') preview.cancelPending()
+    else await preview.show(pdf('newer'))
+    assert.equal(await Promise.race([loading,flush().then(() => 'still blocked')]), 0)
+    assert.equal(destroyed, stage === 'bytes' ? 0 : 1)
+    const id = root.dataset.documentId
+    reject(Error('stale'))
+    await flush()
+    assert.deepEqual(errors, [])
+    assert.equal(root.dataset.documentId,id)
+    assert.equal(preview.etag, stage === 'parser' ? 'original' : 'newer')
+  }
+})
+
+test('byte-identical builds preserve the ready canvas and text, still clear proofs and honor navigation', async () => {
+  const app = viewer()
+  const {preview, pdf, root, jobs, frame} = app
+  const hash = '"'+ 'a'.repeat(64) +'"'
+  const doc = pdf(hash, 7)
+  await preview.show(doc)
+  await frame()
+  jobs[0].finish()
+  await frame()
+  const sheet = root.children[0], [canvas,layer] = sheet.children
+  const proof = preview.showProof(pdf('proof',1),1)
+  await frame()
+  jobs.find(job => job.etag === 'proof').finish()
+  assert.equal(await proof, true)
+  let cleared = 0
+  preview.instant = {clear() { cleared++ }}
+  const same = {etag:hash,arrayBuffer(){ assert.fail('identical bytes read twice') }}
+  assert.equal(await preview.show(same),7)
+  assert.equal(cleared,1)
+  assert.equal(preview.doc,doc)
+  assert.ok(!doc.destroyed && !preview.proof)
+  assert.equal(sheet.children[0],canvas)
+  assert.equal(sheet.children[1],layer)
+  assert.equal(jobs.filter(job => job.etag === hash && job.n === 1).length,1)
+  await preview.show(same,() => 6)
+  assert.equal(preview.proofPage(),6)
+  for (const tag of [undefined, 'W/'+hash, '"short"']) {
+    const a = pdf(tag), b = pdf(tag)
+    await preview.show(a)
+    await preview.show(b)
+    assert.equal(preview.doc,b)
+    assert.ok(a.destroyed)
+  }
+})
+
 test('a visible paint failure releases both buffers and does not keep retrying each frame', async () => {
   const {preview, jobs, pdf, frame, root, errors} = viewer()
   await preview.show(pdf('original', 1))

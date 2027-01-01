@@ -116,9 +116,10 @@ def _verify(target, old):
     raw = _read(target, workspace.MAX_TEXT)
     if raw.replace(b'\r\n', b'\n').replace(b'\r', b'\n') != old:
         raise ValueError(_CHANGED)
+    return raw
 
 
-def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False):
+def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False, base=None):
     source, out = work / 'source', work / 'out'
     source.mkdir()
     out.mkdir()
@@ -132,13 +133,15 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
         dest.write_bytes(data)
     seed = {}
     if not strict:
-        stamp = compiler._stamp(source) if logo else {str(source / n) for n in files}
+        stamp = compiler._stamp(source) if logo or base else {str(source / n) for n in files}
         overlay, notes = tex_compat.prepare(source / main.name, stamp)
-        if logo:
+        if logo or base:
             # A visual trial must use the same lossless PNG wrappers as the
             # visible PDF. Otherwise unrelated image pages can look different.
             pdf_speed.prepare(source / main.name, stamp, overlay, job)
             seed = compiler.trial_seed(main, notes)
+        if base and (notes != base.notes or not seed):
+            base = None
         for name, data in overlay.items():
             (source / name).write_bytes(data)
         # These are inputs to normal convergence, never a forced single pass.
@@ -149,7 +152,10 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
             if dest.parent.is_dir():
                 dest.write_bytes(data)
 
-    args = [str(compiler._ENGINE), '--untrusted', '--only-cached', '--color', 'never',
+    # Record the same artifacts as a full build without relaxing trial
+    # isolation. A different compatibility profile never qualifies.
+    artifacts = ['-k', '--synctex', '--makefile-rules', str(work / 'deps')] if base else []
+    args = [str(compiler._ENGINE), '--untrusted', '--only-cached', '--color', 'never', *artifacts,
             *compiler._hidden(main, seed), '-o', str(out), '--', main.name]
     # Use no shell and do not search for helpers in the project or user PATH.
     env = dict(os.environ, PATH=str(work / 'no-helpers'), NoDefaultCurrentDirectoryInExePath='1')
@@ -158,8 +164,8 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         if not run.returncode and compiler._complete(out / main.with_suffix('.pdf').name):
             if logo:
-                # The trial PDF is for visual comparison only. It never
-                # replaces the active build cache or editor download.
+                # Return only the preview for visual comparison. Promotion
+                # requires a separate build of the exact saved revision.
                 pdf = out / main.with_suffix('.pdf').name
                 if pdf.stat().st_size > _MAX_BYTES:
                     raise ValueError('试编译 PDF 超过本机对比上限。')
@@ -254,17 +260,25 @@ def check(main: Path, data: dict, *, logo=False):
                 raise ValueError(_CHANGED)
             if len(text) + sum(meta[0] for key, meta in files.items() if key != name) > _MAX_BYTES:
                 raise ValueError(_TOO_LARGE)
-            _verify(target, old)
+            original = _verify(target, old)
             if logo:
                 voice_logo.validate(main, files, _read, data)
-            result = _trial(main, name, text, files, Path(temp).resolve(), deadline,
-                            job, data.get('strict') is True, logo=logo)
+            strict = data.get('strict') is True
+            base = compiler.trial_base(main, files) if key and not strict else None
+            work = Path(temp).resolve()
+            minute = int(time.time() // 60)
+            if base and b'\r\n' in original:
+                text = text.replace(b'\n', b'\r\n')
+            result = _trial(main, name, text, files, work, deadline, job, strict,
+                            logo=logo, base=base)
             _verify(target, old)
             if files != _snapshot(main.parent, deadline, job):
                 raise ValueError(_CHANGED)
             job.check()
             if logo and not isinstance(result, bytes):
                 raise ValueError('隐藏标志的建议未通过本机试编译，未写入。')
+            if base and (logo or result.get('ok')) and (work / 'deps').is_file():
+                compiler.remember_trial(main, base, data['client'], name, text, minute, work)
             return result
     except subprocess.TimeoutExpired:
         raise ValueError('试编译超时，建议未写入。') from None

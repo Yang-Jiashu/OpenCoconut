@@ -24,9 +24,9 @@ OpenCoconut 是一款源码公开的全双工 LaTeX 论文写作助手。<br>
 
 > “先把公式 eq:power 里的平方改成立方。再把含有 quadratic penalty 的那段改成三次惩罚，保留公式和文献引用。最后精简摘要，写明用了三次惩罚，保留实验数字。”
 
-桌面版支持一次安排 **2–8 处修改**，可跨文件。每一步先在副本试编译，等你确认后才写入。正式编译通过，再处理下一处。说“暂停”可以改口，取消计划会保留已确认的改动。
+桌面版支持一次安排 **2–8 处修改**，可跨文件。每一步先在副本试编译，等你确认后才写入。完整 PDF 更新后，再处理下一处。说“暂停”可以改口，取消计划会保留已确认的改动。
 
-把 [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) 拖到主页。通话前开启 **语音确认** 和 **定位并共享项目选段**。复杂改写建议再开启文字助手。[配置与复测](docs/guide.md#多步骤语音改稿) · [示例源码](tools/demo/plan)
+把 [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) 拖到主页。配置语音服务后，点 **语音改稿 → 开始对话** 即可。复杂改写可在「自定义权限与模型」里另开文字助手。[配置与复测](docs/guide.md#多步骤语音改稿) · [示例源码](tools/demo/plan)
 
 ## 试着打断 AI
 
@@ -37,7 +37,7 @@ OpenCoconut 是一款源码公开的全双工 LaTeX 论文写作助手。<br>
 
 看完差异，单独说 **“确认”** 或 **“放弃”**。确认后说 **“翻到第二页”**，核对原始数据。图里有 9 次超过一秒，单看中位数就漏掉了这一点。
 
-开启[自动共享论文依据](docs/guide.md#源码和-pdf-都可以直接问)后，直接问“首页左上角是什么标志？”助手在后台只看那个角落。问版面时看整页，问正文时优先读文字，翻页不发图。
+直接问“首页左上角是什么标志？”助手[自动取用对应区域](docs/guide.md#源码和-pdf-都可以直接问)。问版面时看整页，问正文时优先读文字，翻页不发图。
 
 主页按 `/` 找项目。写作时按 `⌘ / Ctrl + P` 找文件，按 `⌘ / Ctrl + Shift + F` 搜论文。输入关键词、`图 2`、`第 3 节` 或 `#78`，回车跳到源码或 PDF。检索在本机完成，无需密钥。
 
@@ -52,7 +52,7 @@ OpenCoconut 是一款源码公开的全双工 LaTeX 论文写作助手。<br>
 | 双击 `启动.command` | 双击 `start.bat` | 运行 `sh start.sh` |
 
 - **本地编辑**　导入 Overleaf 源码 ZIP，自动保存和编译。双击 PDF 跳回源码，输入 `\cite{` 搜文献。无需 AI 账号。
-- **全双工语音**　在桌面版配置 MiniCPM-o 或 OpenAI Realtime。麦克风音频与共享内容会发往所选服务，可能产生费用。
+- **全双工语音**　内置 MiniCPM-o 和 OpenAI Realtime 通话默认会向所选服务发送语音，按需发送相关选段、PDF 局部或整页画面，可能计费。可在通话前自定义权限。
 - **插件**　[VS Code](https://marketplace.visualstudio.com/items?itemName=Yang-Jiashu.opencoconut) 保存后刷新并排预览。[Codex](plugins/opencoconut) 可在已授权的编辑器中提议修改、编译和翻页。
 
 ## 写入源码后，多久能看到 PDF？

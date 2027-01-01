@@ -114,7 +114,7 @@ window.Preview = class Preview {
       proof.canvas.setAttribute('aria-hidden', 'true')
       proof.label = document.createElement('span')
       proof.label.className = 'proof-label'
-      proof.label.textContent = '快览 · 全文编译中'
+      proof.label.textContent = blob.info?.replay === 'earlier' ? '上次排版 · 重新编译中' : '快览 · 全文编译中'
       if (!proof.node) {
         proof.node = pdfSheet(1)
         this.root.style.setProperty('--paper-ratio', view.width / view.height)
@@ -141,6 +141,7 @@ window.Preview = class Preview {
     const proof = this.proof
     if (!proof) return
     this.proof = null
+    window.preparePreviewData?.cancelObsolete?.()
     proof.abort()
     proof.paint?.cancel()
     proof.loading?.destroy().catch(() => {})
@@ -156,17 +157,39 @@ window.Preview = class Preview {
 
   async show(blob, targetPage) {
     const generation = ++this.generation
+    this.cancelLoad()
     if (this.proof && !this.proof.shown) this.clearProof()
+    // A fresh TeX run can still produce byte-identical output. Reuse only
+    // the server's full content hash, never a weak tag or a failed preview.
+    if (this.doc && this.etag === blob.etag && /^"[0-9a-f]{64}"$/.test(blob.etag) &&
+        ![...this.active.values()].some(slot => slot.error)) {
+      this.instant?.clear()
+      this.clearProof()
+      const page = targetPage?.()
+      if (Number.isSafeInteger(page) && page >= 1 && page <= this.numPages)
+        this.layout({index:page-1, offset:0, gap:0, left:0})
+      return this.numPages
+    }
+    // Interrupt every asynchronous stage. PDF.js can leave its loading
+    // promise pending after destroy(), so don't make the next build wait.
+    const cancelled = new Promise(resolve => { this.abortLoad = resolve })
+    const wait = task => Promise.race([task,cancelled])
     let doc, first, loading
     try {
-      const data = await previewBytes(blob, () => generation === this.generation)
+      const data = await wait(previewBytes(blob, () => generation === this.generation))
       if (generation !== this.generation) return 0
       loading = this.openPDF(data, true)
-      doc = await loading.promise
-      first = (await doc.getPage(1)).getViewport({scale:1})
+      doc = await wait(loading.promise)
+      if (generation !== this.generation) return 0
+      const page = await wait(doc.getPage(1))
+      if (generation !== this.generation) return 0
+      first = page.getViewport({scale:1})
     } finally {
-      if (!first && generation === this.generation) this.clearProof()
-      if (!first || generation !== this.generation) await loading?.destroy()
+      if (generation === this.generation) {
+        this.abortLoad = null
+        if (!first) this.clearProof()
+      }
+      if (!first) loading?.destroy().catch(() => {})
     }
     if (generation !== this.generation) return 0
 
@@ -224,6 +247,14 @@ window.Preview = class Preview {
   cancelPending() {
     this.clearProof()
     this.generation++
+    this.cancelLoad()
+  }
+
+  cancelLoad() {
+    if (!this.abortLoad) return
+    this.abortLoad()
+    this.abortLoad = null
+    window.preparePreviewData?.cancelObsolete?.()
   }
 
   remember() {

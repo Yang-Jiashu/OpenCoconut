@@ -25,6 +25,8 @@
       session.sendText('编辑器进度通知，仅供参考，等待用户发话。'+text)
   }
   let handsFree = false, paragraphAccess = false, review, lastCommand = 0, serial = 0
+  let customMode = false, destination = ''
+  const quickMode = () => !customMode && !useDesktop && !codex
   let writer, writing, codex, lookup = 0
   const states = {connecting:'连接中', listening:'正在听', hearing:'听你说', speaking:'回答中', thinking:'思考中', available:'已允许调用'}
   let config, settings, settingsError, owner, target, pending, call, state, muted, request = 0, saving = false
@@ -199,10 +201,22 @@
 
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
+    const quick = quickMode()
     $('voiceStart').hidden = active
     $('voiceStart').disabled = (!useDesktop && (!config?.hasKey || !window.VoiceGuard.ready())) ||
       !canStart() || (delegate.checked && !writer)
     $('voiceStart').textContent = useDesktop ? '允许桌面调用' : '开始对话'
+    $('voiceMode').hidden = useDesktop
+    $('voiceMode').textContent = customMode ? (codex ? '恢复默认设置' : '返回自动模式') : '自定义权限与模型'
+    $('voiceMode').setAttribute('aria-expanded',String(customMode && !useDesktop))
+    $('voiceAdvanced').hidden = !customMode || useDesktop
+    if (!active && !useDesktop && config) {
+      const scope = quick ? '麦克风音频、相关选段和按需取用的 PDF 局部或整页画面' :
+        customMode ? '语音、当前选区和下方授权的内容' : '语音和当前选区'
+      $('voicePrivacy').textContent = '点「开始对话」后，本次通话可将'+scope+'发给 '+destination+
+        (miniServer ? '。' : '，按用量计费。') + (quick ?
+          '说“确认”后才会应用并编译，也可以说“回退”。' : '改稿需确认。')
+    }
     $('voiceStop').textContent = useDesktop ? '断开' : '结束'
     if (useDesktop && codex) $('voiceStart').disabled = true
     $('voiceOpen').classList.toggle('live', ready)
@@ -229,8 +243,10 @@
     $('voiceQuestion').disabled = $('voiceReading').hidden
     $('voiceCorrect').disabled = $('voiceQuestion').disabled
     $('voiceFix').hidden = !ready || !canFix() || !window.currentCompileIssues().length
-    if (!target) $('voiceRange').textContent = privateRepair()
-      ? '本机试修 · 不发送报错选段' : !$('voicePDFTarget').hidden ? '当前使用 PDF 选区' : '尚未指定位置'
+    if (!target?.text) $('voiceRange').textContent = privateRepair()
+      ? '本机试修 · 不发送报错选段' : !$('voicePDFTarget').hidden ? '当前使用 PDF 选区' :
+        quick && !pending && !writing ? '自动定位 · 直接说页码、章节或公式' :
+        target ? file + ' · 第 ' + (target.from.line + 1) + ' 行 · 光标处插入' : '尚未指定位置'
     paragraphs.disabled = $('voiceGrounding').disabled = !!codex
     if (codex) paragraphs.checked = $('voiceGrounding').checked = false
     $('voicePrompt').hidden = !review || muted
@@ -264,8 +280,7 @@
       if (id !== request || !inProject()) return
       config = current
       const name = miniServer ? new URL(miniServer).host : useMini ? (miniProvider === 'modelbest-ai' ? 'ModelBest.ai' : 'ModelBest.cn') : 'OpenAI'
-      $('voicePrivacy').textContent = '开始后，麦克风声音和下方选区可发送给 ' + name +
-        (miniServer ? '。改稿需你确认。' : '，按 API 用量计费。改稿需你确认。')
+      destination = name
       $('voiceImageNote').textContent = useMini ? '确认后每秒向 ' + name + ' 发送此页，直至停止共享或结束。' :
         '只发送这张图片给 OpenAI。请核对整页内容。'
       $('voiceConnected').textContent = (useMini ? 'CPM-o 双工 · ' : '') + name + ' · ' + current.model
@@ -1605,6 +1620,20 @@
       startVoice()
     } finally { reconnecting = false }
   }
+  // A single, clearly disclosed call action selects the integrated reader.
+  // Custom permissions are a separate mode, never inferred from a folded panel.
+  $('voiceMode').onclick = () => {
+    if (call || useDesktop) return
+    customMode = !customMode
+    if (!customMode) {
+      resetWriter()
+      paragraphs.checked = $('voiceGrounding').checked = false
+      $('voiceConfirm').checked = $('voiceAutoRepair').checked = true
+      window.VoiceGuard.reset()
+    }
+    configureVoice()
+    controls()
+  }
   $('voiceStart').onclick = startVoice
   function startVoice() {
     if (!inProject() || call || $('voiceStart').disabled || !canStart()) return
@@ -1612,10 +1641,11 @@
     $('voiceReply').textContent = ''
     $('voiceReply').hidden = true
     const model = config
-    handsFree = !useDesktop && $('voiceConfirm').checked
-    paragraphAccess = !useDesktop && !codex && paragraphs.checked
+    const quick = quickMode()
+    handsFree = quick || !useDesktop && $('voiceConfirm').checked
+    paragraphAccess = quick || !useDesktop && !codex && paragraphs.checked
     readingTurn = -1
-    const automatic = !useDesktop && !codex && $('voiceAutoContext').checked
+    const automatic = quick || !useDesktop && !codex && $('voiceAutoContext').checked
     reading.start(!useDesktop && !codex,automatic)
     const vision = automatic || reading.enabled && $('voiceVision').value === 'voice'
     const logoVision = useMini && automatic
@@ -1635,7 +1665,7 @@
       automatic && '按问题取用源码、PDF 文字或单帧截图',
       reading.enabled && '原文问答 · '+$('voiceVision').selectedOptions[0].textContent,
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
-    if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
+    if (modes.length) $('voiceConnected').textContent += '\n' + (quick ? '自动看稿 · 语音确认' : modes.join(' · '))
     const Client = useDesktop ? window.DesktopBridge : useMini ? window.MiniCPMVoice : window.VoiceRTC
     const session = new Client({
       projectId:project.id,
@@ -1827,7 +1857,7 @@
     })
     call = session
     if (!useDesktop && !codex) reader = window.VoiceGuard.create({
-      session,reading,selection:pdfSelection,automatic,requestEdit,
+      session,reading,selection:pdfSelection,automatic,quick,requestEdit,
       canRequestEdit:id => id > lastCommand && canFix() && !locating,
       claimPage:speechId => window.pdfVoiceMode() === 'send' && !busy && compiled === revision &&
         !preview.proof && !!preview.doc && takeSpeech({speechId}),

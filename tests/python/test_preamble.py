@@ -43,6 +43,15 @@ class PrefixTests(unittest.TestCase):
         self.assertTrue(long.startswith(prefix))
         self.assertTrue(prefix.endswith(b'\n'))
 
+    def test_abstract_in_preamble_stays_editable(self):
+        source = PAPER.replace(br'\begin{document}',
+                               b'\\title{A}\n\\abstract{\nOriginal abstract.\n}\n\\begin{document}')
+        prefix = preamble._prefix(source, 3)
+        self.assertTrue(prefix.endswith(b'\\title{A}\n'))
+        self.assertIn(br'\documentclass', prefix)
+        self.assertTrue(source.replace(b'Original', b'Revised').startswith(prefix))
+        self.assertFalse(source.replace(b'article', b'book').startswith(prefix))
+
     def test_non_seekable_and_dynamic_sources_are_excluded(self):
         for command in (br'\openin5=\x', br'\filesize{main.tex}', br'\mdfivesum file {\jobname}',
                         br'\verbatiminput{Main.TeX}', br'\inputminted{tex}{\x}'):
@@ -53,6 +62,31 @@ class PrefixTests(unittest.TestCase):
             with patch.dict(os.environ, OPENCOCONUT_PREAMBLE=env), \
                     patch.object(preamble.hardware, 'profile', return_value=dict(standby=count >= 4)):
                 preamble.start(None, None, {}, self.fail)
+
+    def test_compatibility_bibliography_read_is_narrowly_scoped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            main = Path(temp).resolve() / 'main.tex'
+            bbl = main.with_suffix('.bbl')
+            bbl.write_bytes(br'\begin{thebibliography}{1}\end{thebibliography}')
+            main.write_bytes(PAPER)
+            stamp = compiler._stamp(main.parent)
+            overlay, _ = compiler.tex_compat.prepare(main, stamp)
+            source = overlay[Path(main.name)]
+            seed = {Path('main.aux'): br'\relax'}
+            self.assertTrue(compiler._can_probe(main, seed, overlay, stamp, stamp))
+            self.assertFalse(preamble._main_sensitive(main, source, overlay))
+            self.assertTrue(preamble._sensitive(main, source))  # No exemption in other files.
+            for other in (source + br'\jobname', source + br'\input{\jobname.bbl}',
+                          b'\n' + source, source.replace(br'\input{', br'\def\x{\input{')):
+                self.assertTrue(preamble._main_sensitive(main, other, {Path(main.name): other}))
+            pending = {**seed, Path('chapter.aux'): br'\bibdata{another}'}
+            self.assertFalse(compiler._can_probe(main, pending, overlay, stamp, stamp))
+            self.assertFalse(compiler._can_probe(main, seed, {}, stamp, stamp))
+            bbl.write_bytes(bbl.read_bytes() + b'\n')
+            self.assertFalse(compiler._can_probe(main, seed, overlay, stamp, compiler._stamp(main.parent)))
+            main.write_bytes(source)
+            self.assertFalse(preamble.supplied_bbl(main, overlay))
+            self.assertTrue(preamble._main_sensitive(main, source, overlay))
 
 
 @unittest.skipUnless(os.name == 'posix' and Path('/dev/fd').is_dir() and compiler._ENGINE.is_file(),
@@ -125,6 +159,46 @@ class PreambleIntegrationTests(unittest.TestCase):
         self.build(force=True)
         self.assertEqual(seed, compiler._cache.lookup(self.main).seed)
         self.assertIsNone(preamble._idle)
+
+    def test_supplied_bibliography_reuses_parked_pass_and_rechecks_references(self):
+        bbl = self.main.with_suffix('.bbl')
+        original = compiler._cache.lookup(self.main).seed[Path(bbl.name)]
+        bbl.write_bytes(original)
+        (self.root / 'refs.bib').unlink()
+        self.chapter.write_bytes(b'Some text.\n' + b'% Additional chapter bytes\n' * 11000)
+        self.build()
+        self.assertIsNotNone(preamble._idle)
+        self.assertEqual(preamble._idle.timeout, 10)
+        info = compiler._cache.lookup(self.main).metadata
+        overlay, _ = compiler.tex_compat.prepare(self.main, info.stamp)
+        self.assertFalse(preamble.covers(self.main, info, info.stamp, overlay, overlay[Path('main.tex')]))
+        self.assertNotIn(Path(bbl.name), compiler._cache.lookup(self.main).seed)
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        with patch.object(jobs.Job, 'run', side_effect=AssertionError('unneeded full rebuild')):
+            self.build(True)
+        self.main.write_bytes(PAPER.replace(b'Formula', br'\section{New}\label{late} Formula'))
+        self.build(True)
+        seed = compiler._cache.lookup(self.main).seed
+        self.assertIn(b'newlabel{late}', seed[Path('main.aux')])
+        self.build(force=True)
+        self.assertEqual(seed, compiler._cache.lookup(self.main).seed)
+        self.assertEqual(bbl.read_bytes(), original)
+
+    def test_changed_supplied_bibliography_cannot_use_parked_pass(self):
+        bbl = self.main.with_suffix('.bbl')
+        original = compiler._cache.lookup(self.main).seed[Path(bbl.name)]
+        bbl.write_bytes(original)
+        (self.root / 'refs.bib').unlink()
+        self.build()
+        self.assertIsNotNone(preamble._idle)
+        bbl.write_bytes(original + b'\n')
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^3'))
+        self.build(False)
+        (self.root / 'refs.bib').write_bytes(b'@article{test,author={T},title={New},year={2026}}')
+        self.main.write_bytes(PAPER.replace(b'x^2', b'x^4'))
+        self.build(False)
+        self.assertIn(b'New', compiler._cache.lookup(self.main).seed[Path(bbl.name)])
+        self.assertEqual(bbl.read_bytes(), original + b'\n')
 
     def test_only_publish_overlapping_pass_after_exact_convergence(self):
         original = preamble.prepare

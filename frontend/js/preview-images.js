@@ -26,10 +26,10 @@
       })
     }
     window.preparePreviewData = (blob, current = () => true) => {
-      if (!window.Worker || blob.size < 64 * 1024 || blob.size > maxFile) return blob.arrayBuffer()
       // Avoid blocking a full PDF on a discarded proof's large image decode.
       // Keep the worker's image cache if it is idle or still doing useful work.
       cancelObsolete?.()
+      if (!window.Worker || blob.size < 64 * 1024 || blob.size > maxFile) return blob.arrayBuffer()
       // One decode at a time, even if the single-page proof and full build overlap.
       const next = queue.then(async () => {
         if (!current()) return
@@ -51,6 +51,7 @@
       queue = next.then(() => {}, () => {})
       return next
     }
+    window.preparePreviewData.cancelObsolete = () => cancelObsolete?.()
     return
   }
 

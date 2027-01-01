@@ -143,6 +143,7 @@ def hands_free(page, editor, start):
 
     editor('setSelection({line:2,ch:0}, {line:2,ch:6})')
     page.click('#voiceOpen')
+    page.click('#voiceMode')
     assert page.is_checked('#voiceConfirm') and not page.is_checked('#voiceParagraphs')
     start()
     tools = advertised()
@@ -432,6 +433,7 @@ def exercise_pages(driver, url, engine):
     before = page.locator('#pages').get_attribute('data-document-id')
     page.locator('.CodeMirror').evaluate("el => el.CodeMirror.replaceRange('New ', {line:2,ch:0})")
     page.click('#voiceOpen')
+    page.click('#voiceMode')
     page.click('#voiceStart')
     page.locator('#voiceMute').wait_for()
     result = tool(page, 'compile_and_show', {'page': 2})

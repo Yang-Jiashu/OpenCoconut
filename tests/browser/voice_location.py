@@ -8,7 +8,7 @@ from voice_recovery import CONTROLLED, PDF_TEXT, commands, local_editor
 from voice_review import speech
 
 
-def start(page, url, *, share=False, configure_writer=None):
+def start(page, url, *, share=False, configure_writer=None, quick=False):
     page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(url + '/') else r.abort())
     page.add_init_script(CONTROLLED)
     page.goto(url)
@@ -21,6 +21,10 @@ def start(page, url, *, share=False, configure_writer=None):
     page.select_option('#voiceProvider', 'modelbest')
     page.fill('#voiceKey', 'offline-FAKE')
     page.click('#voiceSave')
+    page.locator('#voiceDestination',has_text='ModelBest').wait_for()
+    if not quick:
+        # These tests explicitly exercise individual sharing grants.
+        page.click('#voiceMode')
     if share:
         page.check('#voiceParagraphs')
     if configure_writer is not None:
@@ -53,7 +57,8 @@ def exercise(browser, url):
     page.close()
 
     page = new_page()
-    tool, command = start(page, url, share=True)
+    # No individual sharing or confirmation checkboxes in automatic mode.
+    tool, command = start(page, url, quick=True)
     assert command('locate_source', query='论文标题')['text'] == r'\title{Private Title}'
     assert command('locate_source', query='标题内容')['text'] == 'Private Title'
     assert 'error' in tool('locate_source', query='Methods')  # same speech

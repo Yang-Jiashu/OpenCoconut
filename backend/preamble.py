@@ -15,13 +15,15 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 
-from . import hardware
+from . import hardware, tex_compat
 
 _IDLE_SECONDS = 20
 _RAPID_SECONDS = 0.9
 _MAX_SOURCE = 2 * 1024 * 1024
 _MAX_PREFIX = 512 * 1024
 _BEGIN = re.compile(rb'(?m)^[ \t]*\\begin\{document\}')
+_SUPPLIED_BBL = br'\input{\jobname.bbl}'
+_BBL_LINE = re.compile(rb'(?m)^' + re.escape(_SUPPLIED_BBL) + rb'[ \t]*\r?$')
 _UNSAFE = re.compile(rb'filemoddate|filesize|filedump|mdfivesum|elapsedtime|randomseed|'
                      rb'uniformdeviate|normaldeviate|\\(?:openin|readline|catcode|'
                      rb'verbatiminput|lstinputlisting|inputminted|XeTeXinputencoding|currfilename|'
@@ -51,6 +53,33 @@ def _sensitive(main, data):
     # A pipe has different metadata and cannot be reopened as a second
     # independent reader. Be conservative even for commented-out directives.
     return bool(_UNSAFE.search(data) or main.name.lower().encode() in data.lower())
+
+
+def supplied_bbl(main, overlay):
+    """Recognize only the literal bibliography read introduced by tex_compat."""
+    source = overlay.get(Path(main.name), b'')
+    if len(source) > _MAX_SOURCE or _SUPPLIED_BBL not in source:
+        return False
+    line = _BBL_LINE.search(source)
+    if not line or source.count(_SUPPLIED_BBL) != 1:
+        return False
+    try:
+        original = _source(main, {})
+    except OSError:
+        return False
+    if len(original) > _MAX_SOURCE or _sensitive(main, original):
+        return False
+    declarations = list(tex_compat._BIB.finditer(original))
+    return (len(declarations) == 1 and
+            original.count(b'\n', 0, declarations[0].start()) == source.count(b'\n', 0, line.start()))
+
+
+def _main_sensitive(main, data, overlay):
+    # A parked pass preserves jobname. Exempt only this exact lookup in
+    # our main-file overlay; all other jobname uses remain disqualifying.
+    if supplied_bbl(main, overlay):
+        data = data.replace(_SUPPLIED_BBL, b'', 1)
+    return _sensitive(main, data)
 
 
 def _other_inputs_safe(main, stamp, overlay):
@@ -197,7 +226,12 @@ def _prefix(source, edit_line, limit=_MAX_PREFIX):
         end = source.find(br'\end{document}', stop)
         if end > stop:
             lines = source[:min(limit, end)].split(b'\n', edit_line - 1)
-            stop = max(stop, sum(len(line) + 1 for line in lines[:-1]))
+            nearby = sum(len(line) + 1 for line in lines[:-1])
+            # Some classes collect the title, authors and entire abstract
+            # before \begin{document}. Leave those lines editable while
+            # the engine loads the class. take() still checks every byte.
+            if nearby >= stop or br'\documentclass' in source[:nearby]:
+                stop = nearby
     return source[:stop]
 
 
@@ -216,12 +250,17 @@ def prepare(main, info, overlay, stage, edit_line=None):
                     if path.lower().endswith('.tex') and v[0] != 'dir')
         if (total < 16384 or len(source) > _MAX_SOURCE or source.startswith(b'\xef\xbb\xbf')
                 or source.count(br'\begin{document}') != 1 or br'\endinput' in source
-                or _sensitive(main, source) or not _other_inputs_safe(main, info.stamp, overlay)):
+                or _main_sensitive(main, source, overlay) or not _other_inputs_safe(main, info.stamp, overlay)):
             return
         prefix = _prefix(source, edit_line, hardware.profile()['prefixBytes'])
         if not prefix:
             return
         worker = _Pass(main, info, overlay, prefix, source)
+        # A large multi-file manuscript may still have several seconds of
+        # body typesetting left after a short prefix. Avoid timing out and
+        # then doing all that work twice. Saves still cancel immediately.
+        worker.long_report = total >= 256 * 1024 and _SUPPLIED_BBL in source
+        worker.timeout = 10 if worker.long_report else 5
         worker.start(stage)
         return worker
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
@@ -251,11 +290,11 @@ def start(main, info, overlay, stage, edit_line=None):
 
 
 def covers(main, previous, stamp, overlay, source):
-    """Skip a redundant prefix proof when a prepared full pass is available."""
+    """Skip a prefix proof only when a short full pass is already available."""
     with _lock:
-        if previous is not None and _consuming is previous:
-            return True
-        return bool(_idle and _idle.matches(main, previous, stamp, overlay)
+        if _consuming and _consuming.info is previous:
+            return not _consuming.long_report
+        return bool(_idle and not _idle.long_report and _idle.matches(main, previous, stamp, overlay)
                     and source.startswith(_idle.prefix))
 
 
@@ -279,7 +318,7 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None):
             return
         data = _source(main, overlay)
         if (len(data) > _MAX_SOURCE or not data.startswith(worker.prefix)
-                or br'\endinput' in data or _sensitive(main, data)
+                or br'\endinput' in data or _main_sensitive(main, data, overlay)
                 or worker.loads != _LOADS.findall(data)):
             return
         # Stop the nonblocking writer before Job.finish switches the same
@@ -289,7 +328,7 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None):
         if not body:
             return
         with _lock:
-            _consuming = previous
+            _consuming = worker
         # After a writing pause the next pass can use idle time instead of
         # competing with the PDF that the user is currently waiting for.
         if on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
@@ -302,12 +341,12 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None):
                     pending = pool.submit(on_match)
                 except RuntimeError:
                     pending = None  # Thread unavailable. Finish the current pass.
-                code = job.finish(worker.child, body, timeout=5)
+                code = job.finish(worker.child, body, timeout=worker.timeout)
                 if pending is not None:
                     pending.result()
             job.check()  # A save can arrive while awaiting the candidate.
         else:
-            code = job.finish(worker.child, body, timeout=5)
+            code = job.finish(worker.child, body, timeout=worker.timeout)
         if code == 0:
             result = worker.cwd, worker.out, worker.deps
             stack.callback(_release, worker)
