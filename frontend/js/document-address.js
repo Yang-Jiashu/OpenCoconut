@@ -24,7 +24,11 @@
 
   // An explicit physical page always constrains retrieval before any source
   // lookup. A compiled SyncTeX point may locate a caption, never a logo.
+  const documentLabels = {link:'链接',text:'指定文字',bibliography:'参考文献',citation:'正文首次引用',
+    citationEntry:'首次引用对应的文献条目'}
   function plan(target) {
+    if (target.ask === 'document' && Object.hasOwn(documentLabels,target.document?.kind))
+      return {scope:target.document.kind,pixels:false,source:false,sourceFirst:false}
     const figure = !!(target.figure || target.ordinal || target.pageFigure)
     const scope = target.selection ? 'selection' : figure ? 'figure' : target.paragraph ? 'paragraph' : 'page'
     const pixels = target.ask === 'visual' || !!target.region
@@ -40,6 +44,12 @@
     const {scope,pixels} = plan(target)
     if (!edition || !positive(hit?.page) || target.page && hit.page !== target.page ||
         target.figure && hit.figure !== target.figure || !rect(hit.box)) return null
+    if (target.ask === 'document') {
+      if (!Object.hasOwn(documentLabels,scope) || hit.figure || target.document.page && hit.page !== target.document.page ||
+          !['annotation','text','destination','heading','outline'].includes(hit.basis)) return null
+      return Object.freeze({edition,page:hit.page,scope,basis:hit.basis === 'annotation' ? 'annotation' : 'text',
+        evidence:'pdf-text',objectBox:copy(hit.box),box:copy(hit.box)})
+    }
     const figure = scope === 'figure'
     if (figure && !['graphic','caption-estimate'].includes(hit.basis)) return null
     if (!figure && (hit.figure || hit.basis === 'graphic' || hit.basis === 'caption-estimate')) return null
@@ -59,6 +69,7 @@
     const {scope,page,figure,region} = address
     const parts = ['PDF 第 '+page+' 页']
     if (scope === 'figure') parts.push(figure ? '图 '+figure : '本页插图')
+    if (Object.hasOwn(documentLabels,scope)) parts.push(documentLabels[scope])
     if (scope === 'selection') parts.push('选中文字')
     if (region) parts.push(regions[region])
     return parts.join(' · ')

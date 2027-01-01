@@ -118,12 +118,20 @@
         {ask:intent.pixels ? 'visual' : 'text',page:selected.page,selection:selected,query:question} :
         {error:'请在最新 PDF 上选中一段文字，再问这段内容。'},noImage:intent.noImage}
     }
+    function runVisual(intent,trusted,localTurn) {
+      const lookup = visual.run(intent,trusted,localTurn)
+      // A later generic navigation call from the same utterance must not
+      // replace a more specific PDF hit, regardless of who found it first.
+      if (intent.target.ask === 'document' && session.lastAudioId)
+        localResult = {id:session.lastAudioId,lookup,pdf:preview.doc,version:revision,edition:$('pages').dataset.documentId}
+      return lookup
+    }
     function explain(target,question,trusted = false) {
       const intent = resolve(target,question)
       if (!intent) return {error:'请说清目标和要求，例如“讲解摘要”或“润色摘要”。'}
       if (intent.kind === 'visual') {
         previous = ''
-        return visual.run(intent,trusted)
+        return runVisual(intent,trusted)
       }
       visual.forget()
       if (intent.target.length > 120) return {error:'请指定章节或全文。'}
@@ -272,6 +280,7 @@
     }
 
     function resultFor(name,reply) {
+      if (reply?.page && reply.status && ['locate_source','paper_task','explain_paper'].includes(name)) return ''
       if (reply?.logoStarted) return '正在本机核对标志的位置。'
       if (reply?.error) return '没有完成这次操作，请查看面板提示。'
       if (reply?.candidates) return '有多个匹配位置，请说第几个。'
@@ -308,7 +317,7 @@
       if (intent.kind === 'visual') {
         t.answered = true
         previous = ''
-        visual.run(intent,true)
+        runVisual(intent,true)
       } else if (intent.kind === 'question' || intent.kind === 'action') {
         visual.forget()
         const name = intent.name || 'explain_paper'
@@ -402,7 +411,8 @@
               edit.logo = {...edit.logo,page}
             else if (!edit) {
               const scoped = window.VoiceIntent.heard(text,'',{page,navigated:true}).target
-              if (scoped?.page === page && (scoped.ordinal || scoped.items))
+              if (scoped?.ask === 'document' && scoped.currentPage ||
+                  scoped?.page === page && (scoped.ordinal || scoped.items))
                 t.objectPage = page
             }
           }
@@ -443,8 +453,25 @@
           if (heard.kind === 'unclear' && !t.refused && window.VoiceIntent.logo(text)?.error)
             return report('没有听清标志的品牌或位置。请说出页码和品牌，或输入完整要求。','未生成改稿建议',false)
           const intent = heard.kind === 'visual' && !heard.target.error ? heard : resolve('',text)
-          if (intent?.kind !== 'visual' || intent.noImage || intent.target.error) return
+          if (intent?.kind !== 'visual') return
           const target = intent.target
+          if (target.ask === 'document') {
+            if (t.pdf !== preview.doc || t.edition !== $('pages').dataset.documentId ||
+                target.currentPage && !samePage(t.id)) return report('PDF 或当前页已变化，请重新定位。')
+            if (t.objectPage && target.currentPage) {
+              target.page = t.objectPage
+              delete target.currentPage
+            }
+            // beginVisual acquires the read-only turn, independent of image
+            // sharing. A late show_page must not undo a more specific hit.
+            const lookup = runVisual(intent,true,t.id)
+            const reply = await lookup
+            if (localResult?.lookup === lookup && !t.delivered && live() && !closed &&
+                session.lastAudioId === t.id && t.pdf === preview.doc && t.version === revision && reply?.page)
+              session.sendText('编辑器已完成本轮定位。只播报位置，不再调用工具。'+reply.status)
+            return
+          }
+          if (intent.noImage || target.error) return
           const objects = target.ask === 'items' || target.ordinal && target.ask === 'explain' && (target.page || target.currentPage)
           if (objects) {
             if (target.currentPage && !samePage(t.id) || !claimPage(t.id)) return
@@ -484,7 +511,17 @@
       }
       t.timer = setTimeout(transcribe,300)
     }
+    async function lookupReceipt(result) {
+      const reply = await result.lookup
+      if (closed || !live() || result !== localResult || result.id !== session.lastAudioId ||
+          result.version !== revision || result.pdf !== preview.doc || result.edition !== $('pages').dataset.documentId ||
+          reply.page && reply.page !== preview.proofPage()) return {error:'本轮位置已失效。'}
+      return reply
+    }
     function localReceipt(name,args,meta) {
+      // Keep actual PDF text, links and coordinates in the local panel.
+      if (localResult?.lookup && localResult.id === meta?.speechId && meta.speechId === session.lastAudioId &&
+          ['show_page','locate_source','explain_paper','paper_task'].includes(name)) return lookupReceipt(localResult)
       // A late provider call can arrive after the local turn was dismissed.
       if (localResult && localResult.id === meta?.speechId && meta.speechId === session.lastAudioId &&
           ['paper_task','locate_source','explain_paper','propose_delete'].includes(name)) {
@@ -510,12 +547,20 @@
         ['compile','compile_and_show','propose_delete','paper_task','locate_source','explain_paper'].includes(name)
       if (!followMark && !['paper_task','locate_source','explain_paper','propose_delete'].includes(name)) return
       const parts = [args?.target,args?.query,args?.question,args?.instruction].filter(a=>typeof a==='string').join(' ')
-      if (!followMark && !/标志|标识|徽标|商标|图标|logo|第.{0,6}[图表]|(?:figure|table)\b/i.test(parts)) return
+      const document = window.VoiceIntent.documentQuery(args?.question || args?.instruction || args?.query,args?.target)
+      // The provider already supplied a complete read-only address.
+      // Wait for ASR only on fragments, e.g. a link missing its page.
+      const object = document?.target.document
+      if (!followMark && object && !object.error && name !== 'propose_delete' &&
+          (object.page && (object.query || object.ordinal) ||
+           object.kind === 'bibliography' && /页|page/i.test(parts) ||
+           object.kind === 'citationEntry')) return
+      if (!document && !followMark && !/标志|标识|徽标|商标|图标|logo|第.{0,6}[图表]|(?:figure|table)\b/i.test(parts)) return
       const stamp = sequence
       let timer
       // Allow extra time when a page is missing or a logo request may
       // contain a negation. Finish as soon as the transcript is ready.
-      const limit = followMark || !/第?[一二三四五六七八九十百千零两0-9]+\s*页|page\s*\d/i.test(parts) ||
+      const limit = document || followMark || !/第?[一二三四五六七八九十百千零两0-9]+\s*页|page\s*\d/i.test(parts) ||
         /标志|标识|徽标|商标|图标|logo/i.test(parts) ? 2800 : 1200
       const delay = new Promise(done=>{ timer = setTimeout(done,limit) })
       return Promise.race([t.wait,delay]).then(()=>{
@@ -523,6 +568,10 @@
         if (!live() || closed || stamp !== sequence || session.lastAudioId !== t.id ||
             t.doc !== project || t.version !== revision) return {error:'本轮位置已失效。'}
         if (t.edit) return t.edit
+        if (localResult?.id === t.id && localResult.lookup) {
+          t.delivered = true
+          return lookupReceipt(localResult)
+        }
         if (t.refused) return {error:'用户限制了本次操作，未执行。'}
         if (t.objects && !t.delivered) {
           t.delivered = true
@@ -556,6 +605,7 @@
             clearTimeout(t.expiry)
             previous = ''
             // A provider-generated argument never authorizes another provider.
+            if (intent.target.ask === 'document') return runVisual(intent,false)
             visual.run(intent,false)
             return {status:'编辑器正在本机定位 PDF 依据。不要代答或再调用改稿工具。'}
           }

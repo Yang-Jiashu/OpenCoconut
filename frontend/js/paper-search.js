@@ -13,7 +13,7 @@
     button.setAttribute('role','option')
     button.tabIndex = -1
     button.id = 'paperResult'+index
-    title.textContent = row.quick ? row.label : row.page ? 'PDF 第 '+row.page+' 页' :
+    title.textContent = row.quick || row.box ? row.label : row.page ? 'PDF 第 '+row.page+' 页' :
       [row.label,row.path,'第 '+row.line+' 行'].filter(Boolean).join(' · ')
     button.append(title)
     const text = row.detail.replace(/\s+/g,' ').trim()
@@ -62,6 +62,31 @@
       mark = null
     }
     cm.on('cursorActivity',clearMark)
+    // A PDF jump uses the same region overlay as voice. Expire only our
+    // own box, including when a new edition reuses the same sheet nodes.
+    const pages = $('pages')
+    let hit
+    function clearPDF() {
+      if (!hit) return
+      const {sheet,inset,timer} = hit
+      hit = null
+      clearTimeout(timer)
+      if (sheet.style.getPropertyValue('--voice-region') === inset) {
+        sheet.classList.remove('voice-region')
+        sheet.style.removeProperty('--voice-region')
+      }
+    }
+    function revealPDF(row) {
+      const sheet = window.VoiceVisual.focus(row)
+      if (!sheet) return
+      hit = {sheet,inset:sheet.style.getPropertyValue('--voice-region'),page:row.page,
+        timer:setTimeout(clearPDF,5000)}
+    }
+    pages.addEventListener('scroll',()=>{
+      if (hit && preview.proofPage() !== hit.page) clearPDF()
+    },{passive:true})
+    new MutationObserver(clearPDF).observe(pages,{attributes:true,attributeFilter:['data-document-id']})
+    cm.on('change',clearPDF)
     function reveal(row,text,query) {
       // A search jump must never turn the next keystroke into a replacement
       // of a whole paragraph or figure. Highlight without selecting.
@@ -81,6 +106,24 @@
     async function search(task) {
       if (quick) return fileRows(task)
       const {doc,path,signal,query} = task
+      // Resolve page-relative objects before interpreting a bare page
+      // number. This path only reads the compiled PDF, without SyncTeX.
+      const address = window.VoiceIntent.documentQuery(query)?.target
+      if (address) {
+        if (address.error) throw Error(address.error)
+        const pdf = preview.doc, edition = pages.dataset.documentId
+        if (!pdf || busy || preview.proof || compiled !== revision || !$('errors').hidden)
+          throw Error('请先编译当前稿件，再查找 PDF 内容。')
+        const relative = address.currentPage || address.document.currentPage
+        const anchor = relative && preview.proofPage()
+        task.verify = () => live(task) && pdf === preview.doc && edition === pages.dataset.documentId &&
+          !busy && !preview.proof && compiled === revision && $('errors').hidden &&
+          (!relative || anchor === preview.proofPage())
+        const row = await window.VoiceVisual.documentHit(address,task.verify)
+        if (!task.verify()) throw Error(stale)
+        if (row.error) throw Error(row.error)
+        return [row]
+      }
       const target = window.VoiceIntent.visual(query)?.target
       const get = documents.open(doc,path,signal)
       if (target?.error) throw Error(target.error)
@@ -185,9 +228,11 @@
         const text = row.page || row.quick ? null : row.text ?? (await documents.open(t.doc,file,t.signal)(row.path)).text
         if ((t.verify && !await t.verify()) || !current()) throw Error(stale)
         if (row.page) {
+          clearPDF()
           const result = page(row.page)
           if (result.error) throw Error(result.error)
           modal.close()
+          if (row.box) revealPDF(row)
           return
         }
         if (row.quick && row.path === file) {
@@ -318,6 +363,7 @@
     }
     function open(files = false) {
       if (!project || jumping || document.querySelector('dialog[open]:not(#paperSearch)')) return
+      clearPDF()
       quick = files
       $('paperSearchTitle').textContent = quick ? '快速打开' : '搜论文'
       const switcher = $('paperSwitch'), hint = document.createElement('span')

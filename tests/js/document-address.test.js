@@ -38,3 +38,19 @@ test('a stale page, mismatched label, other corner or a sheet crop cannot stand 
   assert.equal(bind('',target,hit),null)
   assert.equal(bind('edition-1',{page:1,ask:'visual'},hit),null)
 })
+
+test('a document lookup binds only this edition and object geometry, never a link or source range', () => {
+  const target = {ask:'document',document:{kind:'link',page:2,ordinal:2,query:'Private'}}
+  const hit = {page:2,box:[.12,.3,.42,.33],text:'Private',url:'https://example.org/',basis:'annotation'}
+  const place = bind('edition-2',target,hit)
+  assert.deepEqual(plan(target),{scope:'link',pixels:false,source:false,sourceFirst:false})
+  assert.equal(describe(place),'PDF 第 2 页 · 链接')
+  assert.equal(place.basis,'annotation')
+  assert.ok(Object.isFrozen(place.box))
+  assert.doesNotMatch(JSON.stringify(place),/Private|example/)
+  for (const patch of [{page:1},{figure:2},{basis:'graphic'},{box:[0,1,0,1]}])
+    assert.equal(bind('edition-2',target,{...hit,...patch}),null)
+  assert.equal(bind('edition-2',{ask:'document',document:{kind:'toString'}},hit),null)
+  const relative = {ask:'document',document:{kind:'bibliography',ordinal:2}}
+  assert.equal(bind('edition-2',relative,{...hit,page:77,basis:'destination'}).page,77)
+})

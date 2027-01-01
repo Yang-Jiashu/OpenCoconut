@@ -93,6 +93,9 @@
       rules.push('“看第一页”“这页排版怎么样”“左上角是什么 logo”或查看插图，直接调用一次 explain_paper，等本轮依据再回答。' +
         '编辑器按授权取图，不要求用户另说“截图”或手动上传。未授权或用户说“不发图”时尊重限制，不能从源码、图注或旧图猜外观。' +
         '仅翻页用 show_page，不能代替看图。')
+      rules.push('定位 PDF 里的链接、指定文字、参考文献或引文时调用一次 explain_paper，question 保留完整原话。'+
+        '“定位第一页的 Website 链接”要高亮链接。“引用的第一页”指文末参考文献首页。“正文第一次引用”指正文标记，“首次引用对应的条目”指它的文献目标。'+
+        '这几种都不能只传页码或调用 show_page。等编辑器返回实际页码，不猜网址、不打开外部网页。')
       enabled.push(hangup, locate, remove)
       if (!delegate) enabled.push(cancel)
       rules.push('讲解和追问也用 explain_paper。问“这里讲什么”传 target="当前位置"，问这一节传“本节”，概括整篇传“全文”，点名章节直接传章节名。' +

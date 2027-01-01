@@ -151,6 +151,21 @@
     }
     return [...terms]
   }
+  // Keep a document-relative ordinal separate from PDF page and figure
+  // numbers. Do this before generic page navigation strips the object.
+  function documentQuery(question,hint = '') {
+    if (typeof question !== 'string' || !question.trim() || question.length > 600) return null
+    const parser = typeof module !== 'undefined' && module.exports ?
+      require('./voice-document-query') : window.VoiceDocumentQuery
+    const object = hint ? parser.parseParts(hint,question) : parser.parse(question)
+    if (!object) return null
+    const target = {ask:'document',document:object}
+    if (object.error) target.error = object.error
+    if (object.page) target.page = object.page
+    if (object.currentPage) target.currentPage = true
+    return {kind:'visual',question,target,noImage:true}
+  }
+
   function heard(raw,previous,prior) {
     if (typeof raw === 'string' && raw.length <= 600) {
       const normalized = raw.replace(/[\u3400-\u9fff]/g,c=>glyphs[c] || c)
@@ -599,6 +614,8 @@
         /[删刪]|改(?!进|善|变了)|重排|修一下|调整|挪到|移到|换掉|加上|放弃|撤销|回退|重做|确认应用|\b(?:undo|redo|fix|move|add|revise|polish)\b/.test(joined)) return null
     const local = noImage(joined)
     if (!local && /^(?:请|麻烦)?(?:别|先别|不要|不用|取消|停止|stop\b)/.test(q)) return null
+    const document = documentQuery(question,hint)
+    if (document) return document
     const command = route(question)
     if (!['question','visual','unclear'].includes(command.kind) && coordinate(question)?.label !== question) return null
 
@@ -691,6 +708,8 @@
     const action = (name,args={}) => ({kind:'action',name,args})
     const removing = logo(raw)
     if (removing) return removing.error || raw.length>120 ? {kind:'unclear'} : action('propose_delete',{query:raw})
+    const document = documentQuery(raw)
+    if (document) return document
     const page = navigation(q)
     if (page) return action('show_page',{page})
     if (/^(?:重新)?编译(?:一下)?$/.test(q)) return action('compile')
@@ -738,7 +757,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate,logo,unclearLogo,logoParts,logoTerms,navigation,resolveQuestion,pageViewRequested,inspectPage,editRequest}
+  const lib = {route,allows,visual,heard,reference,documentQuery,coordinate,logo,unclearLogo,logoParts,logoTerms,navigation,resolveQuestion,pageViewRequested,inspectPage,editRequest}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

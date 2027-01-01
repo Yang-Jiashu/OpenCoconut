@@ -116,7 +116,7 @@
 
   // A page question and a figure scan can overlap. Share the PDF.js read,
   // while letting each caller abandon its own turn independently.
-  async function pageText(doc,page,cache,active,scan = false) {
+  async function pageText(doc,page,cache,active,scan = false,sheet) {
     const hit = cache.text.get(page)
     if (hit) return scan ? hit : remember(cache.text,page,hit,MAX_PAGES)
     let work = cache.pending.get(page)
@@ -126,7 +126,7 @@
       const wanted = () => Array.from(work.readers).some(check => check())
       work.ready = (async () => {
         try {
-          const sheet = await doc.getPage(page)
+          sheet ||= await doc.getPage(page)
           if (!wanted()) return
           const content = await sheet.getTextContent()
           if (!wanted()) return
@@ -611,7 +611,14 @@
     }
   }
 
-  const api = {resolve,passage,pageItems}
+  // Address lookups share this document's six-page text window. The
+  // caller may have already fetched the same page to read annotations.
+  function pageLayout({doc,page,active = () => true,scan = false,sheet}) {
+    if (!active() || !positive(page) || page > doc.numPages) return
+    return pageText(doc,page,cacheFor(doc),active,scan,sheet)
+  }
+
+  const api = {resolve,passage,pageItems,pageLayout}
   if (typeof module !== 'undefined') module.exports = api
   else window.VoicePDF = api
 })()

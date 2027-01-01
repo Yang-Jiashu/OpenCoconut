@@ -13,6 +13,28 @@
     return value?.certain === true && text(value.observation,240) && text(value.evidence,160)
   }
   const fresh = () => !!preview.doc && !busy && compiled === revision && $('errors').hidden && !preview.proof
+  // Shared by local search, the text input and both voice routes. Decode
+  // a PDF object locally. PDF URLs are display text, never commands.
+  async function documentHit(target,active) {
+    const stale = {error:'PDF 已变化，请等编译成功后再定位。'}
+    if (target.error) return {error:target.error}
+    if (!fresh()) return stale
+    const doc = preview.doc, edition = $('pages').dataset.documentId
+    const page = target.currentPage ? preview.proofPage() : target.page
+    if (target.currentPage && !page) return {error:'请先打开 PDF 预览，或指定页码。'}
+    const current = () => active() && fresh() && doc === preview.doc && edition === $('pages').dataset.documentId &&
+      (!target.currentPage || page === preview.proofPage())
+    const hit = await window.VoicePDFIndex.resolve({doc,target:{...target.document,page},active:current})
+    if (!current()) return stale
+    if (hit?.error) return {error:hit.error}
+    const location = address.bind(edition,{...target,page},hit)
+    if (!location || location.page > doc.numPages) return {error:'无法在当前 PDF 核对这个位置。'}
+    const label = address.describe(location) + (location.scope === 'bibliography' ?
+      '第 '+(target.document.ordinal || 1)+' 页' : '')
+    const text = (hit.text || '').trim()
+    const detail = hit.url && !text.includes(hit.url) ? [text,hit.url].filter(Boolean).join(' · ') : text
+    return {page:location.page,box:location.box,location,label,detail}
+  }
   function focus(result) {
     const root = $('pages'), sheet = root.children[result.page-1]
     if (!sheet) return
@@ -376,6 +398,28 @@
       else report([...missing,...excerpts].join('\n'),where+' · 图表定位')
     }
 
+    async function showDocumentHit(item,target) {
+      state.textContent = '正在本机定位 PDF 内容…'
+      const result = await documentHit(target,item.active)
+      if (!item.active()) return
+      if (result.error || !(sheet = focus(result))) {
+        const error = result.error || '当前页面暂时无法显示，请重新定位。'
+        item.reply = {error}
+        return report(error,'未完成定位')
+      }
+      const {page,location,label,detail} = result
+      last = {doc:item.doc,owner:item.owner,version:item.version,edition:item.edition,
+        viewer:preview.proofPage(),location,target:{page,navigated:true}}
+      title.textContent = label
+      basis.textContent = location.basis === 'annotation' ? 'PDF 链接标注' : 'PDF 文本与文档结构'
+      details.textContent = detail
+      caption.textContent = '本机定位 · 未发送页面图片'
+      panel.hidden = false
+      const status = '已高亮'+label+'。'
+      item.reply = {page,status:status+'内容仅在本机显示。请只播报定位结果，不猜测原文或网址。'}
+      report(status+(detail ? '\n'+detail : ''),'已在 PDF 中定位')
+    }
+
     // The local recognizer and the duplex model can claim the same page
     // a few milliseconds apart. Acknowledge only a matching in-flight read.
     function pendingPage(id,question) {
@@ -403,9 +447,9 @@
     }
     async function resolve(intent,trusted,request) {
       const target = {...intent.target}
-      if (!reading.beginVisual()) return report('请先处理当前改稿任务，再查看插图。')
+      if (!reading.beginVisual(target.ask === 'document')) return report('请先处理当前改稿任务，再查看插图。')
       last = null
-      if (target.error) return report(target.error,'请明确看图位置')
+      if (target.error) return report(target.error,target.ask === 'document' ? '请明确定位目标' : '请明确看图位置')
       const sourceOnly = !fresh()
       const plan = address.plan(target)
       if (sourceOnly && !(plan.sourceFirst && plan.source && target.ordinal))
@@ -424,6 +468,7 @@
       state.textContent = wholePage ? '正在看 PDF 第 '+target.page+' 页…' :
         plan.sourceFirst ? '正在本机核对 LaTeX 插图定义…' : '正在本机查找 PDF 页码和图注…'
       try {
+        if (target.ask === 'document') return await showDocumentHit(item,target)
         if (target.ask === 'items' || target.ask === 'explain' && target.page && target.ordinal)
           return await explainObjects(item,target,intent,trusted)
         if (plan.sourceFirst && await sourceFigure(item,target,intent,trusted)) return
@@ -587,5 +632,5 @@
       deselect() { if (job?.selection || last?.target.selection) reading.clear(true) },
       close() { clear(true); changed.disconnect(); pages.removeEventListener('scroll',navigated) }}
   }
-  window.VoiceVisual = {create,renderPDF,raster,focus,valid}
+  window.VoiceVisual = {create,renderPDF,raster,focus,valid,documentHit}
 })()

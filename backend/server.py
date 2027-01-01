@@ -22,7 +22,8 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank', 'paper-search',
        'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
-       'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-pdf-selection',
+       'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-document-query',
+       'voice-pdf', 'voice-pdf-index', 'voice-pdf-selection',
        'document-address', 'document-memory', 'memory-location', 'voice-visual', 'pdf-snapshot', 'voice-logo', 'voice-logo-proof',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice', 'document-memory')

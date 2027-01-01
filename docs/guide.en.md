@@ -459,6 +459,10 @@ Enabling this mode permits sharing up to 6,000 source characters per request wit
 
 **Find figures and pages.** Enter `Figure 2` for a compiled number or `第二张图` for the second figure in sequence. Check its caption, references and verified PDF location when available. Enter `#78` for physical page 78 of the current PDF. Search requires no microphone, API key or manuscript upload.
 
+**Find links and references.** After compiling, try “Find the Website link on page 1”, “Find the second link on page 3” or `Find "Llama Team" on page 1` in **搜论文**, the voice panel’s search field or a conversation. The editor highlights the match locally without opening the URL.
+
+“The first page of references” counts from the bibliography. “First in-text citation” locates the marker. “Find the bibliography entry for the first citation” follows its internal PDF destination. With no link, the marker can only be estimated from author–year text or bracketed numbers. Scans, missing coordinates and ambiguous matches can prevent a jump. Sequential searches without bookmarks or destinations check at most the first 256 pages.
+
 | Ask | Check the evidence |
 | --- | --- |
 | “Explain section 3.2 paragraph 2.” | The editor counts numbered sections and paragraphs in source order. Click S1 under **讲解依据** to select the original passage. |

@@ -290,7 +290,7 @@
       <pre id="voiceExcerpt" dir="auto"></pre>
       <div class="row"><button id="voiceShare">使用当前选区或光标</button><button id="voiceInspect" hidden>预览待分享的 PDF 页</button></div>
       <form id="voiceFind" autocomplete="off">
-        <input type="search" id="voiceQuery" maxlength="120" placeholder="图号、公式标签、文件名、编译报错…" aria-label="在本地定位论文源码" required>
+        <input type="search" id="voiceQuery" maxlength="120" placeholder="页内链接、参考文献、图号、文件名…" aria-label="在本地定位 PDF 或论文源码" required>
         <button type="submit">定位</button>
       </form>
       <div id="voiceMatches" hidden></div>
@@ -562,9 +562,11 @@
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
 <script src="voice-documents.js"></script><script src="voice-rank.js"></script>
 <script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
-<script src="voice-intent.js"></script><script src="voice-asr.js"></script>
+<script src="voice-intent.js"></script><script src="voice-document-query.js"></script>
+<script src="voice-asr.js"></script>
 <script src="voice-figures.js"></script><script src="voice-figure-lookup.js"></script>
-<script src="voice-pdf.js"></script><script src="voice-pdf-selection.js"></script>
+<script src="voice-pdf.js"></script><script src="voice-pdf-index.js"></script>
+<script src="voice-pdf-selection.js"></script>
 <script src="document-address.js"></script><script src="voice-visual.js"></script>
 <script src="memory-location.js"></script><script src="document-memory.js"></script>
 <script src="voice-logo-proof.js"></script><script src="voice-logo.js"></script>

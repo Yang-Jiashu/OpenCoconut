@@ -7,8 +7,15 @@
   const limit = 8
   function create({documents, allowed, select, report, resetTarget, choosePlan}) {
     const box = $('voiceMatches')
-    let task, choices = []
+    let task, choices = [], mark, timer
+    function unmark() {
+      clearTimeout(timer)
+      mark?.classList.remove('voice-region')
+      mark?.style.removeProperty('--voice-region')
+      mark = null
+    }
     function cancel() {
+      unmark()
       task?.abort()
       task = null
     }
@@ -189,10 +196,32 @@
         if (task === active) task = null
       }
     }
+    async function findDocument(target) {
+      if (!allowed()) return report({error:'请先处理当前建议或后台任务，再定位。'})
+      reset()
+      resetTarget()
+      const active = task = new AbortController()
+      const current = () => !active.signal.aborted && allowed()
+      try {
+        const row = await window.VoiceVisual.documentHit(target,current)
+        if (!current()) return
+        if (row.error) return report(row)
+        mark = window.VoiceVisual.focus(row)
+        if (!mark) return report({error:'无法显示此页。'})
+        timer = setTimeout(unmark,8000)
+        report({status:row.label+' · '+row.detail})
+      } catch {
+        if (current()) report({error:'未能核对 PDF 位置。'})
+      } finally {
+        if (task === active) task = null
+      }
+    }
     $('voiceFind').onsubmit = e => {
       e.preventDefault()
       const q = $('voiceQuery').value.trim()
       if (q) {
+        const intent = window.VoiceIntent.documentQuery(q)
+        if (intent) return findDocument(intent.target)
         const n = window.VoiceAgent.issueNumber(q)
         const issue = n && window.currentCompileIssues()[n-1]
         if (n && !issue) return report({error:'没有对应的当前编译错误，请先编译。'})
@@ -200,7 +229,7 @@
       }
     }
     const findPaper = (query,signal) => find(query,signal,null,false,true)
-    return {run, findPaper, reset, cancel, invalidate}
+    return {run, findPaper, reset, cancel, invalidate, unmark}
   }
   window.VoiceSource = {create}
 })()

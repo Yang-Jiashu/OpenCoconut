@@ -188,11 +188,11 @@
       note.hidden = !warning
       note.textContent = warning && protectedAudio ? '已屏蔽语音模型直答。'+warning : warning
     }
-    function beginVisual() {
+    function beginVisual(documentLookup = false) {
       if (!active()) return false
       prior = null
       clear()
-      lock()
+      lock(documentLookup)
       return true
     }
     return {start,end,clear,position,explain,check,beginVisual,documents,jump, get enabled() { return protectedAudio }}

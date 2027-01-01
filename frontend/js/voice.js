@@ -147,7 +147,16 @@
     active:() => call?.ready && !muted && !codex && !useDesktop && !plan.state && !pending && !writing &&
       inProject() && !cm.getOption('readOnly') && !document.querySelector('dialog[open]') ? call : null,
     shared:() => valid() ? target : null,
-    lock:() => {
+    lock:(documentLookup = false) => {
+      // A PDF-only destination must not leave a previous source range
+      // available for read_selection or a subsequent replacement.
+      source.unmark()
+      if (documentLookup) {
+        taskEpoch++
+        locating = null
+        source.reset()
+        displayTarget(null)
+      }
       readingTurn = lastCommand = call.lastAudioId
       clearPage()
       unshare()
@@ -1820,7 +1829,7 @@
             name === 'explain_paper' && Object.keys(args).length===2 && typeof args.target === 'string' &&
             /定位到?|翻到|跳到|跳转到|切到|转到/.test(args.question))) {
           const page = window.VoiceIntent.navigation(name === 'locate_source' ? args.query : args.question)
-          if (page) {
+          if (page && !(name === 'explain_paper' && window.VoiceIntent.documentQuery(args.question,args.target))) {
             name = 'show_page'
             args = {page}
           }
@@ -1904,6 +1913,8 @@
           explain:(target,question) => editOrRead(target,question,() =>
             (reader?.explain || reading.explain)(target,question)),
           task:(target,instruction) => {
+            if (reader && !plan.state && window.VoiceIntent.documentQuery(instruction,target))
+              return reader.explain(target,instruction)
             const logo = (reader?.logoRequest || window.VoiceIntent.logo)(window.VoiceIntent.logoParts(target,instruction))
             if (logo) return startLogo(logo)
             if (!plan.state) return paperTask(target,instruction)
@@ -1914,6 +1925,8 @@
           locate:(query, remove) => {
             const logo = (reader?.logoRequest || window.VoiceIntent.logo)(query,remove)
             if (logo) return startLogo(logo)
+            if (!remove && reader && !plan.state && window.VoiceIntent.documentQuery(query))
+              return reader.explain('',query)
             if (plan.state === 'choice') return plan.choose(query)
             const next = followUp
             if (!remove && next?.session === session && next.version === revision &&
