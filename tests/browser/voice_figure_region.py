@@ -151,6 +151,18 @@ def exercise(page, url):
     ask('第二张', 'blue')
     ask('第二页第一张图的右上角有什么标志？', 'green')
     ask('第二页第二张图的右上角有什么标志？', 'blue')
+    # Remember the verified geometry, never the image or a generated answer.
+    before = page.evaluate('vis.calls.length')
+    page.get_by_role('button', name='保存这个 PDF 区域', exact=True).click()
+    page.locator('#memoryBody textarea').fill('Check second chart')
+    page.locator('#memoryBody').get_by_role('button', name='保存到本机').click()
+    page.locator('#memoryBody').get_by_role('button', name='定位 PDF').wait_for()
+    record, = page.evaluate("api('documentMemory',{command:'list'})")
+    assert record['quote'] == '' and record['note'] == 'Check second chart'
+    anchor, = record['anchors']
+    assert anchor['page'] == 2 and anchor['kind'] == 'pdf' and len(anchor['edition']) == 64
+    assert page.evaluate('vis.calls.length') == before
+    page.click('#memoryClose')
     assert page.evaluate('cm.getValue()') == PAPER
     assert not errors, errors
     page.click('#voiceStop')

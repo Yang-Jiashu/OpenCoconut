@@ -41,6 +41,8 @@ OpenCoconut 是一款源码公开的全双工 LaTeX 论文写作助手。<br>
 
 主页按 `/` 找项目。写作时按 `⌘ / Ctrl + P` 找文件，按 `⌘ / Ctrl + Shift + F` 搜论文。输入关键词、`图 2`、`第 3 节` 或 `#78`，回车跳到源码或 PDF。检索在本机完成，无需密钥。
 
+选中一句，点 **保存摘录**，把 [PDF、源码和 HTML 的出处](docs/document-memory.md)连在一起，随时跳回原文。
+
 ## 在本地运行
 
 安装 [Python 3.9+](https://www.python.org/downloads/)，下载并解压 [OpenCoconut 桌面版 ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest)。首次启动和获取新宏包需要联网。

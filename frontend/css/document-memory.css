@@ -1,0 +1,24 @@
+#documentMemory { width:min(630px,94vw); overflow-wrap:anywhere }
+#documentMemory nav { gap:10px; flex-wrap:wrap }
+#memoryBody { display:flex; flex-direction:column; gap:12px; margin-top:16px }
+#memoryBody p, #memoryBody input, #memoryBody textarea { margin:0; min-width:0 }
+#memoryBody textarea { height:6em }
+#memoryBody button { white-space:normal; max-width:100% }
+#memoryBody input[readonly] { font:12px/1.5 ui-monospace,monospace; color:#48626d }
+#memoryBody blockquote { margin:0; padding:1em; white-space:pre-wrap; border-left:3px solid var(--accent); background:#eff8f5;
+  border-radius:0 8px 8px 0; max-height:28vh; overflow:auto; line-height:1.7; user-select:text }
+#memoryBody .mem-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+#memoryBody .mem-actions input { flex:1 1 12em }
+#memoryBody .mem-actions select { flex:1; min-width:8em; max-width:100% }
+#memoryBody .mem-entries { overflow:auto; max-height:48vh; display:grid; gap:6px }
+#memoryBody .mem-hit { padding:11px 14px; text-align:left; line-height:1.6; min-width:0 }
+#memoryBody .mem-hit span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+#memoryBody .mem-note { white-space:pre-wrap; max-height:22vh; overflow:auto }
+#memoryBody .mem-empty { padding:26px 12px; background:#f5f8fa; border-radius:8px; color:var(--muted) }
+#memoryStatus, #memoryBody .mem-hit small, #memoryBody .mem-origin, #rememberRegion, #memorySelection { color:var(--accent) }
+#memoryStatus:not(:empty) { margin-top:12px }
+#memoryBody .mem-danger, #memoryStatus.mem-error { color:#a03b2a }
+#memoryBody .mem-danger { margin-left:auto }
+.pdf-sheet.memory-target[data-state=ready]:not([data-instant])::before {
+  content:''; position:absolute; pointer-events:none; z-index:2; inset:var(--memory-region); border:2px solid #078362; background:#11bc8915
+}

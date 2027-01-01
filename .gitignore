@@ -34,6 +34,7 @@ output/playwright/
 !tools/demo/reviewer/main.tex
 !tools/demo/reviewer/samples.tex
 !tools/demo/plan/*.tex
+!tools/demo/document-memory/main.tex
 /reviewer.webm
 
 /dist/

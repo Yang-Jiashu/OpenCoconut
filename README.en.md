@@ -41,6 +41,8 @@ Select text in the PDF and ask about it or request a shorter version. With [auto
 
 Press `/` on the home page to find a project. In the editor, use `Cmd / Ctrl + P` to open a file or `Cmd / Ctrl + Shift + F` to search the paper. Try a keyword, `Figure 2`, `Section 3` or `#78` and press Enter to jump to the source or PDF. Search runs locally without an API key.
 
+Select text and click **保存摘录** to link one [excerpt](docs/guide.en.md#document-excerpts) to its HTML, PDF and source locations.
+
 ## Run locally
 
 Install [Python 3.9+](https://www.python.org/downloads/) and extract the [OpenCoconut desktop ZIP](https://github.com/Yang-Jiashu/OpenCoconut/releases/latest). First launch and new TeX packages require internet access. The interface is in Simplified Chinese.

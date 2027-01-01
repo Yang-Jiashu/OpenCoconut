@@ -389,7 +389,7 @@
     drawProjects()
   }
   projectSearch.placeholder = '搜索项目或主文件　/'
-  projectSearch.title = '按 / 搜索项目，↑ ↓ 选择，回车打开'
+  projectSearch.title = '按 / 搜索项目，或粘贴 oc: 引用后按回车返回出处'
   projectSearch.setAttribute('aria-keyshortcuts','/')
   document.addEventListener('keydown', e => {
     if (project || tab !== 'projects' || e.isComposing || e.keyCode === 229 ||
@@ -403,6 +403,14 @@
     }
     if (e.target === projectSearch && e.key === 'Enter') {
       e.preventDefault()
+      const ref = projectSearch.value.trim()
+      const target = /^oc:([a-f0-9]{32}):[a-f0-9]{32}$/.exec(ref)
+      if (target) {
+        if (!e.repeat && !opening) enter('recent',{key:target[1]}).then(() => {
+          if (project?.id === target[1]) window.DocumentMemory.open(ref)
+        }).catch(error=>notice(error.message))
+        return
+      }
       if (!e.repeat) projectRows.querySelector('.projectOpen:enabled')?.click()
       return
     }

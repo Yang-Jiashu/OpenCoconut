@@ -95,6 +95,8 @@
         sheet = null
       }
       locate.onclick = send.onclick = null
+      $('rememberRegion').hidden = true
+      $('rememberRegion').onclick = null
       $('voicePassages').replaceChildren()
       img.removeAttribute('src')
       locate.hidden = send.hidden = panel.hidden = true
@@ -387,6 +389,12 @@
         locate.hidden = true
         locate.onclick = () => { if (current() && fresh()) focus(result) }
         const needPixels = plan.pixels || target.ask === 'above' && !above
+        if (needPixels && !target.selection) {
+          $('rememberRegion').hidden = false
+          $('rememberRegion').onclick = () => {
+            if (current() && fresh()) window.DocumentMemory.region(location)
+          }
+        }
         const fallback = () => describe('这次没能核实图片内容。'+local(),'仅展示 PDF 文字')
         if (!needPixels) {
           recordEvidence(item,{scope:'PDF 定位',partial:result.partial,evidence:[{id:'S1',role:'PDF',text:where+'。'+local()}]})

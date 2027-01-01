@@ -44,6 +44,7 @@ jobs:
           python -m playwright install --only-shell chromium
           python tests/browser/layout.py
           python tests/browser/home_catalogue.py
+          python tests/browser/document_memory.py
           python tests/browser/preview_navigation.py
           python tests/browser/editing_flow.py
           python tests/browser/writing.py

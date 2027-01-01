@@ -104,6 +104,11 @@
     if (e.key === 'Escape') hide()
   })
   $('dismiss').onclick = hide
+  $('memorySelection').onclick = () => {
+    hide()
+    try { window.DocumentMemory.save(MemoryLocation.capture(active)) }
+    catch (error) { window.DocumentMemory.error(error.message) }
+  }
   $('voiceSelection').onclick = () => {
     hide()
     if (!active?.from || active.file !== file || active.revision !== revision) return

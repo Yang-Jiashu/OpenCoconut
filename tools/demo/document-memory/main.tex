@@ -1,0 +1,45 @@
+\documentclass[11pt]{article}
+\usepackage{xcolor}
+\definecolor{lake}{RGB}{0,110,96}
+\definecolor{ink}{RGB}{22,46,57}
+\definecolor{amber}{RGB}{187,81,23}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\begin{document}
+\color{ink}\sffamily
+{\color{lake}\small OPENCOCONUT \hfill FIELD NOTE 07}\\[8pt]
+{\color{lake}\rule{\linewidth}{1pt}}
+
+\vspace{24pt}
+{\Huge\bfseries Cold room trial\par}
+\vspace{10pt}
+{\large A calibration check for eight sensors\par}
+\vspace{30pt}
+{\color{lake}\bfseries 01 \quad TEST RESULT\par}
+\vspace{10pt}
+Seven sensors passed the test.
+
+\vspace{15pt}
+\newcommand{\passed}{\textcolor{lake}{\rule{.108\linewidth}{20pt}}\hfill}
+\passed\passed\passed\passed\passed\passed\passed%
+\textcolor{amber}{\rule{.108\linewidth}{20pt}}\par
+{\small\color{lake}7 within tolerance \hfill \textcolor{amber}{1 outside tolerance}\par}
+
+\vspace{32pt}
+{\color{lake}\bfseries 02 \quad TEST CONDITIONS\par}
+\vspace{10pt}
+The reference temperature was $4.0\,^{\circ}\mathrm{C}$. A sensor passed
+if its reading differed from the reference by at most $0.5\,^{\circ}\mathrm{C}$.
+The eighth sensor reported $4.8\,^{\circ}\mathrm{C}$.
+
+\vspace{26pt}
+{\color{lake}\bfseries 03 \quad FOLLOW-UP\par}
+\vspace{10pt}
+Repeat the measurement for sensor eight before using it in the next trial.
+Keep the original reading with the follow-up measurement.
+
+\vfill
+\hrule
+\vspace{8pt}
+{\small Fictional data for the document memory demo. \hfill 01}
+\end{document}

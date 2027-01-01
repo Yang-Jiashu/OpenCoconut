@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>低温传感器测试 · OpenCoconut</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7f1;color:#152f38;font:16px/1.75 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:6vh 5vw 60px}
+header,footer{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap;font-size:13px;color:#416265}
+header{padding-bottom:18px;border-bottom:2px solid #006e60}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.2;letter-spacing:-.03em;margin:36px 0 12px}
+h2{font-size:16px;margin:32px 0 4px;color:#006e60}
+p{margin:4px 0 16px}#sample{font:clamp(20px,4vw,29px)/1.4 Georgia,serif;padding:12px 0;user-select:all}
+.chart{display:flex;gap:5px;margin:20px 0 6px}.chart i{flex:1;height:33px;background:#007766}.chart i:last-child{background:#bb5117}
+footer{margin-top:38px;border-top:1px solid #c6d5d3;padding-top:20px}
+</style>
+<main>
+<header><b>OpenCoconut</b><span>实验记录　/　07</span></header>
+<h1>低温传感器测试</h1>
+<p>8 个传感器 · 参考温度 4.0 °C · 允许偏差 ±0.5 °C</p>
+<h2>01　论文与报告中的同一句话</h2>
+<p id="sample">Seven sensors passed the test.</p>
+<div class="chart" role="img" aria-label="七个合格，一个超差"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<p id="measurement">第八支传感器读数为 4.8 °C，超过允许偏差。</p>
+<h2>02　协作记录</h2>
+<p id="review">李明负责验收。王强答应周三完成复测。</p>
+<h2>03　试试看</h2>
+<p>在 OpenCoconut 里选中论文中的英文结论，保存摘录。再从这个 HTML 文件摘录同一句话，关联原记录。将协作记录单独保存摘录，复制引用后在主页搜索框按回车找回原文。</p>
+<footer><span>数据与人物均为虚构，仅供演示。</span><span>文档摘录示例</span></footer>
+</main>
+</html>

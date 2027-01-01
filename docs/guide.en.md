@@ -320,6 +320,12 @@ Click **断开 Codex** to keep talking without Codex. Closing the panel also end
 
 You can always click **确认应用** or **放弃**. If you edit a suggestion by hand, only the buttons work. You can undo applied changes in the editor. External tools in Codex and CPM-o Desktop cannot approve suggestions or turn on the editor’s microphone.
 
+### Document excerpts
+
+Select text in the source or PDF and click **保存摘录**. Use **项目工具 → 文档摘录** to link matching quotes from static HTML and export one excerpt as an HTML card and JSON in a ZIP. Paste an `oc:` reference into the home search and press Enter on the original machine. PDF coordinates require the same compiled bytes. Select the original file again for external HTML.
+
+Excerpts are stored in plaintext on this computer, outside the paper. Copying a reference does not send the excerpt anywhere. Deleting an excerpt makes its reference invalid and leaves exported copies intact.
+
 ### Ask from source or PDF
 
 OpenCoconut chooses the evidence locally. In a built-in call, turn on **本次允许自动共享论文依据** to let your voice service receive up to 6,000 excerpt characters or one crop per request. This can incur charges. Automatic sharing is off by default, expires when you end the call and never captures your desktop. You can also type a question.

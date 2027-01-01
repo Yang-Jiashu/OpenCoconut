@@ -23,9 +23,9 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank', 'paper-search',
        'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
        'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-pdf-selection',
-       'document-address', 'voice-visual', 'voice-logo', 'voice-logo-proof',
+       'document-address', 'document-memory', 'memory-location', 'voice-visual', 'voice-logo', 'voice-logo-proof',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
-_CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice')
+_CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice', 'document-memory')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}
 assets.update({name + '.js': paths.FRONTEND / 'js' / (name + '.js') for name in _JS})
 assets.update({name + '.css': paths.FRONTEND / 'css' / (name + '.css') for name in _CSS})
@@ -155,6 +155,9 @@ def action(data, displayed=None):
     if op == 'desktopBridge' and data.get('command') == 'config':
         return desktop_bridge.config()
     main = projects[data['id']]
+    if op == 'documentMemory':
+        from . import document_memory
+        return document_memory.action(STATE, main, data)
     if op == 'voiceSourceStamps':
         with file_lock:
             return history.source_stamps(main, data.get('files'))
@@ -344,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('文本请求过大')
                 data = json.loads(self.rfile.read(size))
                 value = action(data, self.headers.get('X-Preview-ETag'))
+                if data['op'] == 'documentMemory' and isinstance(value, bytes):
+                    return self.reply(value, 'application/zip')
                 if data['op'] == 'voiceLogoTrial' and isinstance(value, bytes):
                     return self.reply(value, 'application/pdf')
                 if isinstance(value, compiler.Build):

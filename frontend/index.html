@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="ai-settings.css">
   <link rel="stylesheet" href="voice.css">
+  <link rel="stylesheet" href="document-memory.css">
 </head>
 <body class="is-home">
 <header>
@@ -54,6 +55,7 @@
 <div id="toolList" role="menu" aria-label="项目工具" hidden>
   <button role="menuitem" data-tool="history"><svg viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l4 2"/></svg>历史版本与回滚</button>
   <button role="menuitem" data-tool="review"><svg viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>批注与修订</button>
+  <button role="menuitem" data-tool="memory" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-4zM9 8h6m-6 4h4"/></svg>文档摘录</button>
   <button role="menuitem" data-tool="share"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2M19 7v8M15 11h8"/></svg>邀请协作</button>
   <button role="menuitem" data-tool="stats"><svg viewBox="0 0 24 24"><path d="M4 20V9M12 20V3M20 20v-6"/></svg>篇幅与字数统计</button>
   <hr>
@@ -225,6 +227,7 @@
       <section id="voiceVisual" hidden>
         <b id="voiceVisualTitle"></b>
         <small id="voiceVisualBasis"></small>
+        <button id="rememberRegion" hidden>保存这个 PDF 区域</button>
         <div id="voicePassages"></div>
         <button type="button" id="voiceVisualLocate" title="在 PDF 中定位并高亮" hidden>
           <img id="voiceVisualImage" alt="本次问答对应的 PDF 区域">
@@ -445,8 +448,17 @@
   <p>原始模式会直接使用项目中的排版指令。依赖 pdfTeX 的文档可能报错，请核对参考文献和图表。</p>
   <div class="row"><i></i><button class="primary" id="toggleProfile">使用原始模式重编</button></div>
 </dialog>
+<dialog id="documentMemory" aria-labelledby="memoryHeading">
+  <nav>
+    <button id="memoryBack" aria-label="返回文档摘录" hidden>← 返回</button>
+    <strong id="memoryHeading">文档摘录</strong><i></i>
+    <button id="memoryClose" aria-label="关闭文档摘录">关闭</button>
+  </nav>
+  <div id="memoryBody"></div>
+  <div id="memoryStatus" role="status" aria-live="polite"></div>
+</dialog>
 <div id="selection" role="dialog" aria-label="选区操作" hidden>
-  <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><button id="voiceSelection">语音改稿</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
+  <div><b>✦</b><span id="selectedCount"></span><button id="paragraph">选整段</button><button id="voiceSelection">语音改稿</button><button id="memorySelection">保存摘录</button><i></i><button id="dismiss" aria-label="收起">×</button></div>
   <div><button data-action="polish">润色</button><button data-action="shorten">精简</button><button data-action="edit">按要求修改</button><button data-action="ask">提问</button><button id="reviewSelection">批注</button><button data-action="default">✦ Skills</button></div>
 </div>
 <dialog id="panel" aria-label="AI 助手">
@@ -552,6 +564,7 @@
 <script src="voice-figures.js"></script><script src="voice-figure-lookup.js"></script>
 <script src="voice-pdf.js"></script><script src="voice-pdf-selection.js"></script>
 <script src="document-address.js"></script><script src="voice-visual.js"></script>
+<script src="memory-location.js"></script><script src="document-memory.js"></script>
 <script src="voice-logo-proof.js"></script><script src="voice-logo.js"></script>
 <script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
