@@ -40,7 +40,8 @@
 
   // Render the vector page directly into a bounded crop, independent of
   // viewport resolution, scrolling, transient overlays or other windows.
-  async function raster(doc,result,limit,signal) {
+  async function renderPDF(doc,result,signal,encode) {
+    if (signal.aborted) return
     const page = await doc.getPage(result.page)
     if (signal.aborted) return
     const [x,y,right,bottom] = result.box
@@ -59,11 +60,15 @@
         transform:[1,0,0,1,-view.width*x,-view.height*y],background:'white'})
       signal.addEventListener('abort',cancel,{once:true})
       await task.promise
-      return !signal.aborted && window.VoiceTools.pageImage(canvas,limit)
+      if (!signal.aborted) return await encode(canvas)
     } finally {
       signal.removeEventListener('abort',cancel)
       canvas.width = canvas.height = 0
     }
+  }
+
+  function raster(doc,result,limit,signal) {
+    return renderPDF(doc,result,signal,canvas => window.VoiceTools.pageImage(canvas,limit))
   }
 
   function create({session,reading,live,report,state,mode,model,answer,turnId,automatic}) {
@@ -306,7 +311,10 @@
         turn:session.lastAudioId,controller:new AbortController()}
       const current = () => job === item && live() && same(item) && !moved() && session.lastAudioId === item.turn
       const active = item.active = () => current() && (sourceOnly || fresh()) && !item.controller.signal.aborted
-      state.textContent = plan.sourceFirst ? '正在本机核对 LaTeX 插图定义…' : '正在本机查找 PDF 页码和图注…'
+      const explicitPage = plan.scope === 'page' && target.ask === 'visual' && !target.scan && !target.region &&
+        !intent.noImage && window.VoiceIntent.pageViewRequested(intent.question)
+      state.textContent = explicitPage ? '正在截取 PDF 第 '+target.page+' 页…' :
+        plan.sourceFirst ? '正在本机核对 LaTeX 插图定义…' : '正在本机查找 PDF 页码和图注…'
       try {
         if (plan.sourceFirst && await sourceFigure(item,target,intent,trusted)) return
         if (!active()) return
@@ -343,7 +351,7 @@
         }
         const result = target.selection ? {page:target.page,caption:'',labels:[],
           box:target.selection.box.map((v,i) => Math.min(1,Math.max(0,v+(i<2 ? -.005 : .005))))} :
-          await window.VoicePDF.resolve({doc:item.doc,target,active})
+          await window.VoicePDF.resolve({doc:item.doc,target,active,pixelsOnly:explicitPage})
         if (!active()) return
         if (result.error) {
           if (target.pageFigure) item.reply = {status:'这页没有唯一可确认的插图，请用户指定图号或该页第几张图。不要改用页角猜测。'}
@@ -395,7 +403,8 @@
             if (current() && fresh()) window.DocumentMemory.region(location)
           }
         }
-        const fallback = () => describe('这次没能核实图片内容。'+local(),'仅展示 PDF 文字')
+        const fallback = () => describe('这次没能核实图片内容。'+local(),
+          explicitPage ? '未获得有效的看图结果' : '仅展示 PDF 文字')
         if (!needPixels) {
           recordEvidence(item,{scope:'PDF 定位',partial:result.partial,evidence:[{id:'S1',role:'PDF',text:where+'。'+local()}]})
           return describe(local() || '没有可核对的图注和文字。',result.partial ? 'PDF 定位 · 文字不完整' : 'PDF 定位')
@@ -403,24 +412,31 @@
         // A per-turn refusal also overrides an opted-in vision provider
         // for missing text above a figure. Do not even prepare a crop.
         if (intent.noImage) return describe(local()+'本次未发送图片，无法核实画面内容。','仅使用本机文字')
-        if (mode === 'local') describe(local()+'未发送图像，无法核实画面内容。通话前可允许自动共享论文依据。','本机提取 · 未识别图像')
         const limit = mode === 'voice' ? session.pageBudget()-3500 : 1200000
         const url = await raster(item.doc,location,limit,item.controller.signal)
         if (!active()) return
         if (!url) {
           if (mode !== 'local') fallback()
+          else report('未生成截图，请检查文档或重新编译。','截图失败')
           return
         }
         img.src = url
         locate.hidden = false
-        if (mode === 'local') return
+        if (mode === 'local') {
+          const hint = '已在本机截取'+where+'，未发送图像。需要看图回答时，请在通话前勾选“本次允许自动共享论文依据”。'
+          caption.textContent = '本机截图 · 未发送'
+          item.reply = {status:hint+'不要猜测画面内容。'}
+          report(hint,'已生成本机截图')
+          return
+        }
         const ask = async () => {
           if (!active() || item.sent) return
           item.sent = true
           send.hidden = true
-          state.textContent = '正在识别高亮区域…'
-          caption.textContent = estimate+(mode === 'voice' ? '本次语音模型 · 单帧' : '看图并复核 · '+model.target)
-          const question = where+'。'+origin+'。'+intent.question
+          state.textContent = '正在识别'+where+'…'
+          caption.textContent = estimate+(mode === 'voice' ? '本次语音模型 · 单帧截图' : '看图并复核 · '+model.target)
+          const question = where+'。'+origin+'。'+intent.question+
+            (explicitPage ? '。这是用户指定的整页截图。若用户只要求看这一页，用可见的标题、版式或图文简短说明你看到了什么。' : '')
           let result
           try {
             result = mode === 'voice' ? await observe(item,url,question) : await review(item,url,question)
@@ -430,10 +446,10 @@
           details.textContent = '模型指出的依据 · '+result.evidence+'\n'+details.textContent
           describe(result.observation,mode === 'voice' ? '语音模型看图 · 请核对' : 'AI 看图 · 已二次复核')
         }
-        // An automatic grant is limited to this voice service and one crop.
-        // A full-page image still needs a separate explicit action.
+        // Only explicit page-view requests qualify for a single whole frame.
+        // Never escalate a failed text extraction or ambiguous figure lookup.
         const [x,y,right,bottom] = result.box
-        if (automatic && mode === 'voice' && (right-x)*(bottom-y) < .85) void ask()
+        if (automatic && mode === 'voice' && ((right-x)*(bottom-y) < .85 || explicitPage)) void ask()
         else if (trusted && !automatic) await ask()
         else {
           send.hidden = false
@@ -449,5 +465,5 @@
       deselect() { if (job?.selection || last?.target.selection) reading.clear(true) },
       close() { clear(true); changed.disconnect(); pages.removeEventListener('scroll',navigated) }}
   }
-  window.VoiceVisual = {create,raster,focus,valid}
+  window.VoiceVisual = {create,renderPDF,raster,focus,valid}
 })()

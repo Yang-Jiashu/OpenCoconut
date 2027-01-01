@@ -328,7 +328,9 @@ Excerpts are stored in plaintext on this computer, outside the paper. Copying a 
 
 ### Ask from source or PDF
 
-OpenCoconut chooses the evidence locally. In a built-in call, turn on **本次允许自动共享论文依据** to let your voice service receive up to 6,000 excerpt characters or one crop per request. This can incur charges. Automatic sharing is off by default, expires when you end the call and never captures your desktop. You can also type a question.
+After a successful build, click **截图** in the PDF toolbar. Choose a physical page to copy or save as PNG. This works offline without microphone or screen recording access. The screenshot contains only the PDF page.
+
+Enable **本次允许自动共享论文依据** before a built-in call. “Look at page one” sends one page image to the current voice service. “Go to page one” only navigates. You can also type the question or send a page from the screenshot preview. With whisper.cpp installed, a local recognizer can catch explicit page requests missed by the voice model. Uncheck the local option to disable it. Each lookup can send up to 6,000 excerpt characters or one image. Charges may apply. Sharing is off by default and expires when the call ends.
 
 | Request | Evidence |
 | --- | --- |
@@ -342,7 +344,7 @@ OpenCoconut chooses the evidence locally. In a built-in call, turn on **本次�
 
 You can also specify a page and paragraph. Editing requires a current PDF, a unique plain-text match and a matching line and page when SyncTeX is available. An ambiguous range, a paragraph boundary mismatch, a macro or math may prevent the edit. Select a clearer passage or use **定位到源码**. Say “确认” to apply and rebuild or “回退” to undo.
 
-Questions about the font or color of selected words use a tight crop of those words. If a page has no text layer, the editor offers a preview and waits for separate approval before sending the whole page. Automatic sharing uses the current voice service for crops. To choose a separate vision assistant, leave automatic sharing off and enable protected narration below.
+Questions about the font or color of selected words use a tight crop. A text question about a scanned page without a text layer requires separate approval before sending the whole page. To choose a separate vision assistant, leave automatic sharing off and enable protected narration below.
 
 ### Ask about the paper
 

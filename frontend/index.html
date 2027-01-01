@@ -181,7 +181,8 @@
         <small>说“回退”或“重做”可直接撤销或重做语音改稿。恢复整个文件需另说“确认”。</small>
         <div id="voiceContextChoice">
           <label><input id="voiceAutoContext" type="checkbox" autocomplete="off"> 本次允许自动共享论文依据</label>
-          <small>按问题查源码、PDF 文字或画面。勾选后可向语音模型发送相关摘录或 PDF 改稿对应的正文（每次最多 6,000 字符），看图时发送一张局部图，可能计费。翻页不会发图。改稿仍需确认。</small>
+          <small>“看第一页”会向本次语音模型发送一张整页截图。“看第一页左上角”只发局部，“翻到第一页”不发图。文字问答或改稿可发送相关摘录（每次最多 6,000 字符）。可能计费，改稿仍需确认。</small>
+          <label id="voiceLocalPageChoice" hidden><input id="voiceLocalPage" type="checkbox" autocomplete="off" checked> 同时用本机语音识别捕捉看页口令</label>
         </div>
         <label><input id="voiceAutoRepair" type="checkbox" autocomplete="off" checked> 自动试修当前文件的编译报错</label>
         <small>只在本机副本试编译。不会额外共享源码，确认后才写入。</small>
@@ -220,7 +221,7 @@
       <b id="voiceGuardState" role="status"></b>
       <small id="voiceHeard" hidden></small>
       <form id="voiceAsk" autocomplete="off">
-        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="这段讲什么？图 1 在哪页？" maxlength="600" required>
+        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="看第一页、这段讲什么？" maxlength="600" required>
         <button type="submit">提问</button>
       </form>
       <div id="voiceAnswer" dir="auto" hidden></div>
@@ -569,5 +570,6 @@
 <script src="voice-answer.js"></script><script src="voice-guard.js"></script>
 <script src="voice-tools.js"></script><script src="voice-rtc.js"></script><script src="voice-versions.js"></script>
 <script src="voice-plan.js"></script><script src="paper-search.js"></script><script src="voice.js"></script>
+<script src="pdf-snapshot.js"></script>
 <script src="updates.js"></script>
 </body></html>

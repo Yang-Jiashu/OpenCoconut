@@ -64,10 +64,13 @@
   // Limited to read-only PDF questions. Never correct an edit or confirmation.
   const glyphs = {圖:'图',頁:'页',標:'标',誌:'志',註:'注',張:'张',幾:'几',個:'个',這:'这',號:'号',
     節:'节',論:'论',講:'讲',說:'说',總:'总',結:'结',預:'预',訓:'训',練:'练',數:'数',據:'据',樣:'样',
-    兩:'两',軸:'轴',線:'线',當:'当',對:'对',應:'应',們:'们',側:'侧',裡:'里',裏:'里',寫:'写',麼:'么',處:'处',請:'请',問:'问'}
+    兩:'两',軸:'轴',線:'线',當:'当',對:'对',應:'应',們:'们',側:'侧',裡:'里',裏:'里',寫:'写',麼:'么',處:'处',請:'请',問:'问',
+    幫:'帮',發:'发',傳:'传',僅:'仅',機:'机',別:'别'}
   function heard(raw,previous,prior) {
     if (typeof raw === 'string' && raw.length <= 600) {
       const normalized = raw.replace(/[\u3400-\u9fff]/g,c=>glyphs[c] || c)
+        .replace(/^刊(?=第[一二三四五六七八九十百千零两0-9]+页[。.!！?？\s]*$)/,'看')
+        .replace(/(第[一二三四五六七八九十百千零两0-9]+)[耶诶](?=[。.!！?？\s]*$)/,'$1页')
         .replace(/(哪一?|第几)夜/g,'$1页')
         .replace(/(第[一二三四五六七八九十0-9]+)章[譜谱](?=在(?:哪一?页|第几页|哪里)|的?图注)/,'$1张图')
         .replace(/^(请问|请看|看一下)?[突途涂土徒](?=[一二三四五六七八九十0-9]+.{0,8}(?:左|右|图标|图例|图注|哪一?页|第几页))/,'$1图')
@@ -84,9 +87,9 @@
   // An explicit local-only request overrides the call's optional image
   // provider. It must survive punctuation, polite wording and follow-ups.
   function noImage(q) {
-    return /(?:别|禁止|无需|不)[^，。！？,.!?]{0,14}(?:[发传](?:这张|原|任何|页面|那张)?图|发送|[发传][给出到]|上传|共享|分享|截取|截图|看图|用图|视觉模型)/.test(q) ||
-      /只(?:看|查|读|用)(?:源码|代码|文字|图注)|仅限本机|仅在本地/.test(q) ||
-      /\b(?:don['’]?t|do not|never)\s+(?:send|upload|share|use)\b|\b(?:local|text|source) only\b/i.test(q)
+    return /(?:别|禁止|无需|不)[^，。！？,.!?]{0,14}(?:[发传](?:这张|原|任何|页面|那张)?图|发送|[发传][给出到]|上传|共享|分享|截取|截图|截屏|看图|用图|视觉模型)/.test(q) ||
+      /(?:只|仅)(?:看|查|读|用)(?:pdf\s*)?(?:源码|代码|文字|图注|原文|正文)|(?:只|仅)(?:在|限)(?:本机|本地)/i.test(q) ||
+      /\b(?:don['’]?t|do not|never)\s+(?:send|upload|share|use|screenshot|capture)\b|\b(?:local|text|source) only\b/i.test(q)
   }
   // A logo request always names one page and one corner. It must never
   // inherit a previous figure, selection or a guessed page from the model.
@@ -120,9 +123,36 @@
       .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
       .replace(/([哪这那上下每另])一页/g,'$1页') // 哪一页 and 这一页 must never imply page 1.
   }
+  const here = /本页|这个?页|当前页|\b(?:this|current) page\b/
+  function visualQuery(raw) {
+    // The 图 in “截图” is a capture verb, not an illustration on this page.
+    return normalized(raw).replace(/首页|封面页?/g,'第一页')
+      .replace(/截(?:一?张|个|一?下|取一张)?图|屏幕截图/g,'截屏')
+  }
+  // Only a complete page-view command can request an entire frame. Keep
+  // “看第一页第二段”, “看第一页左上角” and simple navigation out of this path.
+  function pageView(q) {
+    const pages = Array.from(q.matchAll(references.page),reference)
+    if (pages.length > 1 || pages.includes(0)) return false
+    const cmd = q.replace(references.page,'页').replace(here,'页')
+      .replace(/[。.!?，,\s]+/g,'')
+      .replace(/^(?:麻烦|请|你|帮我|给我|帮忙|能否|能不能|能|可以|我想|please)+/,'')
+      .replace(/(?:吗|吧|呢|好吗|可以吗)$/,'')
+      .replace(/(?:这篇论文|这份报告|论文|文档|pdf)(?:的)?/,'')
+      .replace(/发?给我(?:看看?)?$/,'')
+    if (!pages.length && !here.test(q)) return /^(?:截屏(?:一下)?|(?:takea)?screenshot)$/.test(cmd)
+    return /^(?:看(?:一?看|一?下|一眼|到|见)?|查看(?:一下)?)页(?:的?(?:画面|样子|截屏))?$/.test(cmd) ||
+      /^(?:把|将)?(?:页的?(?:截屏|截取|截一下|截下|截下来)|(?:截屏|截取|截下|截)(?:一下)?页)$/.test(cmd) ||
+      /^(?:lookat|inspect|screenshot|takeascreenshotof|capture)(?:the)?页$/.test(cmd)
+  }
+  function pageViewRequested(question) {
+    if (typeof question !== 'string' || question.length > 600) return false
+    const q = visualQuery(question)
+    return !noImage(q) && pageView(q)
+  }
   function visual(raw,prior,allowCurrent = false) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
-    const q = normalized(raw).replace(/首页|封面页?/g,'第一页')
+    const q = visualQuery(raw)
     // Named paths, labels and edits retain their own routing and review.
     if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) && !noImage(q) ||
         /\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
@@ -137,6 +167,13 @@
       if (values.size) target[field] = [...values][0]
       if (target[field] === 0) return clarify('请指定有效的图号或页码。')
     }
+    // Keep the scope of a local screenshot request even if a previous
+    // question concerned an unrelated figure. The refusal remains binding.
+    const view = result.noImage ? q.replace(/(?:只|仅)(?:在|限)(?:本机|本地)|(?:不要?|别|禁止)(?:发图|(?:发送|上传|共享|分享)(?:图片?)?)/g,'') : q
+    if (pageView(view)) {
+      if (!target.page) target.currentPage = true
+      return result
+    }
     const source = sourceWords.test(q)
     const asset = /图片?文件|哪[个张幅]文件|文件(?:名|在哪)|路径|素材|原图|图源|includegraphics|\b(?:asset|image file|file name|filename|path)\b/.test(q)
     const refs = /引用|提[到及].{0,4}图|正文.{0,8}(?:提到|解释|描述|讨论)|\b(?:cited?|refer(?:s|enced?)?|mentions?)\b/.test(q)
@@ -145,12 +182,12 @@
       (target.figure || target.ordinal || pointing || (prior?.figure || prior?.ordinal) && /它的|its\b/.test(q)) && /标题|title\b/.test(q)
     const captionText = /(?:图注|图题|caption\b).{0,16}(?:里|中|提到|提及|写|包含|mention|say|contain)|(?:mention|say|contain).{0,18}caption\b/.test(q)
     const above = /上方|(?:上面|前面|之前).{0,8}(?:段[落话]?|文字|那行|句子|正文|说了|写了|写的|写着)|\babove\b/.test(q)
-    const detail = appearance.test(q)
+    const detail = appearance.test(q) || !result.noImage && /截屏|screenshot/.test(q)
     const corners = regions.slice(0,4).filter(([,pattern])=>pattern.test(q))
     if (corners.length > 1) return clarify('请一次指定一个角落。')
     const region = regions.find(([,pattern]) => pattern.test(q))?.[0]
     const pageQuestion = /哪[个]?页|第几页|在几页|在哪[里儿]|在哪(?:呢|啊|呀)?[?。!]*$|页码|(?:what|which) page\b|\bwhere (?:is|can i find)\b/.test(q)
-    const currentPage = /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q) ||
+    const currentPage = here.test(q) ||
       allowCurrent && !prior && !target.figure && !target.ordinal && !target.page && !pageQuestion && (detail || !!region) &&
       !/它|刚才|刚刚|那张|上图|页|第|另[一张幅个]|[上下]一?张|全文|全篇|整篇|公式|方程|\b(?:it|its|that|page|formula|equation|next|previous)\b/.test(q)
     if (!target.figure && !target.ordinal && (target.page || currentPage) &&
@@ -302,7 +339,7 @@
 
     // A physical address in the user's question outranks a separate
     // tool hint, which may have guessed a label, filename or section.
-    const physical = q.match(references.page) || /本页|这个?页|当前页|\b(?:this|current) page\b/.test(q)
+    const physical = q.match(references.page) || here.test(q)
     const sameObject = prior && !prior.prose && !prior.selection &&
       /^(?:那|它|这张图|该图|刚才的图|what about\b|how about\b|its\b)|\b(?:it|its|that figure)\b/.test(q)
     const namedFigure = (q.match(references.figure) || q.match(references.ordinal)) && !h.match(references.page)
@@ -373,7 +410,7 @@
     const action = (name,args={}) => ({kind:'action',name,args})
     const removing = logo(raw)
     if (removing) return removing.error || raw.length>120 ? {kind:'unclear'} : action('propose_delete',{query:raw})
-    const page = q.match(/^(?:请)?(?:翻到|跳到|打开|转到|看|显示)?第?\s*([0-9零一二三四五六七八九十百千两]+)\s*页$/)
+    const page = q.match(/^(?:请)?(?:翻到|跳到|打开|转到|显示)?第?\s*([0-9零一二三四五六七八九十百千两]+)\s*页$/)
     if (page && number(page[1])>0) return action('show_page',{page:number(page[1])})
     if (/^(?:重新)?编译(?:一下)?$/.test(q)) return action('compile')
     if (/^编译(?:好了吗|成功了吗|状态|怎么样了)$/.test(q)) return action('get_status')
@@ -421,7 +458,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion}
+  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion,pageViewRequested}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

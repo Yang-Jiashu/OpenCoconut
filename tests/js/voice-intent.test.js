@@ -1,7 +1,20 @@
 'use strict'
-const {route,visual,allows,heard,logo,resolveQuestion} = require('../../frontend/js/voice-intent')
+const {route,visual,allows,heard,logo,resolveQuestion,pageViewRequested} = require('../../frontend/js/voice-intent')
 const test = require('node:test')
 const assert = require('node:assert/strict')
+
+test('short Mandarin page requests survive local ASR without turning navigation or opt-outs into image grants', () => {
+  for (const [text,page] of [['看第一耶。',1],['请帮我看一下第一诶。',1],['幫我把第一頁截個圖。',1],['看第二頁。',2],['刊第2頁。',2]]) {
+    const intent = heard(text)
+    assert.equal(intent.kind,'visual',text)
+    assert.equal(intent.target.page,page)
+    assert.equal(pageViewRequested(intent.question),true)
+  }
+  for (const text of ['翻倒第一耶。','翻到第一页','看第一頁，不要發圖。','看第一章','我读了第一夜']) {
+    assert.equal(pageViewRequested(heard(text).question),false,text)
+  }
+  assert.equal(heard('看第一頁，不要發圖。').noImage,true)
+})
 
 test('the parent of a corner survives tool hints and explicit changes of scope', () => {
   const page = {page:1,ask:'visual',region:'top-right'}
@@ -245,6 +258,43 @@ test('visual references never take over editor controls, source requests or unre
 
 const selection = Object.freeze({page:7,text:'Private paper content',box:[.2,.3,.6,.5]})
 const reading = Object.freeze({page:7,selection})
+
+test('explicit page inspection requests pixels, not a navigation or an illustration', () => {
+  const prior = {page:5,figure:2,region:'top-left'}
+  for (const [question,page] of [
+    ['看第一页',1],['帮我看看第一页。',1],['请看一下 PDF 首页',1],['给我截一下第一页',1],
+    ['你看一看第一页',1],['你能看到第一页吗',1],['帮我看下第一页的样子',1],['第1页截张图',1],
+    ['第二页截图',2],['把第一页的截图发给我看',1],['看一下第 73 页',73],
+    ['Take a screenshot of page 9',9],['Look at the first page',1],
+    ['截图',0],['帮我截个图',0],['请截一下这一页',0],['截图给我看看',0]
+  ]) {
+    const target = {ask:'visual',...(page ? {page} : {currentPage:true})}
+    assert.equal(pageViewRequested(question),true,question)
+    assert.deepEqual(heard(question,'',prior),{kind:'visual',question,target},question)
+    assert.deepEqual(resolveQuestion(page ? '图1' : '',question,prior,reading),{kind:'visual',question,target},question)
+  }
+})
+
+test('whole-page requests exclude navigation, prose, regions, ambiguous targets and local-only requests', () => {
+  for (const q of ['打开第一页','翻到第一页','第一页','显示第一页','跳到第一页']) {
+    assert.equal(pageViewRequested(q),false,q)
+    assert.deepEqual(route(q),{kind:'action',name:'show_page',args:{page:1}},q)
+  }
+  for (const q of ['看第一页的标题','看第一页左上角','截取第一页右上角','第一页的图','截取第1页的图2',
+    '看第一页第二段','看第一页和第二页','第零页截图','帮我改第一页','不要截图','截个图，别上传',
+    '这页有什么图标','截取整个电脑屏幕','上一页截图',null,'x'.repeat(601)])
+    assert.equal(pageViewRequested(q),false,q)
+  assert.equal(route('看第一页第二段').target.paragraph,2)
+  assert.equal(route('看第一页左上角').target.region,'top-left')
+  assert.equal(route('看第一页的图').target.pageFigure,true)
+  assert.equal(route('第2页只读正文，不要截图').target.ask,'text')
+  for (const q of ['帮我截个图，不要发图','只在本地截个图','截个图，别上传','看第一页，不要发图','看第一页不要上传图片']) {
+    const intent = resolveQuestion('',q,{page:5,figure:2},reading)
+    assert.equal(pageViewRequested(q),false,q)
+    assert.equal(intent.noImage,true,q)
+    assert.deepEqual(intent.target,q.includes('第一页') ? {ask:'visual',page:1} : {ask:'visual',currentPage:true},q)
+  }
+})
 
 test('auto reader distinguishes printed prose, visual appearance and source-backed figures', () => {
   for (const [hint,question,expected] of [

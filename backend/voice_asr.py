@@ -80,7 +80,7 @@ def transcribe(data):
         # A non-"-" output basename keeps the CLI's console callback enabled
         # with stdin input. No file output formats are selected.
         args = [str(cli), '-m', str(model), '-l', 'auto', '-np', '-nt', '-sns',
-                '--prompt', '简体中文。', '-of', 'unused', '-f', '-']
+                '--prompt', '简体中文。论文，PDF，页码，页面，截图，图标。', '-of', 'unused', '-f', '-']
         env = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR') if k in os.environ}
         result = subprocess.run(args, cwd=cli.parent, env=env, input=_wav(pcm),
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

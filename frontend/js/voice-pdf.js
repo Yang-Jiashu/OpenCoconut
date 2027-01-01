@@ -396,7 +396,7 @@
       figureBox:hit.figureBox.slice(),labels:hit.labels.slice()}
   }
 
-  async function resolve({doc,target = {},active = () => true}) {
+  async function resolve({doc,target = {},active = () => true,pixelsOnly = false}) {
     if (!active()) return cancelled
     if (!positive(doc?.numPages)) return {error:'请先编译出完整 PDF。'}
     const {figure,page,ordinal,region} = target
@@ -407,6 +407,10 @@
         target.pageFigure && !page ||
         figure != null && !positive(figure) || ordinal != null && !positive(ordinal) ||
         figure && ordinal || !page && !figure && !ordinal) return {error:'请指定图号或 PDF 页码。'}
+    // A physical-page screenshot needs no text layer or caption index.
+    if (pixelsOnly && page && !region && !figure && !ordinal && !target.pageFigure &&
+        target.ask === 'visual' && !target.selection && !target.paragraph)
+      return {page,box:[0,0,1,1],basis:'page',caption:'',labels:[]}
     const cache = cacheFor(doc)
     const limit = page || Math.min(MAX_SCAN,doc.numPages)
     let remaining = ordinal, partial = false, found

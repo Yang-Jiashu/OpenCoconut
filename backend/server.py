@@ -23,7 +23,7 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank', 'paper-search',
        'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
        'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-pdf', 'voice-pdf-selection',
-       'document-address', 'document-memory', 'memory-location', 'voice-visual', 'voice-logo', 'voice-logo-proof',
+       'document-address', 'document-memory', 'memory-location', 'voice-visual', 'pdf-snapshot', 'voice-logo', 'voice-logo-proof',
        'minicpm', 'mini-audio', 'mini-capture', 'desktop-bridge', 'updates')
 _CSS = ('style', 'ai-settings', 'history', 'project-versions', 'integrations', 'writing', 'workspace', 'citations', 'diagnostics', 'preview', 'files', 'layout', 'home', 'sync', 'voice', 'document-memory')
 assets = {name: paths.VENDOR / name for _, _, files in bootstrap.BROWSER for name in files.values()}

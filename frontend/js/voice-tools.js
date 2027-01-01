@@ -16,7 +16,7 @@
     tool('go_to_line', '跳转到当前源文件的指定行，不读取该行。', {line:integer}),
     tool('compile', '编译当前已确认的论文并检查结果，不包含待确认建议。'),
     tool('compile_and_show', '编译后直接定位到指定 PDF 页。用户同时要求编译和翻页时只调用这一个工具。', {page:integer}),
-    tool('show_page', '在预览区打开指定 PDF 页。', {page:integer}),
+    tool('show_page', '只翻页，不读取图片。用户说看第一页、截图或看画面时改用 explain_paper。', {page:integer}),
     tool('zoom_pdf', '放大、缩小或重置 PDF。', {action:{type:'string',enum:['in','out','reset']}}),
     tool('get_status', '检查当前编译状态和 PDF 页数，不读取日志或 PDF 内容。')
   ]
@@ -55,7 +55,7 @@
   const task = tool('paper_task', '修改指定位置或修复指定编号的报错。编辑器负责定位、生成和试编译建议。只传目标和修改要求。', {
     target:query.query, instruction:{type:'string',minLength:1,maxLength:600}
   })
-  const explain = tool('explain_paper', '只读问答。question 保留完整原话，target 只填明确的对象与范围。例如“第一页图上的右上角”保留页、图和角落，不能简写成“第一页右上角”或猜成“图1”。', {
+  const explain = tool('explain_paper', '看 PDF、截图和只读问答。question 保留完整原话，target 只填明确的对象与范围。例如“第一页图上的右上角”保留页、图和角落，不能简写成“第一页右上角”或猜成“图1”。', {
     target:query.query, question:{type:'string',minLength:1,maxLength:600}
   })
   const plan = tool('paper_plan', '一次提出多处修改时，按顺序列出每步的定位目标和要求。每步由用户单独确认。', {
@@ -87,6 +87,7 @@
       '后台返回前只说已开始，可以继续对话。用 get_status 查看进度。取消后台改稿用 cancel_rewrite。')
     if (microphone) {
       enabled.unshift(fixCompileError, task, explain)
+      rules.push('编辑器能截取指定 PDF 页。用户说“看第一页”或“给第一页截图”时必须调用 explain_paper，target 填“第一页”，question 原样保留口令。不要调用 show_page 代替截图，不要声称无法截图。只有收到看图任务后才描述画面。用户只要求翻页时用 show_page。')
       enabled.push(hangup, locate, remove)
       if (!delegate) enabled.push(cancel)
       rules.push('每次讲解论文或追问内容都先调用一次 explain_paper，等结果再回答，不改稿。定位后问“这里讲什么”传 target="当前位置"，问这一节传“本节”，概括整篇传“全文”，点名章节直接传章节名，不另做定位。' +

@@ -227,13 +227,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let name = (suggestedFilename as NSString).lastPathComponent
-        let pdf = response.mimeType == "application/pdf" || name.lowercased().hasSuffix(".pdf")
-        guard pdf || response.mimeType == "application/zip" || name.lowercased().hasSuffix(".zip")
-            else { return completionHandler(nil) }
+        let type: UTType
+        switch response.mimeType {
+        case "image/png": type = .png
+        case "application/pdf": type = .pdf
+        case "application/zip": type = .zip
+        default:
+            // WebKit can omit the type on a same-origin blob download.
+            switch (name as NSString).pathExtension.lowercased() {
+            case "pdf": type = .pdf
+            case "zip": type = .zip
+            case "png": type = .png
+            default: return completionHandler(nil)
+            }
+        }
+        guard let suffix = type.preferredFilenameExtension else { return completionHandler(nil) }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [pdf ? .pdf : .zip]
-        panel.nameFieldStringValue = name.lowercased().hasSuffix(pdf ? ".pdf" : ".zip")
-            ? name : (pdf ? "OpenCoconut.pdf" : "OpenCoconut.zip")
+        panel.allowedContentTypes = [type]
+        panel.nameFieldStringValue = name.lowercased().hasSuffix("." + suffix)
+            ? name : "OpenCoconut." + suffix
         panel.beginSheetModal(for: window) { answer in
             guard answer == .OK, let url = panel.url else { return completionHandler(nil) }
             // WKDownload requires a new file. Replace an existing export only

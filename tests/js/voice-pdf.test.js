@@ -21,6 +21,14 @@ function document(pages) {
 }
 const find = (doc,target) => resolve({doc,target})
 
+test('explicit screenshots do not require a text layer or a document scan',async () => {
+  const doc = document(Array(93).fill([]))
+  const snapshot = page => resolve({doc,target:{page,ask:'visual'},pixelsOnly:true})
+  assert.deepEqual((await snapshot(93)).box,[0,0,1,1])
+  assert.ok((await snapshot(94)).error)
+  assert.deepEqual(doc.reads,[])
+})
+
 test('two short, equally indented paragraphs remain distinct at normal line spacing',async () => {
   const doc = document([[text('The first test was cold.',148,120,168),text('The next was hot.',148,132,120)]])
   const result = await passage({doc,page:1,paragraph:1})

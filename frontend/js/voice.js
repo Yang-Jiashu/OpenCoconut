@@ -1174,7 +1174,8 @@
 
   async function paperTask(destination, instruction) {
     const intent = agent.intent(instruction)
-    if (!plan.state && (agent.explanation(instruction) || /(?:什么|哪一?页|哪个标志|[?？]$)/.test(instruction)) &&
+    if (!plan.state && (window.VoiceIntent.pageViewRequested(instruction) ||
+        agent.explanation(instruction) || /(?:什么|哪一?页|哪个标志|[?？]$)/.test(instruction)) &&
         !agent.issueNumber(destination))
       return reader ? reader.explain(destination,instruction) : reading.explain(destination,instruction)
     const requested = agent.issueNumber(instruction)
@@ -1555,7 +1556,7 @@
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
       paragraphAccess && '可定位并共享项目选段',
-      automatic && '自动取用源码、PDF 文字或局部图',
+      automatic && '按问题取用源码、PDF 文字或单帧截图',
       reading.enabled && '原文问答 · '+$('voiceVision').selectedOptions[0].textContent,
       writer && '后台改稿 ' + writer.name, writer && $('voiceRetry').checked && '失败可修正一次'].filter(Boolean)
     if (modes.length) $('voiceConnected').textContent += '\n' + modes.join(' · ')
@@ -1563,12 +1564,13 @@
     const session = new Client({
       projectId:project.id,
       guarded:reading.enabled,autoContext:automatic,manualPage:omni && !reading.enabled,
-      onMicStream:stream => { if (call === session) guard?.attach(stream) },
+      onMicStream:stream => { if (call === session) reader?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
         if (writing?.logo && writing.speechId !== id) cancelWriting()
         if (!guard) {
-          if (reader) reading.clear()
+          if (reader?.pageFallback) reader.begin(id)
+          else if (reader) reading.clear()
           // A new utterance already makes the old locator's result invalid.
           // Stop its reads immediately, even with the grounded reader off.
           if (locating && locating.speech < id) source.cancel()
@@ -1585,7 +1587,7 @@
         }
         guard.begin(id)
       },
-      onSpeechEnd:id => { if (call === session) guard?.end(id) },
+      onSpeechEnd:id => { if (call === session && (guard || reader?.pageFallback)) reader.end(id) },
       ...(useMini ? {server:miniServer,international:miniProvider === 'modelbest-ai',apiKey:miniServer ? '' : miniKey,omni:includeImages,gateway,duck,
         ticket:!miniServer && !miniKey ? () => api('modelbest',{command:'ticket',provider:miniProvider,revision:profile.revision,omni:includeImages}) : null} : {}),
       tools, instructions,
@@ -1685,7 +1687,8 @@
             const logo = remove && window.VoiceIntent.logo(query,true)
             if (logo) return startLogo(logo)
             if (plan.state === 'choice') return plan.choose(query)
-            if (!remove && reader && /(?:什么|哪一?页|哪个标志|[?？]$)/.test(query))
+            if (!remove && reader && (window.VoiceIntent.pageViewRequested(query) ||
+                /(?:什么|哪一?页|哪个标志|[?？]$)/.test(query)))
               return reader.explain('',query)
             const next = followUp
             if (!remove && next?.session === session && next.version === revision &&
@@ -1744,6 +1747,8 @@
     call = session
     if (!useDesktop && !codex) reader = window.VoiceGuard.create({
       session,reading,selection:pdfSelection,automatic,
+      claimPage:speechId => window.pdfVoiceMode() === 'send' && !busy && compiled === revision &&
+        !preview.proof && !!preview.doc && takeSpeech({speechId}),
       live:() => call === session && session.ready && !muted && inProject() && !document.querySelector('dialog[open]'),
       dispatch:(name,args,meta) => session.options.onTool(name,args,meta,true)
     })
@@ -1775,6 +1780,16 @@
   }
   $('voiceInterrupt').onclick = interruptVoice
 
+  window.pdfVoiceMode = () => !call ? 'offline' :
+    reader && call.ready && !muted && !plan.state && !pending && !writing && inProject() &&
+      reader.pageVision && !cm.getOption('readOnly') ? 'send' : 'blocked'
+  window.askPDFSnapshot = page => {
+    if (window.pdfVoiceMode() !== 'send' || !Number.isSafeInteger(page) || page < 1 ||
+        page > preview.numPages || busy || revision !== compiled || preview.proof) return
+    reader.interrupt()
+    $('voiceGuard').scrollIntoView({block:'nearest'})
+    return reader.explain('', '看第'+page+'页', true)
+  }
   window.openVoice = (retarget = false) => {
     if (!project) return
     if (!panel.hidden) {

@@ -68,6 +68,7 @@ jobs:
           python tests/browser/paper_search.py
           python tests/browser/voice_guard.py
           python tests/browser/voice_visual.py
+          python tests/browser/pdf_snapshot.py
           python tests/browser/voice_figure_region.py
           python tests/browser/voice_modal.py
           python tests/browser/voice_pdf_selection.py

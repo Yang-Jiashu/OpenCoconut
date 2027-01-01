@@ -1,10 +1,11 @@
 'use strict'
 // Both voice modes resolve paper questions locally. Only protected calls
-// disconnect remote audio and dispatch local transcripts.
+// disconnect remote audio and dispatch general commands from local transcripts.
 ;(() => {
   const toggle = $('voiceGrounding'), local = $('voiceLocalASR'), reason = $('voiceReason')
   const vision = $('voiceVision'), visionNote = $('voiceVisionInfo')
   const auto = $('voiceAutoContext')
+  const localPage = $('voiceLocalPage')
   const consent = $('voiceReasonInfo').textContent
   let generation = 0, loading = false, model, installed = false
   function reset() {
@@ -14,6 +15,7 @@
     auto.checked = vision.disabled = false
     vision.value = 'local'
     local.checked = true
+    localPage.checked = $('voiceLocalPageChoice').hidden = true
     $('voiceReasonInfo').textContent = consent
     $('voiceGuardChoices').hidden = true
   }
@@ -23,9 +25,19 @@
       $('voiceGuardChoices').hidden = !toggle.checked
       model = null
       installed = false
-      loading = toggle.checked
+      $('voiceLocalPageChoice').hidden = true
+      loading = toggle.checked || auto.checked
       refresh()
-      if (!toggle.checked) return
+      if (!loading) return
+      if (!toggle.checked) {
+        const status = await api('voiceAsrStatus').catch(() => null)
+        if (token !== generation) return
+        installed = status?.available === true
+        $('voiceLocalPageChoice').hidden = !installed
+        loading = false
+        refresh()
+        return
+      }
       vision.disabled = auto.checked
       if (auto.checked) vision.value = 'voice'
       const requested = reason.checked || vision.value === 'assistant'
@@ -59,17 +71,18 @@
     toggle.onchange = reason.onchange = vision.onchange = local.onchange = configure
     auto.onchange = () => {
       if (!auto.checked) vision.value = 'local'
-      if (toggle.checked) configure()
+      configure()
     }
   }
-  function ready() { return !toggle.checked || !loading && ((!reason.checked && vision.value !== 'assistant') || !!model) }
+  function ready() { return !loading && (!toggle.checked || (!reason.checked && vision.value !== 'assistant') || !!model) }
 
-  function create({session,reading,live,dispatch,selection,automatic}) {
+  function create({session,reading,live,dispatch,selection,automatic,claimPage}) {
     const state = $('voiceGuardState'), output = $('voiceAnswer'), heard = $('voiceHeard')
     const note = $('voiceSpeakNote'), replay = $('voiceReplay'), form = $('voiceAsk')
     const guarded = reading.enabled
     const writer = guarded && reason.checked ? model : null
-    const useASR = guarded && local.checked && installed
+    const pageFallback = !guarded && automatic && localPage.checked && installed
+    const useASR = pageFallback || guarded && local.checked && installed
     const synth = window.speechSynthesis
     const capture = useASR && window.VoiceASR.create(() => {
       if (!closed) state.textContent = '本机麦克风分流失败，请输入问题。'
@@ -199,12 +212,12 @@
       t.wait = new Promise(resolve => { t.unlock = resolve })
       if (!capture) t.unlock()
       heard.hidden = true
-      state.textContent = useASR ? '正在听 · 本机识别' : idle
+      state.textContent = useASR && guarded ? '正在听 · 本机识别' : idle
       t.expiry = setTimeout(() => {
         if (turn !== t || t.intent || t.answered) return
         dismiss()
         if (capture) capture.clear()
-        report('没有识别到完整指令，请重说或输入问题。')
+        if (guarded) report('没有识别到完整指令，请重说或输入问题。')
       },30000)
     }
 
@@ -285,7 +298,7 @@
         }
         const audio = capture.finish()
         t.recording = t.settling = false
-        state.textContent = '正在本机识别问题…'
+        if (guarded) state.textContent = '正在本机识别问题…'
         // Aborting a fetch cannot stop an already running local process.
         // Wait for that slot and discard superseded turns before dispatch.
         await recognizing
@@ -293,12 +306,29 @@
         recognizing = audio ? api('voiceTranscribe',{audio}).catch(() => null) : Promise.resolve(null)
         const result = await recognizing
         if (!current(t)) return
+        const text = typeof result?.text === 'string' ? result.text.trim() : ''
+        if (pageFallback) {
+          // In ordinary duplex mode the provider can still use its tools.
+          // Only an explicit, fresh page request may win the same turn once.
+          dismiss()
+          if (!text || t.doc !== project || t.version !== revision || t.path !== file) return
+          const intent = window.VoiceIntent.heard(text)
+          if (intent.kind !== 'visual' || intent.noImage || intent.target.error) return
+          const target = intent.target
+          const pageRegion = target.ask === 'visual' && target.region && (target.page || target.currentPage) &&
+            !target.pageFigure && !target.figure && !target.ordinal
+          if ((!pageRegion && !window.VoiceIntent.pageViewRequested(intent.question)) ||
+              (target.currentPage && t.page !== preview.proofPage()) || !claimPage(t.id)) return
+          heard.hidden = false
+          heard.textContent = '本机听到 · '+text
+          previous = ''
+          return visual.run(intent,true)
+        }
         if (t.doc !== project || t.path !== file || t.version !== revision ||
             t.from !== cm.indexFromPos(cm.getCursor('from')) || t.to !== cm.indexFromPos(cm.getCursor('to'))) {
           dismiss()
           return report('位置已变化，请重新说一次。')
         }
-        const text = typeof result?.text === 'string' ? result.text.trim() : ''
         heard.hidden = !text
         heard.textContent = '听到的内容 · '+text.slice(0,600)
         let intent = window.VoiceIntent.heard(text,previous,visual.context())
@@ -395,6 +425,8 @@
     try { synth?.getVoices() } catch { /* use the operating system */ }
     return {
       begin,end,tool,answer,interrupt,invalidate,report,explain,receive:visual.receive,deselect:visual.deselect,
+      pageVision:mode === 'voice' && session.supportsPage !== false,
+      pageFallback,
       attach:stream => { if (capture) capture.attach(stream) },
       mute(value) { interrupt(); if (capture) capture.mute(value) },
       close() {
