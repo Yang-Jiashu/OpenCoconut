@@ -19,7 +19,7 @@ BASE = paths.BASE
 TOKEN = secrets.token_urlsafe()
 _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'files', 'home', 'instant', 'layout', 'math-preview',
        'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
-       'voice', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
+       'voice', 'voice-execution', 'voice-harness', 'document-objects', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank', 'paper-search',
        'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
        'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-document-query',

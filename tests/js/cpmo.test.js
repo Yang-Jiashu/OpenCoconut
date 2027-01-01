@@ -241,7 +241,7 @@ test('a failed, cancelled or unannounced page stays out of subsequent frames', a
 test('guarded MiniCPM never schedules model audio, including audio-only and interrupted replies', async t => {
   const transcripts = [], interruptions = [], turns = []
   const {client, connect, receive, played, sent} = setup(t, {
-    guarded:true,
+    guarded:true, allowReply:() => false, // Guarded text still goes to the local verifier.
     onTranscript:text => transcripts.push(text),
     onInterrupt:reason => interruptions.push(reason),
     onTool:(name,args,meta) => { turns.push(meta.speechId); return {ok:true} }
@@ -274,6 +274,88 @@ test('guarded MiniCPM never schedules model audio, including audio-only and inte
   assert.equal(client.health().audio, 4)
   assert.deepEqual(turns, [1])
   assert.equal(sent.at(-1).tool_call_id, 'read')
+})
+
+test('a blocked audio-only reply stays silent through its final transcript without blocking tools', async t => {
+  const text = [], ids = [], tools = []
+  let allowed = false
+  const {client,connect,receive,sent,played} = setup(t,{
+    allowReply:id => { ids.push(id); return allowed },
+    onTranscript:value => text.push(value),
+    onTool:name => { tools.push(name); return {ok:true} }
+  })
+  await connect()
+  client.audio.opts.onSpeech(true)
+  client.chunk(unit)
+  client.audio.opts.onSpeech(false)
+  receive('response.spoken.delta',{audio:'blocked'})
+  allowed = true
+  receive('response.spoken.end',{reason:'slot_eos'})
+  receive('response.spoken.delta',{audio:'tail',steps:[{kind:'text',text:'tail'}]})
+  receive('response.tool_call.done',{tool_call_id:'read',call:{name:'read_selection',arguments:{}}})
+  receive('response.spoken.end',{reason:'turn_eos',full_text:'blocked'})
+  await next()
+  assert.deepEqual(played,[])
+  assert.deepEqual(text,[])
+  assert.deepEqual(ids,[1])
+  assert.deepEqual(tools,['read_selection'])
+  assert.equal(sent.at(-1).tool_call_id,'read')
+  assert.equal(client.stats.audio,2)
+  assert.equal(client.stats.text,1)
+  receive('response.spoken.delta',{audio:'fresh',steps:[{kind:'text',text:'ok'}]})
+  receive('response.spoken.end',{reason:'turn_eos',full_text:'complete'})
+  assert.deepEqual(played,[['fresh',24000]])
+  assert.deepEqual(text,['ok','complete'])
+})
+
+test('late spoken output and end-only transcripts stay bound to their original microphone turn', async t => {
+  const text = [], ids = []
+  const {client,connect,receive,sent,played} = setup(t,{
+    server:'',apiKey:'fake',
+    allowReply:id => { ids.push(id); return id === client.lastAudioId },
+    onTranscript:value => text.push(value)
+  })
+  await connect()
+  function speak(index) {
+    client.audio.opts.onSpeech(true)
+    client.chunk(unit)
+    client.audio.opts.onSpeech(false)
+    const {input_id} = sent.at(-1).input
+    receive('response.unit.started',{unit_index:index,input_id})
+    return input_id
+  }
+  const old = speak(40)
+  receive('response.spoken.delta',{unit_index:40,audio:'prefix'})
+  speak(41)
+  receive('response.spoken.end',{unit_index:41,reason:'turn_eos',full_text:'old tail'})
+  receive('response.spoken.end',{input_id:old,reason:'turn_eos',full_text:'old only'})
+  receive('response.spoken.delta',{unit_index:40,audio:'late'})
+  receive('response.spoken.end',{reason:'listen'})
+  receive('response.spoken.delta',{unit_index:41,audio:'current'})
+  receive('response.spoken.end',{reason:'turn_eos',full_text:'current'})
+  assert.deepEqual(ids,[1,1,1,1,2,2])
+  assert.deepEqual(played,[['prefix',24000],'stop',['current',24000]])
+  assert.deepEqual(text,['current'])
+  assert.equal(client.turn,0)
+})
+
+test('an interrupted reply filter resets at the forced-listen boundary, even without spoken.end', async t => {
+  const {client,connect,receive,sent,played} = setup(t,{
+    server:'',apiKey:'fake',allowReply:id => id === 1 ? false : undefined
+  })
+  await connect()
+  client.audio.opts.onSpeech(true)
+  client.chunk(unit)
+  client.audio.opts.onSpeech(false)
+  receive('response.spoken.delta',{audio:'blocked'})
+  client.interrupt()
+  client.chunk(unit)
+  receive('response.unit.committed',{input_id:sent.at(-1).input.input_id,unit_index:42})
+  client.audio.opts.onSpeech(true)
+  client.chunk(unit)
+  client.audio.opts.onSpeech(false)
+  receive('response.spoken.delta',{audio:'current'})
+  assert.deepEqual(played,['stop',['current',24000]])
 })
 
 test('MiniCPM reports the active mic stream and speech boundaries only while capturing', async t => {

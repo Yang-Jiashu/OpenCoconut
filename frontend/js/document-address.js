@@ -42,14 +42,24 @@
   // Never cache a canvas, user text, provider message or mutable PDF.js box.
   function bind(edition,target,hit) {
     const {scope,pixels} = plan(target)
-    if (!edition || !positive(hit?.page) || target.page && hit.page !== target.page ||
-        target.figure && hit.figure !== target.figure || !rect(hit.box)) return null
+    if (!edition || !positive(hit?.page) || target.figure && hit.figure !== target.figure || !rect(hit.box)) return null
     if (target.ask === 'document') {
-      if (!Object.hasOwn(documentLabels,scope) || hit.figure || target.document.page && hit.page !== target.document.page ||
+      // The cited entry can be many pages away. Its page constraint is
+      // attached to the marker, never checked against the destination.
+      const entry = scope === 'citationEntry', reference = entry && hit.origin
+      if (entry && (!positive(reference?.page) || !rect(reference.box) || hit.basis!=='destination')) return null
+      const page = entry ? reference.page : hit.page
+      if (!Object.hasOwn(documentLabels,scope) || hit.figure ||
+          target.document.page && page!==target.document.page || target.page && page!==target.page ||
           !['annotation','text','destination','heading','outline'].includes(hit.basis)) return null
+      const ordinal = target.document.ordinal
+      if (ordinal!=null && (!positive(ordinal) || hit.ordinal && hit.ordinal!==ordinal)) return null
       return Object.freeze({edition,page:hit.page,scope,basis:hit.basis === 'annotation' ? 'annotation' : 'text',
-        evidence:'pdf-text',objectBox:copy(hit.box),box:copy(hit.box)})
+        evidence:'pdf-text',objectBox:copy(hit.box),box:copy(hit.box),
+        ...(ordinal ? {ordinal} : {}),...(positive(hit.index) ? {index:hit.index} : {}),
+        ...(entry ? {origin:Object.freeze({page,box:copy(reference.box)})} : {})})
     }
+    if (target.page && hit.page!==target.page) return null
     const figure = scope === 'figure'
     if (figure && !['graphic','caption-estimate'].includes(hit.basis)) return null
     if (!figure && (hit.figure || hit.basis === 'graphic' || hit.basis === 'caption-estimate')) return null
@@ -69,7 +79,11 @@
     const {scope,page,figure,region} = address
     const parts = ['PDF 第 '+page+' 页']
     if (scope === 'figure') parts.push(figure ? '图 '+figure : '本页插图')
-    if (Object.hasOwn(documentLabels,scope)) parts.push(documentLabels[scope])
+    if ((scope==='citation' || scope==='citationEntry') && address.ordinal) {
+      const anchor = address.origin ? '第 '+address.origin.page+' 页' : ''
+      parts.push(anchor+'第 '+address.ordinal+' 处引用'+(scope==='citationEntry' ? '对应的文献条目' : ''))
+    } else if (Object.hasOwn(documentLabels,scope)) parts.push(documentLabels[scope])
+    if (scope==='citation' && address.basis==='text') parts.push('按文中格式估计')
     if (scope === 'selection') parts.push('选中文字')
     if (region) parts.push(regions[region])
     return parts.join(' · ')

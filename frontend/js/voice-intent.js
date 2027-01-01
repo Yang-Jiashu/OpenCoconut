@@ -153,6 +153,12 @@
   }
   // Keep a document-relative ordinal separate from PDF page and figure
   // numbers. Do this before generic page navigation strips the object.
+  function follow(question,prior) {
+    if (!prior) return
+    const memory = typeof module !== 'undefined' && module.exports ?
+      require('./document-objects') : window.DocumentObjects
+    return memory.follow(question,prior)
+  }
   function documentQuery(question,hint = '') {
     if (typeof question !== 'string' || !question.trim() || question.length > 600) return null
     const parser = typeof module !== 'undefined' && module.exports ?
@@ -614,7 +620,7 @@
         /[删刪]|改(?!进|善|变了)|重排|修一下|调整|挪到|移到|换掉|加上|放弃|撤销|回退|重做|确认应用|\b(?:undo|redo|fix|move|add|revise|polish)\b/.test(joined)) return null
     const local = noImage(joined)
     if (!local && /^(?:请|麻烦)?(?:别|先别|不要|不用|取消|停止|stop\b)/.test(q)) return null
-    const document = documentQuery(question,hint)
+    const document = follow(question,prior) || documentQuery(question,hint)
     if (document) return document
     const command = route(question)
     if (!['question','visual','unclear'].includes(command.kind) && coordinate(question)?.label !== question) return null
@@ -708,7 +714,7 @@
     const action = (name,args={}) => ({kind:'action',name,args})
     const removing = logo(raw)
     if (removing) return removing.error || raw.length>120 ? {kind:'unclear'} : action('propose_delete',{query:raw})
-    const document = documentQuery(raw)
+    const document = follow(raw,priorVisual) || documentQuery(raw)
     if (document) return document
     const page = navigation(q)
     if (page) return action('show_page',{page})

@@ -141,3 +141,54 @@ test('publication dates and code are not plain citations, and a PDF title must o
   assert.ok((await find(doc,{...field,query:'作者'})).error)
   assert.ok((await find(doc,{...field,query:'标题',page:2})).error)
 })
+
+test('ambiguous hits expose a bounded read-only choice count and preserve the selector', async()=>{
+  const doc = document([{items:[run('A',50,130),run('B',50,250)],links:[
+    note(50,130,{url:'https://first.example/'}),note(50,250,{url:'https://second.example/'})]}])
+  const target = {kind:'link',page:1}
+  const choices = await find(doc,target)
+  assert.equal(choices.candidates,2)
+  assert.equal(JSON.stringify(choices).includes('https:'),false)
+  const second = await find(doc,{...target,ordinal:2})
+  assert.equal(second.url,'https://second.example/')
+  assert.equal(second.ordinal,2)
+  assert.deepEqual(doc.reads,[1])
+})
+
+test('physical citations query only that sheet, trace a destination and retain the correct origin',async()=>{
+  const doc = document([{items:[run('Prior [1].',40,80)],links:[note(50,80,{dest:'cite.above'})]},
+    {items:[run('Later [2].',40,90),run('Other [3].',40,130)],links:[note(50,90,{dest:'cite.later'}),
+      note(50,130,{dest:'cite.other'}),note(50,130,{dest:'cite.other'})]},
+    {items:[run('References',40,60),run('Doe et al, 2023.',60,115)]}])
+  doc.getDestination = async key=>key==='cite.other'?[2,{name:'XYZ'},60,720,null]:null
+  const address = {page:2,ordinal:2}
+  const marker = await find(doc,{kind:'citation',...address})
+  assert.equal(marker.page,2)
+  assert.deepEqual(doc.reads,[2])
+  assert.match(marker.text,/Other/)
+  assert.ok((await find(doc,{kind:'citation',...address,ordinal:3})).error)
+  const entry = await find(doc,{kind:'citationEntry',...address})
+  assert.equal(entry.page,3)
+  assert.equal(entry.origin.page,2)
+  assert.deepEqual(entry.origin.box,marker.box)
+  assert.match(entry.text,/Doe/)
+  assert.deepEqual(doc.reads,[2,3])
+  assert.equal((await find(doc,{kind:'citation',ordinal:3})).page,2)
+  assert.ok((await find(doc,{kind:'citation',page:3})).error)
+  assert.ok((await find(doc,{kind:'citation',page:4})).error)
+})
+
+test('literal phrase lookup tolerates split Chinese glyphs and rejects unsupported terms',async()=>{
+  const doc = document([{items:[run('研 究 背 景',50,110,70),run('方法与结果',50,135)]}])
+  const target = {kind:'text',page:1,query:'研究背景'}
+  assert.equal((await find(doc,target)).page,1)
+  assert.ok((await find(doc,{...target,query:'模型架构'})).error)
+})
+
+test('a numbered bibliography continuation is not the first in-text citation on a page',async()=>{
+  const doc = document([{}, {items:[run('References',60,70)]}, {items:[run('[1] Doe J. Example.',60,70)]}])
+  doc.getDestinations = async ()=>({'cite.alpha':[1],'cite.beta':[2]})
+  const result = await find(doc,{kind:'citation',page:3,ordinal:1})
+  assert.ok(result.error)
+  assert.deepEqual(doc.reads,[3])
+})

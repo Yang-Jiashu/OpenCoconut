@@ -455,6 +455,8 @@ Enabling this mode permits sharing up to 6,000 source characters per request wit
 
 ### Finding passages in long papers
 
+A follow-up can keep the current collection in scope. For example, after “参考文献第一页”, ask “那第二页呢” for the next bibliography page. Specify “PDF page 2” to switch back to physical pages. [Voice architecture and reproducible tests, in Chinese](voice-harness.md)
+
 **Search locally** with **搜论文** or `Cmd + Shift + F` (`Ctrl + Shift + F` on Windows and Linux). Try a keyword, `Section 3.2 paragraph 2`, `eq:power` or `main.tex:35`. Choose with ↑ ↓ and press Enter. Select **↩ 返回** beside the filename to resume writing where you left off. `Cmd / Ctrl + F` still searches the current file.
 
 **Find figures and pages.** Enter `Figure 2` for a compiled number or `第二张图` for the second figure in sequence. Check its caption, references and verified PDF location when available. Enter `#78` for physical page 78 of the current PDF. Search requires no microphone, API key or manuscript upload.

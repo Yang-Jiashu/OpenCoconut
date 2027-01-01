@@ -4,10 +4,14 @@
 ;(() => {
   const pdf = typeof module !== 'undefined' ? require('./voice-pdf') : window.VoicePDF
   const documents = new WeakMap()
+  // Keep proof metadata private to this process. A page-shaped object,
+  // a URL from a model, or a stale result is not a successful lookup.
+  const proofs = new WeakMap()
   const positive = n => Number.isSafeInteger(n) && n>0
   const valid = (doc,n) => positive(n) && n<=doc.numPages
   const MAX_SCAN = 256, MAX_LINKS = 1500, MAX_DESTS = 20000
   const clean = s => s.normalize('NFKC').replace(/[\u00ad\u200b]/g,'').replace(/\s+/g,' ').trim().toLowerCase()
+  const phrase = s => clean(s).replace(/([\u3400-\u9fff]) | (?=[\u3400-\u9fff])/g,'$1')
   const clamp = n => Math.max(0,Math.min(1,n))
   const cancelled = {error:'PDF 或提问已变化，请重新指定。'}
   const truncated = {error:'本页文字或链接过多，无法完整核对位置。'}
@@ -85,8 +89,9 @@
   }
   function choose(found,ordinal,what) {
     if (!found.length) return {error:'在指定页未找到匹配的'+what+'。'}
-    if (!ordinal && found.length>1) return {error:'本页匹配到 '+found.length+' 处'+what+'，请指定第几处。'}
-    return found[(ordinal || 1)-1] || {error:'本页匹配到 '+found.length+' 处'+what+'，请核对序号。'}
+    if (!ordinal && found.length>1) return {candidates:found.length,error:'本页匹配到 '+found.length+' 处'+what+'，请指定第几处。'}
+    if (ordinal>found.length) return {candidates:found.length,error:'本页匹配到 '+found.length+' 处'+what+'，请核对序号。'}
+    return {...found[(ordinal || 1)-1],ordinal:ordinal || 1}
   }
   async function link(ctx,{page,ordinal},query) {
     const {links,rows} = await linked(ctx,page)
@@ -103,7 +108,7 @@
     const matches = value => ['website','项目主页','项目地址','项目网站'].includes(query) ? labels.website.test(value) :
       ['源码','代码','代码仓库','项目源码'].includes(query) ? /\b(?:code|source|github|gitlab)\b|源码|代码/i.test(value) :
       clean(value).includes(query)
-    const found = ext.sort(order).filter(item=>{
+    const found = ext.sort(order).map((item,i)=>({...item,index:i+1})).filter(item=>{
       if (!query || matches(item.url)) return true
       // A label can be a separate run immediately to the left of a link.
       // Never attach one row's label to a different row or a second URL.
@@ -117,7 +122,8 @@
     const {page,ordinal} = target
     const rows = await lines(ctx,page)
     const field = target.field && fieldName(query)
-    let found = rows.filter(l=>field ? labels[field].test(clean(l.text)) : clean(l.text).includes(query))
+    const term = phrase(query)
+    let found = rows.filter(l=>field ? labels[field].test(clean(l.text)) : phrase(l.text).includes(term))
     if (!found.length && page===1 && ['author','title'].includes(field) && ctx.doc.getMetadata) {
       const meta = await ctx.doc.getMetadata()
       check(ctx.active)
@@ -224,31 +230,56 @@
   // A cite.* link is distinct from a table/link/footnote destination.
   // Only use plain author-year notation or numbered brackets as a fallback.
   const printed = /(?:\([A-Z][\p{L}’'-]+, |\b[A-Z][\p{L}’'-]+(?:(?: et al\.| and [A-Z][\p{L}’'-]+), | (?:et al\. )?\())(?:19|20)\d\d[a-z]?\b|(?:^|[\s(])\[[1-9]\d{0,3}(?:\s*[,–-]\s*\d{1,4})*\]/u
-  async function citation(ctx,entry) {
+  // Resolve the occurrence in a well-defined order, then optionally
+  // traverse its internal edge. Never mistake a destination for a marker.
+  async function citation(ctx,{kind,page:anchor,ordinal=1}) {
     const {cache,doc,active} = ctx
-    if (!cache.first) {
-      for (let page=1;page<=Math.min(MAX_SCAN,doc.numPages);page++) {
-        const {links,rows} = await linked(ctx,page,true)
-        check(active)
-        const stop = title(rows)
-        const found = links.find(l=>l.dest && (!stop || l.box[1]<stop.base))
-        if (found) {
-          cache.first = found
-          break
-        }
-        const row = rows.find(l=>(!stop || l.base<stop.base) && printed.test(l.text))
-        if (row) {
-          cache.first = hit(page,row)
-          break
-        }
-        if (stop) break
-        if (page%6===0) await new Promise(ok=>setTimeout(ok,0))
+    if (anchor!=null && !valid(doc,anchor)) return {error:'请核对引用所在页。'}
+    let remaining = ordinal
+    for (let page=anchor || 1;page<=(anchor || Math.min(MAX_SCAN,doc.numPages));page++) {
+      check(active)
+      const {links,rows} = await linked(ctx,page,true)
+      check(active)
+      const stop = title(rows)
+      const before = l=>!stop || l.base<stop.base
+      const markers = [], seen = new Set()
+      for (const item of links) {
+        if (!item.dest || (stop && item.box[1]>=stop.base)) continue
+        const key = item.dest+'@'+item.box.join(',')
+        if (seen.has(key)) continue
+        seen.add(key)
+        markers.push(item)
       }
+      // No cite annotations on this page. Count only independently
+      // distinguishable printed rows. Never synthesize outbound links.
+      if (!markers.length) {
+        const printedRows = rows.filter(row=>before(row) && printed.test(row.text))
+        // A bibliography can continue across many sheets with no new
+        // heading. Its numbered entries are not citations in the body.
+        if (printedRows.length && (stop || !(await citedPages(ctx)).has(page)))
+          for (const row of printedRows) markers.push(hit(page,row))
+      }
+      if (remaining<=markers.length) {
+        const marker = markers[remaining-1]
+        if (kind==='citation') return {...marker,ordinal}
+        if (!marker.dest) break
+        const entry = await citationEntry(ctx,marker.dest)
+        if (entry) return {...entry,ordinal,origin:{page,box:marker.box.slice()}}
+        break
+      }
+      remaining -= markers.length
+      if (stop || cache.bib && cache.bib.page<=page) break
+      if (page%6===0) await new Promise(ok=>setTimeout(ok,0))
     }
-    if (!cache.first) return {error:'正文中未找到可靠的文献引用。'}
-    if (!entry) return cache.first
-    if (cache.entry) return cache.entry
-    const target = cache.first.dest && await destination(ctx,cache.first.dest)
+    return {error:kind==='citationEntry' ? '找不到这处引用对应的文献条目坐标。' :
+      (anchor ? '第 '+anchor+' 页' : '正文')+'中未找到第 '+ordinal+' 处可核对的文献引用。'}
+  }
+
+  async function citationEntry(ctx,key) {
+    const {cache,doc,active} = ctx
+    const entries = cache.entries ||= new Map()
+    if (entries.has(key)) return entries.get(key)
+    const target = await destination(ctx,key)
     if (target) {
       const {page,dest} = target
       const type = dest[1]?.name
@@ -262,11 +293,23 @@
         const rows = await lines(ctx,page,sheet)
         const nearby = rows.filter(l=>l.base>=top/view.height-.002 && l.base<=top/view.height+.035 &&
           (x===null || Math.abs(l.left-left/view.width)<.08))
-        if (nearby.length && !nearby.slice(1).some(l=>Math.abs(l.base-nearby[0].base)<.003))
-          return cache.entry = hit(page,nearby[0],'destination')
+        if (nearby.length && !nearby.slice(1).some(l=>Math.abs(l.base-nearby[0].base)<.003)) {
+          if (entries.size>=48) entries.delete(entries.keys().next().value)
+          const row = hit(page,nearby[0],'destination')
+          entries.set(key,row)
+          return row
+        }
       }
     }
-    return {error:'已找到正文首次引用，但没有可核对的文献条目坐标。'}
+  }
+
+  function selector({kind,page,ordinal,query,field}) {
+    return JSON.stringify([kind,page,ordinal || 1,query || '',!!field])
+  }
+  function proves(target,hit,doc) {
+    const proof = proofs.get(hit)
+    return !!proof && (!doc || proof.doc===doc) && proof.selector===selector(target) &&
+      proof.signature===JSON.stringify(hit)
   }
 
   async function resolve({doc,target={},active=()=>true}) {
@@ -276,6 +319,7 @@
     if (ordinal!=null && !positive(ordinal)) return {error:'请指定有效序号。'}
     const ctx = {doc,active,cache:state(doc)}
     try {
+      const request = selector(target)
       let result
       if (kind==='link' || kind==='text') {
         if (!valid(doc,page)) return {error:'请指定 1 到 '+doc.numPages+' 之间的 PDF 页码。'}
@@ -283,20 +327,21 @@
         if (query.length>200 || kind==='text' && !query) return {error:'请指定不超过 200 字的关键词。'}
         result = kind==='link' ? await link(ctx,target,query) : await text(ctx,target,query)
       } else if (kind==='bibliography') result = await bibliography(ctx,ordinal)
-      else if (['citation','citationEntry'].includes(kind) && (!ordinal || ordinal===1))
-        result = await citation(ctx,kind==='citationEntry')
+      else if (['citation','citationEntry'].includes(kind))
+        result = await citation(ctx,target)
       else return {error:'请明确要定位的 PDF 内容。'}
       check(active)
       if (result.error) return result
       const copy = {...result,box:result.box.slice()}
       delete copy.dest
+      proofs.set(copy,{doc,selector:request,signature:JSON.stringify(copy)})
       return copy
     } catch (err) {
       if (err===truncated && active()) return truncated
       return !active() || err===cancelled ? cancelled : {error:'无法核对 PDF 文字或链接位置，请重新编译后再试。'}
     }
   }
-  const api = {resolve}
+  const api = {resolve,proves}
   if (typeof module!=='undefined') module.exports = api
   else window.VoicePDFIndex = api
 })()

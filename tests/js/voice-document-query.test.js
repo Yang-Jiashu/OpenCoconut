@@ -82,3 +82,36 @@ test('local ASR errors stay confined to read-only address routing', () => {
   assert.equal(parse('删除第一页的 Website 链接'),null)
   assert.equal(parse('定位第一页的“文现条目”').query,'文现条目')
 })
+
+test('page-local phrases keep Chinese nouns without requiring dictated quotes', () => {
+  const {heard} = require('../../frontend/js/voice-intent')
+  for (const [q,query] of [
+    ['帮我定位第一页的研究背景','研究背景'],
+    ['在第一页找到数据预处理','数据预处理'],
+    ['跳到第1页的多模态实验','多模态实验'],
+    ['搜索第一页里面的模型 A 的性能','模型A的性能'],
+    ['在第一页高亮“第三页”','第三页'],
+    ['找下第1页的中文文本','中文文本'],
+    ['在第1页查找上海大学','上海大学'],
+    ['请在第一页中查找内容理解','内容理解']
+  ]) {
+    const target = {kind:'text',page:1,query}
+    assert.deepEqual(parse(q),target,q)
+    assert.deepEqual(heard(q)?.target.document,target,q)
+  }
+  for (const q of ['定位第一页','第一页的实验讲了什么','定位到第一页然后解释这页','定位第一页的左上角',
+    '跳到第一页看看图表','翻到第二页删除链接','定位第3页的公式','定位第一页第三段','定位第一页的图一',
+    '定位到第7页，再确认修改','在本页查找 main.tex','请定位第2页的选中内容','跳转到第一页的右下角标志',
+    '打开第一页','看一下第一页','定位第一页，然后结束','跳到第一页，再回退']) assert.equal(parse(q),null,q)
+})
+
+test('physical-page and body-relative citation addresses do not imply a bibliography page', () => {
+  for (const q of ['跳到第一页的第一个引用','定位第一页的第一处文献引用','第1页第一条引文','First citation on page 1'])
+    assert.deepEqual(parse(q),{kind:'citation',page:1,ordinal:1},q)
+  assert.deepEqual(parse('正文第二次引用'),{kind:'citation',ordinal:2})
+  assert.deepEqual(parse('定位本页第三处引文'),{kind:'citation',currentPage:true,ordinal:3})
+  assert.deepEqual(parse('定位第二页的第三处引用对应的文末条目'),{kind:'citationEntry',page:2,ordinal:3})
+  assert.deepEqual(parseParts('第十二页','第一处引用'),{kind:'citation',page:12,ordinal:1})
+  assert.equal(parse('第一条参考文献'),null)
+  assert.ok(parse('定位第3页和第4页第一处引用').error)
+})

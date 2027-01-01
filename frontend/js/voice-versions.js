@@ -54,7 +54,8 @@
     const diff = window.workspaceTools.versionDiff(baseline,value)
     const label = path + ' · ' + (undo ? '撤销上次回滚' : '恢复到「'+preview.title+'」') +
       ' · ' + new Date(preview.at).toLocaleString('zh-CN',{hour12:false})
-    return {item,undo,live:() => live() && old === baseline,diff,label}
+    return {item,undo,live:() => live() && old === baseline,diff,label,
+      matchesRestored:text => old === value && text === value.replace(/\r\n?/g,'\n')}
   }
 
   function render(result) {

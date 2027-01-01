@@ -28,7 +28,8 @@ def speech(page):
         const m = mockMini
         m.start = m.frames().length
         m.gain.gain.setValueAtTime(.15, m.context.currentTime)
-        m.gain.gain.setValueAtTime(0, m.context.currentTime + .16)
+        // Allow for the 180 ms VAD onset during narration and a reset at the echo tail.
+        m.gain.gain.setValueAtTime(0, m.context.currentTime + .35)
     }""")
     page.wait_for_function('() => mockMini.frames().slice(mockMini.start).some(e => !e.silent)')
     page.wait_for_function('() => mockMini.frames().at(-1).silent')

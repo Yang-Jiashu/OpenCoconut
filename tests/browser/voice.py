@@ -183,7 +183,13 @@ def hands_free(page, editor, start):
     assert not page.is_visible('#voiceProposal') and editor('getLine(2)') == 'By voice'
     assert page.inner_text('#voiceExcerpt') == 'By voice'
     page.wait_for_function('() => !busy && compiled === revision')
-    page.locator('#voiceBuild', has_text='编译成功').wait_for()
+    # This fixture returns 204 even on the first build. CodeMirror did
+    # apply the approved change, but no complete PDF exists to reuse.
+    page.locator('#voiceBuild.failed', has_text='未能核对当前版本的完整 PDF').wait_for()
+    status = tool(page, 'get_status', {})
+    assert status['status'] == '编译出错' and status['pages'] == 0, status
+    assert status['execution']['stage'] == 'failed' and status['execution']['sourceVerified']
+    assert not status['execution'].get('pdfVerified')
     assert 'error' in review(approved)
     editor('undo()')
     assert editor('getLine(2)') == 'Manual'

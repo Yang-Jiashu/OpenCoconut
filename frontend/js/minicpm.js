@@ -275,7 +275,8 @@
         this.stats.dropped++
         return
       }
-      const frame = this.units.get(index)
+      const frame = this.units.get(index) || (raw.type === 'response.spoken.delta' ||
+        raw.type === 'response.spoken.end' ? this.frames.get(raw.input_id) : null)
       const speechId = frame ? (frame.epoch === this.epoch ? frame.speechId : 0) : this.sentSpeechId
       // The codec consumes begin events. Remember partial requests so a late
       // done after an interruption cannot start a second, possibly paid model.
@@ -311,6 +312,21 @@
           this.trackUnit(event,index)
         this.handle(event,raw.sample_rate,speechId)
       }
+    }
+    // Suppress only the model's spoken output. Tool calls and acknowledgments
+    // still belong to the session, even if the editor is answering locally.
+    allowReply(speechId) {
+      if (this.replyBlocked) return false
+      if (this.#guarded || this.options.allowReply?.(this.inReply ? this.replySpeech : speechId) !== false)
+        return true
+      this.replyBlocked = true
+      this.transcript = ''
+      if (this.replyPlayed) this.audio.interrupt()
+      return false
+    }
+    resetReply() {
+      this.transcript = ''
+      this.inReply = this.replyBlocked = this.replyPlayed = false
     }
     handle(e, sampleRate, speechId) {
       switch (e.type) {
@@ -352,22 +368,34 @@
           this.thinking = false
           this.state()
           break
-        case 'response.spoken.delta':
+        case 'response.spoken.delta': {
           if (this.skipping) { this.stats.dropped++; break }
-          if (!this.inReply) this.replySpeech = this.lastAudioId
-          this.inReply = true
+          if (!this.inReply) {
+            // Bind output to its transmitted frame. Only a mic onset *after*
+            // playback began can turn a listen event into a tool interruption.
+            this.replySpeech = speechId
+            this.replyOnset = this.lastAudioId
+            this.inReply = true
+          }
           this.stats.replyAt = Date.now()
+          const allowed = this.allowReply(speechId)
           if (typeof e.text === 'string' && e.text) {
             this.stats.text++
-            this.transcript = (this.transcript + e.text).slice(-6000)
-            this.options.onTranscript(this.transcript)
+            if (allowed) {
+              this.transcript = (this.transcript + e.text).slice(-6000)
+              this.options.onTranscript(this.transcript)
+            }
           }
           if (e.audio) {
             this.stats.audio++
             // Audio may precede the transcript or have no transcript at all.
-            if (!this.#guarded) this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
+            if (!this.#guarded && allowed) {
+              this.replyPlayed = true
+              this.audio.play(e.audio, sampleRate || OUTPUT_SAMPLE_RATE)
+            }
           }
           break
+        }
         case 'response.spoken.end':
           // "listen" yields to the user. A normal turn end lets queued audio
           // finish playing. slot_eos and tts_pad are not turn boundaries.
@@ -376,12 +404,13 @@
             // result or buffered speech. Neither should be discarded.
             if (e.reason === 'listen' && this.inReply) {
               this.stats.yields++
-              if (this.hearing || this.lastAudioId !== this.replySpeech) this.invalidateTurn('listen')
+              if (this.hearing || this.lastAudioId !== this.replyOnset) this.invalidateTurn('listen')
             }
-            if (!this.skipping && e.reason === 'turn_eos' && typeof e.full_text === 'string' && e.full_text)
+            if (!this.skipping && e.reason === 'turn_eos' && typeof e.full_text === 'string' && e.full_text &&
+                this.allowReply(speechId))
               this.options.onTranscript(e.full_text.slice(0,6000))
-            this.transcript = ''
-            this.inReply = this.skipping = false
+            this.resetReply()
+            this.skipping = false
           }
           break
       }
@@ -506,8 +535,8 @@
       this.turn++
       for (const [id,status] of this.calls)
         if (status === 'collecting' || status === 'running') this.mark(id,'aborted')
-      this.inReply = this.thinking = false
-      this.transcript = ''
+      this.resetReply()
+      this.thinking = false
       this.audio.interrupt()
       this.options.onInterrupt?.(reason)
       this.state()

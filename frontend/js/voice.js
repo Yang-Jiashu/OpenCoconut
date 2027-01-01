@@ -73,6 +73,15 @@
   const stateLabel = () => muted ? '已静音' : states[state] || '未连接'
   const history = window.VoiceHistory.create()
   const documentKey = () => ({owner:project, filename:file})
+  // Editor-only receipts. The workflow still requires a real review ticket
+  // or a manual confirmation before any source replacement.
+  const execution = window.VoiceExecution.create({
+    snapshot:() => ({owner:project,file,revision,session:call}),
+    source:() => cm.getValue(),
+    output:(version,current,page) => window.VoiceExecution.previewReady(preview,() =>
+      current() && !busy && !dirty && compiled === version && $('errors').hidden && !$('download').hidden,page),
+    onChange:receipt => reader?.onExecution?.(receipt)
+  })
   const planLabels = {locating:'定位中',choice:'等待选择',draft:'等待草稿',checking:'准备与试编译',
     review:'等你确认',building:'编译中',paused:'已暂停'}
   const plan = window.VoicePlan.create({
@@ -373,6 +382,7 @@
         api('cancelVoiceCheck',{id:writing.source.owner.id,client,trial:writing.trial}).catch(() => {})
       }
     }
+    execution.cancel(writing.run)
     writing.controller.abort()
     writing = null
     $('voiceWriting').hidden = true
@@ -395,13 +405,18 @@
     try {
       const reply = await api('ai', {prompt,revision:writer.revision}, null, job.controller.signal)
       if (writing !== job || job.source !== target || !valid() || !inProject()) return
-      const result = dispatch({...actions, propose:value => actions.propose(value, job.id)}, 'propose_edit', {
+      const result = dispatch({...actions, propose:value => actions.propose(value,job.id,false,job.source,job)}, 'propose_edit', {
         replacement:text.match(/^\s*/)[0] + reply.trim() + text.match(/\s*$/)[0]
       })
-      if (result.error) message(result.error)
-      else pending.fromWriter = true
+      if (result.error) {
+        execution.failed(job.run)
+        message(result.error)
+      } else pending.fromWriter = true
     } catch (e) {
-      if (writing === job) message('后台改稿失败 · ' + e.message)
+      if (writing === job) {
+        execution.failed(job.run)
+        message('后台改稿失败 · ' + e.message)
+      }
     } finally {
       if (writing === job) cancelWriting()
     }
@@ -550,6 +565,7 @@
   $('aiVoiceSettings').onclick = $('voiceSettingsOpen').onclick = openSettings
 
   function clearProposal() {
+    execution.cancel(pending?.run)
     if (pending?.logo) window.VoiceLogo.clear()
     review = null
     $('voicePrompt').hidden = true
@@ -739,8 +755,15 @@
     const before = pending.text, fromCodex = pending.fromCodex, deleting = pending.deleting, checked = pending.checked
     const localRepair = privateRange(pending)
     const privateEdit = localRepair || pending.fromWriter || value !== pending.suggestion
-    displayTarget(null)
-    replaceRange(start, from, to, value, 'voice-edit', localRepair)
+    const run = spoken ? pending.run : execution.manual(pending.run)
+    const written = execution.replace(run,{start,before,after:value},() => {
+      displayTarget(null)
+      replaceRange(start, from, to, value, 'voice-edit', localRepair)
+    })
+    if (!written) {
+      if (token) plan.pause('实际写入与建议不一致，请检查源码。')
+      return unverifiedWrite()
+    }
     if (fromCodex || useDesktop) history.clear()
     else history.record({...documentKey(), start, before, after:value,privateEdit})
     historyBaseline = call?.lastAudioId || 0
@@ -751,10 +774,18 @@
     }
     if (spoken || deleting || checked || token) {
       message('')
-      compileApplied('已应用',token)
+      compileApplied('已应用',token,run)
       return {status:'已应用，正在后台编译。无需再次编译。', selection:!!target}
     }
     message(target ? '已应用，可撤销。' : '已应用。继续改稿前，请重新指定选区。')
+  }
+  function unverifiedWrite() {
+    history.clear()
+    displayTarget(null)
+    recoveryControls()
+    const error = '无法核实写入结果，请检查当前源码和历史版本。'
+    message(error)
+    return {error}
   }
   function replaceRange(start, from, to, value, origin, collapse) {
     cm.operation(() => {
@@ -787,17 +818,19 @@
     }
     const {start,end,replacement:value} = edit
     const sameRange = valid() && cm.indexFromPos(target.from) === start && cm.indexFromPos(target.to) === end
-    displayTarget(null)
-    replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value,'voice-'+direction,edit.privateEdit)
+    const run = execution.begin(direction)
+    if (!execution.replace(run,{start,before:edit.expected,after:value},() => {
+      displayTarget(null)
+      replaceRange(start,cm.posFromIndex(start),cm.posFromIndex(end),value,'voice-'+direction,edit.privateEdit)
+    }) || !history.commit(direction)) return unverifiedWrite()
     // Undo may deliberately restore a broken revision. Leave redo available.
     autoChecked = revision
-    history.commit(direction)
     historyBaseline = call?.lastAudioId || 0
     // Only restore a range already shared during this call.
     if (sameRange && !edit.privateEdit && value.length <= 6000) displayTarget(capture(cm,project,file,revision))
     recoveryControls()
     const label = direction === 'undo' ? '已撤销' : '已重做'
-    compileApplied(label)
+    compileApplied(label,null,run)
     return {status:label + '，正在后台编译。'}
   }
   for (const [button, direction] of [['voiceUndo','undo'],['voiceRedo','redo']]) {
@@ -809,21 +842,23 @@
 
   // build() coalesces with the editor timer. Never hold up the model's tool
   // result or its next turn while TeX runs, even with auto-build switched off.
-  async function compileApplied(label = '已应用', token) {
+  async function compileApplied(label = '已应用', token, run = execution.begin('compile')) {
     const session = call, version = revision, speechId = call?.lastAudioId, epoch = taskEpoch
     buildStatus.hidden = false
     buildStatus.classList.remove('failed')
     buildStatus.textContent = label + ' · 正在编译，可继续说话'
-    await build()
+    const result = await execution.compile(run,build,inProject)
     if (session !== call || !inProject()) return
-    if (version !== revision) {
+    if (version !== revision || result.stage === 'stale') {
       if (token) plan.built(token,false,false)
       return
     }
-    const ok = compiled === version && $('errors').hidden
+    const ok = result.pdfVerified
+    const failure = result.reason === 'render' ? '未能核对新版 PDF 的显示' :
+      $('errors').hidden ? '未能核对当前版本的完整 PDF' : $('status').textContent
     buildStatus.classList.toggle('failed', !ok)
-    buildStatus.textContent = ok ? label + ' · 编译成功 · ' + preview.numPages + ' 页' :
-      label + ' · ' + ($('status').textContent || '编译未完成，请查看编辑器提示') +
+    buildStatus.textContent = ok ? label + ' · 编译成功 · ' + result.pages + ' 页' :
+      label + ' · ' + failure +
         (history.can('undo',documentKey()) ? '。可说“撤销”或点撤销改稿。' : '')
     if (token) {
       plan.built(token, ok, epoch === taskEpoch && !muted && speechId === session.lastAudioId)
@@ -835,7 +870,8 @@
       buildStatus.textContent += '\n' + issue.name + ' 第 ' + issue.line + ' 行 · ' +
         agent.category(issue.message) + '。可说“修复第一个编译错误”。'
       notifyMini(session,speechId,'正式编译失败。'+JSON.stringify(summary(issue)))
-    } else if (ok) notifyMini(session,speechId,'正式编译通过，PDF 已更新。')
+    } else if (ok) notifyMini(session,speechId,result.visible ?
+      '正式编译通过，PDF 已更新。' : '正式编译通过，完整 PDF 已生成，预览栏已收起。')
   }
 
   // Require a new mic turn after the proposal appeared. Neither a model
@@ -846,7 +882,11 @@
     lastCommand = meta.speechId
     return true
   }
-  function reviewEdit(id, apply) {
+  async function reviewEdit(id, apply) {
+    const command = lastCommand, ticket = review
+    if (apply && ticket?.id===id && reader?.localFallback &&
+        (await reader.approvalBlocked(command) || command!==lastCommand || review!==ticket))
+      return {error:'本轮语音没有核对清楚，未写入。请核对建议，再单独说一次确认。'}
     if (!review || review.id !== id || review.session !== call ||
         review.baseline >= lastCommand || !pending || (!pending.fileRestore && !currentRange(pending)) ||
         pending.fromCodex || replacement.value !== pending.suggestion || proposal.hidden)
@@ -872,7 +912,9 @@
       }
       source.reset()
       displayTarget(null)
-      pending = {fileRestore:result,suggestion:''}
+      const run = execution.begin('restore')
+      if (!execution.review(run)) return stale
+      pending = {fileRestore:result,suggestion:'',run}
       review = {id:++serial,session,baseline:session.lastAudioId}
       window.VoiceVersions.render(result)
       controls()
@@ -891,12 +933,19 @@
       message('文件已变化，请重新预览版本。')
       return stale
     }
-    displayTarget(null)
+    const run = pending.run
     try {
-      const label = await window.workspaceTools.restoreVersion(version.item,!!version.undo,true)
+      const label = await execution.restore(run,() => {
+        displayTarget(null)
+        return window.workspaceTools.restoreVersion(version.item,!!version.undo,true)
+      },version.matchesRestored)
+      if (!label) {
+        if (session === call && inProject()) return unverifiedWrite()
+        return stale
+      }
       if (session === call && inProject()) {
         message(label+'，正在重新编译。')
-        compileApplied(label)
+        compileApplied(label,null,run)
       } else build()
       return {status:label+'，正在后台编译。'}
     } catch (error) {
@@ -1099,7 +1148,7 @@
     unshare()
     source.reset()
     displayTarget(null)
-    const job = writing = {source:{owner:project},session:call,controller:new AbortController(),
+    const job = writing = {run:execution.begin(),source:{owner:project},session:call,controller:new AbortController(),
       id:++serial,speechId:call.lastAudioId,logo:true,checked:true}
     controls()
     prepareLogo(job,request)
@@ -1117,7 +1166,7 @@
       const {hit,range} = info
       cm.setCursor(range.from)
       cm.scrollIntoView(range.from,48)
-      const result = actions.propose(hit.replacement,job.id,false,range)
+      const result = actions.propose(hit.replacement,job.id,false,range,job)
       if (result.error) throw Error(result.error)
       pending.checked = true
       replacement.readOnly = true
@@ -1137,6 +1186,7 @@
       proposal.scrollIntoView({block:'nearest'})
     } catch (err) {
       if (writing !== job) return
+      execution.failed(job.run)
       cancelWriting()
       progress((err.message || '核对标志失败')+' 原稿未改。',true)
       const notice = job.clarification ? job.clarification+'原稿未改。' : '本次未能核对标志，原稿未改。'
@@ -1255,7 +1305,7 @@
         ask:job.writer ? prompt => api('ai',{prompt,revision:job.writer.revision},null,controller.signal) : null
       })
       if (!active()) return
-      const result = actions.propose(candidate,job.id,false,selected)
+      const result = actions.propose(candidate,job.id,false,selected,job)
       if (result.error) throw Error(result.error)
       pending.checked = true
       pending.fromWriter = !job.initial || attempts > 1
@@ -1273,6 +1323,7 @@
       notifyMini(job.session,turn,taskStatus+(review ? '，建议编号 '+review.id : '，请用户点确认应用'))
     } catch (error) {
       if (writing !== job) return
+      execution.failed(job.run)
       cancelWriting()
       const issue = error.diagnostic
       taskStatus = issue ? '试编译未通过 · ' + issue.category +
@@ -1392,7 +1443,7 @@
     if (muted || !call?.ready || writing || pending || !currentRange(selected)) return stale
     if (typeof prepareEdit === 'function') prepareEdit(true)
     const service = privateRange(selected) ? null : writer
-    const job = writing = {checked:true, source:selected, session:call, speechId:call.lastAudioId, plan:plan.checking(),
+    const job = writing = {run:execution.begin(),checked:true, source:selected, session:call, speechId:call.lastAudioId, plan:plan.checking(),
       writer:service, instruction, initial, retry:!!service && $('voiceRetry').checked,
       id:handsFree ? ++serial : undefined, controller:new AbortController()}
     $('voiceWriting').dataset.check = ''
@@ -1418,7 +1469,7 @@
       clearProposal()
       message('')
       if (codex) codex.context = null
-      writing = {instruction, source:target, id:handsFree ? ++serial : undefined, controller:new AbortController()}
+      writing = {run:execution.begin(),instruction, source:target, id:handsFree ? ++serial : undefined, controller:new AbortController()}
       task.textContent = instruction
       $('voiceWriting').hidden = false
       controls()
@@ -1436,7 +1487,7 @@
       if (!valid()) return stale
       return {text:target.text, mode:target.text ? 'replace' : 'insert'}
     },
-    propose(text, id, deleting = false, selected = target) {
+    propose(text, id, deleting = false, selected = target, job) {
       if (pending?.fromCodex) return {error:'请先在编辑器中处理 Codex 的修改建议。'}
       if (!currentRange(selected)) return stale
       if (text === selected.text) return {error:'与选区相同，没有改动。'}
@@ -1448,10 +1499,18 @@
       }
       if (pending && replacement.value !== pending.suggestion)
         return {error:'用户正在手动编辑建议，请等待用户确认或放弃。'}
+      if (job && (job !== writing || job.controller.signal.aborted)) return stale
+      const run = job?.run || execution.begin()
+      if (!execution.review(run,job?.logo)) return stale
+      // Transfer the trial into the visible review. Closing its progress UI
+      // must not cancel the ticket now owned by the proposal.
+      if (job) job.run = null
       cancelWriting()
+      execution.cancel(pending?.run)
       if (codex) codex.context = null
       source.reset()
       pending = selected
+      pending.run = run
       pending.checked = false
       pending.fromCodex = false
       pending.fromWriter = false
@@ -1524,24 +1583,34 @@
       return {zoom:$('zoom').textContent}
     },
     status() {
-      return {status:busy ? '编译中' : !$('errors').hidden ? '编译出错' :
-        compiled === revision ? '编译成功' : '待编译', pages:preview.numPages || 0,
+      // A 204 reuses a prior PDF only if that PDF actually exists here.
+      const ready = !dirty && !preview.proof && preview.numPages && $('pages').dataset.documentId && !$('download').hidden
+      return {status:busy || execution.status()?.stage === 'building' ? '编译中' : !$('errors').hidden ? '编译出错' :
+        compiled !== revision ? '待编译' : ready ? '编译成功' : '编译出错', pages:preview.numPages || 0,
         ...(writer ? {writing:writing ? '改稿中' : pending ? '待用户确认' : '空闲'} : {})}
     },
     async build(page, session = call) {
-      const turn = session.turn, version = revision
-      const ticket = page ? ++navigation : navigation
+      const turn = session.turn, speech = session.lastAudioId, version = revision
+      let ticket = page ? ++navigation : navigation, jump
       const current = () => (call === session || codex === session) && session.turn === turn && inProject() &&
-        version === revision && ticket === navigation && !document.querySelector('dialog[open]')
-      await build({targetPage:page ? () => current() && page : undefined})
-      if (!current()) return {error:'操作已过期，请重新核对当前状态。'}
+        session.lastAudioId === speech && version === revision && ticket === navigation && !document.querySelector('dialog[open]')
+      const run = execution.begin('compile')
+      const receipt = await execution.compile(run,async () => {
+        await build({targetPage:page ? () => current() && page : undefined})
+        // An unchanged PDF skips Preview.show. Navigate before checking
+        // the requested canvas, including when the target is out of view.
+        if (page && current() && compiled === version && $('errors').hidden && !busy) {
+          jump = actions.page(page)
+          ticket = navigation
+        }
+      },current,page)
+      if (!current() || receipt.stage === 'stale') return {error:'操作已过期，请重新核对当前状态。'}
+      if (jump?.error) return jump
       const result = actions.status()
+      if (!receipt.pdfVerified && result.status === '编译成功') return {error:'未能核对当前版本的完整 PDF。'}
       if (session === call && !useDesktop && window.currentCompileIssues().length)
         result.issue = summary(window.currentCompileIssues()[0])
-      // Reused PDF bytes skip Preview.show entirely, but still need the jump.
-      if (page && compiled === version && $('errors').hidden && !busy)
-        return {...result, ...actions.page(page)}
-      return result
+      return page && receipt.pdfVerified ? {...result,...jump} : result
     }
   }
 
@@ -1754,16 +1823,26 @@
     const session = new Client({
       projectId:project.id,
       guarded:reading.enabled,autoContext:automatic,manualPage:omni && !reading.enabled,
+      // Never play a stale reply over a new instruction or a verified
+      // local answer. Keep tool delivery independent of speech playback.
+      allowReply:id => call === session && (!id || session.lastAudioId === id) &&
+        !reader?.localReply(session.lastAudioId) &&
+        !reader?.verifying(execution.status()),
       onMicStream:stream => { if (call === session) reader?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
+        if (useMini && !guard) {
+          session.audio?.interrupt()
+          $('voiceReply').hidden = true
+          $('voiceReply').textContent = ''
+        }
         spokenPage = speechPage(id,preview.proofPage())
         // Speech onset (including an echo or an early "确认") cannot
         // authorize or cancel a read-only trial. Stop/mute, explicit cancel,
         // source changes and invalidated previews still abort it.
         if (!guard) {
           if (reader?.localFallback) reader.begin(id)
-          else if (reader) reading.clear()
+          else if (reader) { reader.beginTurn(id); reading.clear() }
           // A new utterance already makes the old locator's result invalid.
           // Stop its reads immediately, even with the grounded reader off.
           if (locating && locating.speech < id) source.cancel()
@@ -1838,6 +1917,10 @@
           return guard.tool(name,args,meta,() => handleTool(name,args,meta,true))
         const receipt = !routed && reader?.localReceipt(name,args,meta)
         if (receipt) return receipt
+        if (!routed && !guard && reader && !plan.state && canFix() && meta?.speechId > lastCommand) {
+          const lookup = reader.readTool(name,args,meta,tools)
+          if (lookup) return lookup
+        }
         const waiting = !routed && reader?.pendingTranscript(name,args,meta,() => handleTool(name,args,meta,true))
         if (waiting) return waiting
         if ((writing?.logo || pending?.logo) && ['compile','compile_and_show'].includes(name))
@@ -1905,7 +1988,7 @@
             ? startCheck(plan.instruction || '按语音要求修改选区',text)
             : actions.propose(text, handsFree ? ++serial : undefined),
           status:useDesktop ? actions.status : () => ({...actions.status(), proposal_id:review?.id,
-            plan:plan.status(),
+            plan:plan.status(),execution:execution.status(),
             task:taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
             review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
@@ -1957,6 +2040,7 @@
         if (session !== call) return
         if (writing?.logo) cancelWriting()
         reader?.close()
+        execution.reset()
         guard = reader = null
         clearInterval(healthTimer)
         $('voiceHealth').hidden = true
@@ -2030,6 +2114,7 @@
     if (window.pdfVoiceMode() !== 'send' || !Number.isSafeInteger(page) || page < 1 ||
         page > preview.numPages || busy || revision !== compiled || preview.proof) return
     reader.interrupt()
+    reader.beginTurn(call.lastAudioId)
     $('voiceGuard').scrollIntoView({block:'nearest'})
     return reader.explain('', '看第'+page+'页', true)
   }
