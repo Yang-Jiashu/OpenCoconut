@@ -42,8 +42,13 @@ paths.project_dirs = lambda: (test/'papers', test/'old')
 paths.state_dirs = lambda: (test/'state', test/'old-state')
 from backend import server, package
 archive = test / 'paper.zip'
-with archive.open('rb') as f:
-    paper = package.import_zip(archive.name, f, archive.stat().st_size)
+record = test/'main-path'
+if record.exists():
+    paper = (test/record.read_text()).resolve(strict=True)
+else:
+    with archive.open('rb') as f:
+        paper = package.import_zip(archive.name, f, archive.stat().st_size)
+    record.write_text(str(paper.relative_to(test)))
 if not paper.is_relative_to(test / 'papers'):
     raise ValueError('Expected an isolated paper')
 server.project(paper)
@@ -83,7 +88,7 @@ threading.Thread(target=watch, daemon=True).start()
 
 
 _SCRIPT = r'''
-(async function runBenchmark({edits, pages, auto}, measure) {
+(async function runBenchmark({edits, pages, auto, pause, reopen}, measure) {
   async function post(name, body) {
     const response = await fetch('/capture/' + name, {
       method:'POST', headers:{'X-Session':sessionToken}, body
@@ -117,8 +122,9 @@ _SCRIPT = r'''
                          dpr:devicePixelRatio, mode:auto ? 'auto' : 'click'}
     for (const edit of [null, ...edits]) {
       if (document.hidden) throw Error('App hidden')
+      if (pause && rows.length === 2) await new Promise(resolve => setTimeout(resolve, pause*1000))
       const started = performance.now()
-      const row = await Promise.race([measure({edit, auto, pages}), hidden])
+      const row = await Promise.race([measure({edit, auto, pages, reopen}), hidden])
       const gap = previousEnd === undefined ? 0 : Math.round(started - previousEnd)
       previousEnd = performance.now()
       if (document.hidden || outputs.length !== rows.length+1 || !(outputs.at(-1) instanceof Blob))
@@ -161,7 +167,7 @@ def stage(folder, args):
     if page.resolve() != page:
         raise ValueError('Expected a private frontend copy')
     page.write_text(page.read_text().replace('</body>', '<script src="benchmark.js"></script></body>'))
-    config = dict(edits=args.edit, auto=not args.click, pages=args.pages)
+    config = dict(edits=args.edit, auto=not args.click, pages=args.pages, pause=args.pause_after_first)
     (folder/'benchmark.js').write_text(_SCRIPT + '(' + json.dumps(config) + ', ' + DISPLAY + ')')
     return bundle / 'Contents/MacOS/OpenCoconut'
 
@@ -192,11 +198,12 @@ def launch(folder, binary, timeout):
             time.sleep(.05)
 
 
-def verify(folder, args, result):
+def verify(folder, args, result, *, resumed_at=None):
     import pymupdf
     if 'error' in result:
         raise RuntimeError(result)
-    print(json.dumps(dict(result['environment'], copy_vendor=args.copy_vendor)), flush=True)
+    if resumed_at is None:
+        print(json.dumps(dict(result['environment'], copy_vendor=args.copy_vendor)), flush=True)
     previous = {}
     targets = {1, *(n for edit in args.edit for n in edit['targets'])}
     if len(result['rows']) != len(args.edit) + 1:
@@ -227,9 +234,13 @@ def verify(folder, args, result):
             if expected in previous[first] or expected not in current[first]:
                 raise ValueError(f'Expected a new text marker at edit {i}')
         previous = current
-        print(json.dumps(dict(edit=i, pages=args.pages, verified=True, **row)), flush=True)
-        if args.capture:
-            shutil.copyfile(pdf_path, args.capture / (f'{i:03d}-manual.pdf' if i else 'initial.pdf'))
+        number = (resumed_at or 0) + i
+        if resumed_at is not None:
+            row['reopened'] = True
+        print(json.dumps(dict(edit=number, pages=args.pages, verified=True, **row)), flush=True)
+        if args.capture and (i or resumed_at is None):
+            filename = f'{number:03d}-manual.pdf' if i else 'initial.pdf'
+            shutil.copyfile(pdf_path, args.capture / filename)
 
 
 def main():
@@ -247,7 +258,18 @@ def main():
     parser.add_argument('--click', action='store_true', help='Compile immediately instead of auto-compile.')
     parser.add_argument('--capture', type=Path, metavar='NEW_DIR')
     parser.add_argument('--timeout', type=int, default=180)
+    parser.add_argument('--pause-after-first', type=int, default=0,
+                        help='Separate test for pauses before the second switch (seconds).')
+    restart = parser.add_mutually_exclusive_group()
+    restart.add_argument('--reopen', action='store_true',
+                        help='Also relaunch the app and verify on-disk checkpoint recovery.')
+    restart.add_argument('--reopen-after', type=int, metavar='N',
+                         help='Relaunch after N edits, then immediately execute the remaining edits.')
     args = parser.parse_args()
+    if args.reopen_after is not None and not 0 <= args.reopen_after < len(args.edit):
+        parser.error('Choose a restart point between 0 and the penultimate edit.')
+    if not 0 <= args.pause_after_first <= 1800 or (args.pause_after_first and len(args.edit) < 2):
+        parser.error('Pause must be 0–1800 seconds and requires two edits.')
     if sys.platform != 'darwin' or not (args.app/'Contents/MacOS/OpenCoconut').is_file():
         parser.error('A local OpenCoconut app on macOS is required.')
     if len(args.edit) > 64:
@@ -261,12 +283,33 @@ def main():
                 or len(targets) > 2 or targets[-1] - targets[0] != len(targets)-1):
             parser.error('Supply a unique edit, a new visible marker, and one or two adjacent pages.')
         args.edit[i] = dict(file=name, old=old, next=new, targets=targets, expect=expect)
+    remaining = []
+    if args.reopen_after is not None:
+        args.edit, remaining = args.edit[:args.reopen_after], args.edit[args.reopen_after:]
+        if args.pause_after_first and len(args.edit) < 2:
+            parser.error('The pause must come before the restart.')
     if args.capture:
         args.capture.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
         binary = stage(folder, args)
-        verify(folder, args, launch(folder, binary, args.timeout))
+        verify(folder, args, launch(folder, binary, args.timeout + args.pause_after_first))
+        if args.reopen or remaining:
+            if not (folder/'stopped').exists():
+                raise RuntimeError('Previous service did not shut down')
+            expected = (folder / f'{len(args.edit)}.pdf').read_bytes()
+            count = len(args.edit)
+            for name in ('stop', 'stopped', 'done', 'result.json', *(f'{i}.pdf' for i in range(count + 1))):
+                (folder/name).unlink()
+            args.edit = remaining
+            config = dict(edits=remaining, auto=not args.click, pages=args.pages, reopen=True)
+            (folder/'benchmark.js').write_text(_SCRIPT + '(' + json.dumps(config) + ', ' + DISPLAY + ')')
+            result = launch(folder, binary, args.timeout)
+            if 'error' in result:
+                raise RuntimeError(result)
+            if (folder/'0.pdf').read_bytes() != expected:
+                raise ValueError('Restart did not recover the last complete PDF')
+            verify(folder, args, result, resumed_at=count)
 
 
 if __name__ == '__main__':

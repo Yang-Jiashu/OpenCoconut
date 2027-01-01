@@ -127,6 +127,34 @@ test('logo removal is limited to a single explicit corner and never borrows a pr
   }
 })
 
+test('a spoken brand and bare corner bind to the visible page only', () => {
+  for (const q of ['删掉左下角的麦塔标志','去掉左下角的麦 塔 logo。','帮我把左下角的 Meta 标志删掉']) {
+    assert.deepEqual(logo(q),{page:null,region:'bottom-left',brand:'meta'})
+    assert.deepEqual(heard(q,'',{page:88}),{kind:'action',name:'propose_delete',args:{query:q}})
+  }
+  assert.deepEqual(logo('请删除第一页左上角的迈塔标志'),{page:1,region:'top-left',brand:'meta'})
+  for (const q of ['删除上一页左下角的麦塔标志','删除下一页左下角的麦塔标志','删除第几页左下角的麦塔标志',
+    '删除图中左下角的麦塔标志','不要删左下角的麦塔标志','删除屏幕左上角的麦塔标志',
+    '删掉左下角的麦塔标志和标题','删掉左下角的麦塔标志，确认','删除左下角的麦塔标志，不用发图']) {
+    assert.ok(logo(q,true)?.error,q)
+    assert.notEqual(heard(q).name,'propose_delete')
+  }
+})
+
+test('a corner correction needs an explicit edit and a matching clarification, never an approval', () => {
+  const address = {page:null,region:'top-left',brand:'meta'}
+  const resolve = region => region === address.region && address
+  const phrase = '对，删掉左上角那个。'
+  assert.equal(logo(phrase,false,null,resolve),address)
+  assert.equal(logo('左上角那个',true,null,resolve),address)
+  assert.equal(logo('左上角那个',false,null,resolve),null)
+  assert.ok(logo(phrase)?.error)
+  assert.ok(logo('删掉右上角那个',false,null,resolve)?.error)
+  for (const text of ['对','确认','左上角','不要删掉左上角那个','删掉左上角那个？','删掉左上角那个，然后确认']) {
+    logo(text,false,null,()=>assert.fail(text))
+  }
+})
+
 test('only an explicit reference to the just-identified logo may request its verified address', () => {
   const mark = {page:1,region:'top-left',brand:'meta'}
   for (const text of ['删掉那个标志','删除那个 logo。','请帮我把刚才那个标志去掉','把这个图标隐藏']) {

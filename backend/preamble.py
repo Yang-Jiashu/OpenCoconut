@@ -1,4 +1,4 @@
-"""Single-use TeX passes parked before the likely next edit.
+"""TeX passes and resumable checkpoints parked before the likely next edit.
 
 Only the interactive, fixed-point path can consume it. A mismatch,
 expiry or pipe failure falls back to the normal compiler. Nothing is dumped
@@ -19,6 +19,7 @@ from pathlib import Path
 from . import build_graph, hardware, page_checkpoint, tex_compat, tex_kernel
 
 _IDLE_SECONDS = 20
+_CHECKPOINT_IDLE = 30 * 60
 _RAPID_SECONDS = 0.9
 _MAX_SOURCE = 2 * 1024 * 1024
 _MAX_PREFIX = 512 * 1024
@@ -113,12 +114,24 @@ def _other_files(mapping, key):
     return {path: value for path, value in mapping.items() if path != key}
 
 
-def _expire(worker):
+def _expire(worker, token=None):
     global _idle
     with _lock:
-        if _idle is worker:
-            _idle = None
-            worker.close()
+        if _idle is not worker or (token is not None and worker.lease is not token):
+            return
+        # Ordinary preambles remain single-use. Keep just one resumable
+        # session through thinking pauses. Never extend stale timers, carry
+        # a snapshot past midnight or hold it under critical memory pressure.
+        if (token is not None and worker.checkpoint and worker.current_time()
+                and time.monotonic() - worker.ready_at < _CHECKPOINT_IDLE
+                and worker.child.poll() is None and hardware.reserve_capacity(hardware.profile())):
+            try:
+                worker.watch()
+                return
+            except RuntimeError:
+                pass
+        _idle = None
+        worker.close()
 
 
 def clear():
@@ -226,17 +239,21 @@ class _Pass:
 
     def arm(self):
         self.ready_at = time.monotonic()
-        self.timer = threading.Timer(_IDLE_SECONDS, _expire, (self,))
+        self.watch()
+
+    def watch(self):
+        self.lease = object()
+        self.timer = threading.Timer(_IDLE_SECONDS, _expire, (self, self.lease))
         self.timer.daemon = True
         self.timer.start()
 
     def current_time(self):
         now = int(time.time() // 60)
-        # A live checkpoint expires after 20 s. A minute tick during those
-        # seconds can only be crossed for source trees without clock reads,
-        # within the same calendar day. No change to completed PDF caching.
+        # A checkpoint is eligible only after checking every source for
+        # clock reads. Keep the narrower rule for ordinary preambles.
         return self.minute == now or (
-            getattr(self, 'original', None) is not None and self.clock_free and now == self.minute + 1
+            getattr(self, 'original', None) is not None and self.clock_free
+            and (now == self.minute + 1 or (self.checkpoint and now > self.minute))
             and now // 1440 == self.minute // 1440
             and time.localtime(now*60)[:3] == time.localtime(self.minute*60)[:3])
 
@@ -462,8 +479,10 @@ def saved_chapter(main, previous, stamp):
     """
     with _lock:
         worker = _idle
-        if (not worker or not (worker.chapter_gate or worker.shared and worker.remainder is not None) or not stamp
-                or not worker.matches(main, previous, stamp, worker.overlay)):
+        # An opening checkpoint holds the root document but has never
+        # selected a chapter. It cannot supply a chapter body for a root edit.
+        if (not worker or not (worker.chapter_gate or worker.shared) or worker.remainder is None
+                or not stamp or not worker.matches(main, previous, stamp, worker.overlay)):
             return
         focus = worker.focus
     path = main.parent / focus

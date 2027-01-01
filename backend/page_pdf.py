@@ -45,7 +45,9 @@ def _dest(target, indices, count=None):
         raise ValueError('Unsupported PDF destination')
     index = indices[target[0].objgen]
     if count is None or index < count:
-        return index, list(target)[1:]
+        # pikepdf materializes a copy of every value when iterating
+        # arrays. Skip the page graph at index 0, already resolved above.
+        return index, [target[i] for i in range(1, len(target))]
 
 
 def _outlines(root):

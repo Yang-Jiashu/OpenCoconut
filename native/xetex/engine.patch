@@ -117,19 +117,30 @@
      texswitch:
          if (cur_input.loc <= cur_input.limit) {
              cur_chr = buffer[cur_input.loc];
-@@ -5657,6 +5705,47 @@
- }
- 
- 
+@@ -5654,9 +5702,86 @@
+         cur_tok = (cur_cmd * MAX_CHAR_VAL) + cur_chr;
+     else
+         cur_tok = CS_TOKEN_FLAG + cur_cs;
++}
++
++
 +/* Matching a macro argument consumes token-list entries without expanding
 + * them. Bypass the file scanner and the token encode/decode round trip.
-+ * Never advance the cursor for parameter substitution, alignment actions,
-+ * outer control sequences, noexpand or input-stack transitions. */
++ * Always defer outer commands, noexpand and alignment to the full scanner. */
 +static inline void
 +oc_argument_token(void)
 +{
-+    int32_t node = cur_input.loc;
-+    if (cur_input.state == TOKEN_LIST && node != TEX_NULL) {
++    /* The argument scanner often encounters a parameter containing the
++     * next token list. Follow that list in-place, preserving TeX's input
++     * stack and its ordinary empty-parameter / outer-call behaviour. */
++    while (cur_input.state == TOKEN_LIST) {
++        int32_t node = cur_input.loc;
++        if (node == TEX_NULL) {
++            if (cur_input.index != PARAMETER)
++                break;
++            cur_input = input_stack[--input_ptr];
++            continue;
++        }
 +        int32_t token = LLIST_info(node);
 +        if (token > CS_TOKEN_FLAG) {
 +            int32_t cs = token - CS_TOKEN_FLAG;
@@ -141,7 +152,12 @@
 +            cur_chr = eqtb[cs].b32.s1;
 +        } else if (token >= 0 && token < CS_TOKEN_FLAG) {
 +            int cmd = token / MAX_CHAR_VAL;
-+            if (cmd == OUT_PARAM || (cmd >= TAB_MARK && cmd <= CAR_RET && align_state == 0))
++            if (cmd == OUT_PARAM) {
++                cur_input.loc = LLIST_link(node);
++                begin_token_list(param_stack[cur_input.limit + token % MAX_CHAR_VAL - 1], PARAMETER);
++                continue;
++            }
++            if (cmd >= TAB_MARK && cmd <= CAR_RET && align_state == 0)
 +                goto slow;
 +            cur_cs = 0;
 +            cur_cmd = cmd;
@@ -159,13 +175,36 @@
 +    }
 +slow:
 +    get_token();
+ }
+ 
+ 
++/* Avoid building a parameter scanner frame for a literal zero-argument
++ * macro. Its definition still has to be live, so retain the normal
++ * reference counting, stack limits, protected token and tracing rules. */
++static inline bool
++oc_simple_macro(void)
++{
++    if (INTPAR(tracing_macros) > 0 || cur_cmd >= OUTER_CALL)
++        return false;
++    int32_t ref = cur_chr;
++    int32_t head = LLIST_link(ref);
++    if (LLIST_info(head) == PROTECTED_TOKEN)
++        head = LLIST_link(head);
++    if (LLIST_info(head) != END_MATCH_TOKEN)
++        return false;
++    while (cur_input.state == TOKEN_LIST && cur_input.loc == TEX_NULL && cur_input.index != V_TEMPLATE)
++        end_token_list();
++    begin_token_list(ref, MACRO);
++    cur_input.name = cur_cs;
++    cur_input.loc = LLIST_link(head);
++    return true;
 +}
 +
 +
  void
  macro_call(void)
  {
-@@ -5667,6 +5756,7 @@
+@@ -5667,6 +5792,7 @@
      int32_t t;
      int32_t u, v;
      int32_t rbrace_ptr = TEX_NULL;
@@ -173,7 +212,7 @@
      small_number n;
      int32_t unbalance;
      int32_t m = 0;
-@@ -5738,7 +5828,7 @@
+@@ -5738,7 +5864,7 @@
              }
  
          continue_:
@@ -182,7 +221,7 @@
  
              if (cur_tok == mem[r].b32.s0) { /*412:*/
                  r = LLIST_link(r);
-@@ -5844,7 +5934,7 @@
+@@ -5844,7 +5970,7 @@
                          mem[q].b32.s0 = cur_tok;
                          p = q;
  
@@ -191,7 +230,7 @@
  
                          if (cur_tok == par_token) {
                              if (long_state != LONG_CALL) { /*414:*/
-@@ -5940,10 +6030,12 @@
+@@ -5940,10 +6066,12 @@
                      avail = p;
                      p = mem[TEMP_HEAD].b32.s1;
                      pstack[n] = mem[p].b32.s1;
@@ -204,7 +243,7 @@
                  }
  
                  n++;
-@@ -5978,8 +6070,11 @@
+@@ -5978,8 +6106,11 @@
                  overflow("parameter stack size", param_size);
          }
  
@@ -217,7 +256,21 @@
  
          param_ptr += n;
      }
-@@ -16913,6 +17008,8 @@
+@@ -6442,9 +6573,10 @@
+         goto done;
+     if (cur_cmd >= CALL) {
+ 
+-        if (cur_cmd < END_TEMPLATE)
+-            macro_call();
+-        else {
++        if (cur_cmd < END_TEMPLATE) {
++            if (!oc_simple_macro())
++                macro_call();
++        } else {
+ 
+             cur_cs = FROZEN_ENDV;
+             cur_cmd = ENDV;
+@@ -16913,6 +17045,8 @@
  }
  
  
@@ -226,7 +279,7 @@
  void
  main_control(void)
  {
-@@ -16922,6 +17019,10 @@
+@@ -16922,6 +17056,10 @@
          begin_token_list(LOCAL(every_job), EVERY_JOB_TEXT);
  
  big_switch: /* big_switch */

@@ -486,7 +486,8 @@
       report((page ? 'PDF 第 '+page+' 页。' : '')+(result?.text || '没有找到足够的原文依据。'),label)
     }
     function logoRequest(text,deletion = false,typed = false) {
-      return window.VoiceIntent.logo(text,deletion,() => visual.takeLogo(typed))
+      return window.VoiceIntent.logo(text,deletion,() => visual.takeLogo(typed),
+        region => window.VoiceLogo.correction(session,region,typed))
     }
     function localRequest(text,typed = false) {
       const logo = logoRequest(text,false,typed)

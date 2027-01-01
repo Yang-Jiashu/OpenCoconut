@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,43 @@ class ColdStartTests(unittest.TestCase):
 
     def start(self):
         return cold_start.begin(self.main, self.stamp, self.rendered, self.job, self.stack)
+
+    def test_png_preparation_does_not_mutate_pending_draft(self):
+        (self.root / 'figure.png').write_bytes(b'private')
+        stamp = compiler._stamp(self.root)
+        entered = threading.Event()
+        release = threading.Event()
+        source = self.rendered.copy()
+
+        def seed(overlay):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return overlay
+
+        with ExitStack() as stack:
+            work = cold_start.start_references(self.main, stamp, source, stack, seed)
+            try:
+                self.assertTrue(entered.wait(5))
+                source[Path('image.pdf')] = b'wrapper'
+                source[Path('paper.tex')] = b'different final source'
+            finally:
+                release.set()
+        self.assertTrue(work.done())
+        self.assertEqual(work.result(), self.rendered)
+
+    def test_serial_draft_without_images_or_spare_capacity(self):
+        def start():
+            return cold_start.start_references(self.main, compiler._stamp(self.root),
+                                              self.rendered, self.stack, self.fail)
+
+        self.assertIsNone(start())
+        (self.root / 'figure.png').write_bytes(b'private')
+        with patch.dict(os.environ, OPENCOCONUT_PREAMBLE='0'):
+            self.assertIsNone(start())
+        with patch.object(cold_start, 'ThreadPoolExecutor', side_effect=RuntimeError):
+            self.assertIsNone(start())
+        self.capacity.return_value = 0
+        self.assertIsNone(start())
 
     def test_declines_under_pressure_or_on_existing_sidecars(self):
         self.capacity.return_value = 0

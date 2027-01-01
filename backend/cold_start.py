@@ -4,12 +4,32 @@ The real pass may read only the exact source prefix before \\begin{document}.
 LaTeX opens its generated references at that boundary. The caller still has
 to compare *every* auxiliary file and validate the final source tree.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import os
 from pathlib import Path
 import subprocess
 
 from . import hardware, page_checkpoint, preamble
+
+
+def start_references(main, stamp, overlay, stack, seed):
+    """Read original PNG dimensions in the private XDV pass while the
+    publishing tree prepares lossless image wrappers. No publishing source
+    or preamble is shared with this draft. The fixed-point test still checks
+    every sidecar after the final engine renders the prepared images.
+    """
+    if (not stamp or os.environ.get('OPENCOCONUT_PREAMBLE') == '0'
+            or str(main.with_suffix('.bbl')) not in stamp
+            or not any(path.endswith('.png') for path in stamp)
+            or not hardware.reserve_capacity(hardware.profile())
+            or not preamble.supplied_bbl(main, overlay)):
+        return
+    try:
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix='tex-refs'))
+        return pool.submit(seed, overlay.copy())
+    except RuntimeError:
+        return  # Thread creation unavailable. Keep serial preparation.
 
 
 def _stage(worker, rendered, work, stamp, job):

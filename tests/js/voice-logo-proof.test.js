@@ -47,7 +47,7 @@ function exercise(oldPages,newPages,opts={}) {
   })})}
   vm.runInNewContext(script,{window,pdfjsLib,document})
   const result = window.VoiceLogoProof.verify({doc:documentOf(oldPages,true),
-    blob:new Blob(['pdf']),page:opts.page || 2,box:opts.box || [0,0,.5,.5],signal:controller.signal})
+    blob:new Blob(['pdf']),page:opts.page || 2,box:opts.box || [0,0,.5,.5],locate:opts.locate,signal:controller.signal})
   if (opts.cancel) controller.abort()
   return result.then(value=>({value,paints,disposed}))
 }
@@ -80,5 +80,16 @@ test('invisible or misplaced marks and cancelled checks cannot authorize the edi
     const {value} = await exercise(before,after,opts)
     assert.ok(value.error)
     assert.ok(!value.box)
+  }
+})
+
+test('local position discovery finds a unique mark on another page and rejects multiple changes',async()=>{
+  const {value,paints} = await exercise(before,after,{locate:true,page:3})
+  assert.equal(value.page,2)
+  assert.deepEqual(paints,[2,2])
+  for (const trial of [before,[words,words,words],[words+words,words,chart(24)]]) {
+    const result = await exercise(before,trial,{locate:true,page:3})
+    assert.ok(result.value.error)
+    assert.deepEqual(result.paints,[])
   }
 })

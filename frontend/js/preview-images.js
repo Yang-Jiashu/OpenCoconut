@@ -189,6 +189,8 @@
         const value = /^(\d+) 0 obj\n\[ (\/ICCBased )?(\d+) 0 R \]\nendobj\n$/.exec(text(pdf,e.ref,next))
         if (value && +value[1] === e.id) e.array = '['+(value[2] || '')+value[3]+' 0 R]'
       }
+      if (!inspect && !obj && !e.array && next-e.ref <= 8192)
+        e.raw = text(pdf,e.ref,next).split('\nstream\n',1)[0]
       // The voice logo verifier looks up the latest page's /Contents.
       if (inspect && !obj && !e.array && next-e.ref <= 8192) {
         const page = /^(\d+) 0 obj\n(<< [^<>\r\n]+ \/Type \/Page >>)\nendobj\n$/.exec(text(pdf,e.ref,next))
@@ -304,8 +306,92 @@
     return new Uint8Array(await new Response(stream).arrayBuffer())
   }
 
-  async function reduce(rgb, mask, width, height) {
-    const scale = Math.sqrt(3_000_000 / (width*height))
+  // An imported transparent wordmark can have more pixels than a poster.
+  // Only use a smaller display raster if we can follow its sole use from
+  // image -> isolated form -> page resources -> a single early paint.
+  // Unknown forms, multiple uses, clipping, and arbitrary content all keep
+  // the normal 3 MP budget. The original PDF never goes through this step.
+  async function smallMark(entries, image, mask, aspect) {
+    const form = entries.find(e => e.obj?.dict.includes('/Im1 '+image.id+' 0 R'))
+    if (!form || entries.length > 8192) return false
+    const box = /^<<\/Type\/XObject\/Subtype\/Form\/FormType 1\/BBox\[0 0 ([\d.]+) ([\d.]+)\]\/Matrix\[1 0 0 1 0 0\]\/Resources<<\/ProcSet\[\/PDF\/ImageB\/ImageC\/ImageI\]\/XObject<<\/Im1 \d+ 0 R>>>>\/Filter\/FlateDecode\/Length \d+>>$/.exec(form.obj.dict)
+    if (!box || form.obj.bytes.length>512) return false
+    const draw = text(await small(form.obj.bytes,512))
+    if (draw !== 'q Q q /Perceptual ri q '+box[1]+' 0 0 '+box[2]+' 0 0 cm /Im1 Do Q Q') return false
+
+    const objects = new Map(), cache = {}
+    let budget = 3*MiB, groups = 32
+    // Share a single inflate per object container even when page and link
+    // IDs interleave in the cross-reference table.
+    for (const e of entries.slice().sort((a,b)=>a.ref-b.ref)) {
+      if (!e.type) continue
+      if (e.type===2 && entries[e.ref]?.obj!==cache.container && --groups<0) return false
+      const dict = e.obj?.dict || e.raw || e.array || await compressedObject(entries,e.id,cache)
+      if (!dict || (budget-=dict.length)<0) return false
+      objects.set(e.id,dict)
+    }
+    // Only this exact simple form may read the image and its alpha mask.
+    const ref = id => new RegExp('(?:^|\\D)'+id+'\\s+0\\s+R\\b')
+    const rgbRef = ref(image.id), alphaRef = ref(mask.id), formRef = ref(form.id)
+    const uses = new Map()
+    for (const [id,dict] of objects) {
+      if ((id!==form.id && rgbRef.test(dict)) || (id!==image.id && alphaRef.test(dict))) return false
+      if (!formRef.test(dict)) continue
+      const name = /\/XObject\s*<<\s*\/(Fm\d+) (\d+) 0 R\s*>>/.exec(dict)
+      if (!name || +name[2]!==form.id) return false
+      uses.set(id,name[1])
+    }
+    let page,name
+    for (const dict of objects.values()) {
+      const resource = /\/Resources (\d+) 0 R/.exec(dict)
+      if (!resource || !uses.has(+resource[1])) continue
+      if (page || !/\/Type\s*\/Page\b/.test(dict)) return false
+      page = dict
+      name = uses.get(+resource[1])
+    }
+    if (!page) return false
+    // Require a known media box with no crop or rotation in the ancestry.
+    let media
+    for (let d=page, depth=0; d; depth++) {
+      if (depth>8 || /\/(?:Rotate|CropBox|UserUnit)/.test(d)) return false
+      if (!media && d.includes('/MediaBox')) {
+        const indirect = /\/MediaBox (\d+) 0 R/.exec(d)
+        media = /\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/.exec(indirect ? objects.get(+indirect[1]) : d.split('/MediaBox')[1])
+        if (!media) return false
+      }
+      const parent = /\/Parent (\d+) 0 R/.exec(d)
+      if (!parent) break
+      d = objects.get(+parent[1])
+      if (!d) return false
+    }
+    if (!media) return false
+    const id = /\/Contents\[(\d+) 0 R\]/.exec(page)?.[1] ||
+      /^\[(\d+) 0 R\]$/.exec(entries[/\/Contents (\d+) 0 R/.exec(page)?.[1]]?.array)?.[1]
+    const stream = entries[id]?.obj
+    if (!/^<<\/Filter\/FlateDecode\/Length \d+>>$/.test(stream?.dict)) return false
+    const content = text(await small(stream.bytes,256*1024))
+    const parts = content.split(new RegExp('/'+name+'\\b'))
+    if (parts.length!==2 || !parts[1].startsWith(' Do ') || parts[0].length>8192) return false
+    const tokens = parts[0].trim().split(/\s+/), stack = []
+    let x=1, y=1
+    for (let i=0; i<tokens.length; i++) {
+      const op = tokens[i]
+      if (op==='q') stack.push([x,y])
+      else if (op==='Q') {
+        if (!stack.length) return false
+        ;[x,y] = stack.pop()
+      } else if (op==='cm') {
+        if (tokens[i-5]!=='0' || tokens[i-4]!=='0') return false
+        x *= +tokens[i-6]; y *= +tokens[i-3]
+      } else if (!/^(?:[-.\d]+|\[\]|\/pgf@ca[\d.]+|[wmlchfdJgG]|gs|rg)$/.test(op)) return false
+    }
+    // At most 1/10th of either side of the editor's 8192 px canvas limit.
+    const w = Math.abs(x*box[1])/media[1], h = Math.abs(y*box[2])/media[2]
+    return w>0 && h>0 && w<=.1 && h*aspect<=.1 && w*h<.004
+  }
+
+  async function reduce(rgb, mask, width, height, mark) {
+    const scale = mark ? 1024 / Math.max(width,height) : Math.sqrt(3_000_000 / (width*height))
     const w = Math.floor(width*scale), h = Math.floor(height*scale)
     check(w && h)
     const pixels = new Uint8Array(w*h*3)
@@ -342,17 +428,17 @@
     return {w, h, rgb:await compress(pixels), mask:alpha && await compress(alpha)}
   }
 
-  async function resized(rgb, mask, width, height) {
+  async function resized(rgb, mask, width, height, mark) {
     const hash = async obj => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', obj.bytes))).join('.')
     const [color, gray] = await Promise.all([hash(rgb), mask && hash(mask)])
-    const key = width+'x'+height+':rgb:'+color+(mask ? ':gray:'+gray : '')
+    const key = (mark?'mark:':'')+width+'x'+height+':rgb:'+color+(mask ? ':gray:'+gray : '')
     if (cache.has(key)) {
       const hit = cache.get(key)
       cache.delete(key)
       cache.set(key, hit)
       return hit
     }
-    const item = await reduce(rgb, mask, width, height)
+    const item = await reduce(rgb, mask, width, height, mark)
     item.size = item.rgb.length + (item.mask?.length || 0)
     if (item.size > 16*MiB) return item
     while (cache.size >= 16 || cacheSize + item.size > 16*MiB) {
@@ -401,7 +487,9 @@
         budget -= width*height*(mask ? 4 : 3)
         check(budget >= 0)
         if (m[3] && !await rgbProfile(entries, +m[3])) continue
-        const item = await resized(obj, mask, width, height)
+        const mark = mask && width >= height && width <= 5*height &&
+          await smallMark(entries,obj,mask,width/height).catch(()=>false)
+        const item = await resized(obj, mask, width, height, mark)
         changes.push(replacement(obj, item, item.rgb))
         if (mask) changes.push(replacement(mask, item, item.mask))
       }

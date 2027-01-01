@@ -53,7 +53,18 @@ _DIMENSIONS = _compact(br"""
 \global\advance\pgf@picmaxy by \pgf@y
 \global\advance\pgf@picminy by \pgf@y
 """)
-_END = br'}}}}}\ExplSyntaxOff\makeatother'
+# These plain grids do not reference the additional diagonal nodes.
+# Keep both pictures so their identifiers and remembered positions agree
+# with a normal run. A populated CodeBefore may still use row and column
+# coordinates for background colors. Only the empty case can skip those.
+_END = b'}' + _compact(br'''
+\cs_set_protected:Npn\__nicematrix_create_diag_nodes:{
+\pgfpicture\pgfrememberpicturepositiononpagetrue\endpgfpicture}
+\cs_set_eq:NN\oc@old@coordinates\__nicematrix_CodeBefore:w
+\cs_set_protected:Npn\__nicematrix_CodeBefore:w#1\q_stop{
+\tl_if_blank:nT{#1}{\cs_set_eq:NN\pgfcoordinate\use_none:nn}
+\oc@old@coordinates#1\q_stop}
+''') + br'}}}}\ExplSyntaxOff\makeatother'
 # Only a private draft can replace PGF scopes with a center mark.
 _PASS = _START + _DIMENSIONS + _compact(br"""
 \global\advance\pgf@picture@serial@count by 1\relax

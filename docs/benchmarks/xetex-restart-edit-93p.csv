@@ -1,0 +1,9 @@
+version,mode,run,edit,pages,verified,open_to_paint_ms,request_ms,response_to_paint_ms,incremental_page,painted,gap_ms,snapshot_run,delta_depth,appended_bytes,switch_to_paint_ms,switch_to_edit_ms,edit_to_paint_ms
+cold,auto,5,0,93,True,6322,6025,238,0,1,0,0,0,0,,,
+cold,auto,5,1,93,True,,438,142,8,8,0,1,1,55550,710,39,671
+reopened,auto,5,1,93,True,1635,955,620,0,1,0,0,1,55550,,,
+reopened,auto,5,2,93,True,,570,232,1,1,0,1,2,40876,930,26,904
+reopened,auto,5,3,93,True,,410,193,1,1+2,0,2,3,66258,687,40,647
+reopened,auto,5,4,93,True,,324,133,8,8,0,3,4,55631,633,43,590
+reopened,auto,5,5,93,True,,293,163,8,8,0,4,5,55618,549,49,500
+reopened,auto,5,6,93,True,,287,104,8,8,0,5,6,55562,490,48,442

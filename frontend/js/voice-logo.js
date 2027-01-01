@@ -8,11 +8,13 @@
   }
   const stale = '项目或 PDF 已变化，请重新编译后再指定标志。'
   const words = s => s.normalize('NFKC').toLowerCase().match(/[a-z0-9]+/g) || []
+  const corrections = new WeakMap()
+  const contains = ([l,t,r,b], [x,y,right,bottom]) => x>=l && y>=t && right<=r && bottom<=b
+  const matchesAsset = (hit,brand) => words(hit.asset.split('/').pop()).includes(brand)
   function choose(index,brand) {
     if (!index?.stamp || index.partial) throw Error('无法完整核对标志来源，未发送图片。')
     let hits = index.candidates
-    if (brand && hits.length>1) hits = hits.filter(item =>
-      words(item.asset.split('/').pop()).includes(brand))
+    if (brand && hits.length>1) hits = hits.filter(item => matchesAsset(item,brand))
     if (hits.length !== 1) throw Error(hits.length ? '找到多个标志，请说出品牌和所在页角。' :
       '没有找到唯一可编辑的标志。当前支持项目模板或正文用 includegraphics 引入的独立 Logo 文件。')
     return hits[0]
@@ -72,6 +74,58 @@
     const index = await api('voiceLogoCandidates',{id:item.owner.id},null,signal)
     return fresh(item) && !index.partial && index.stamp === item.stamp
   }
+
+  function correction(session,region,typed) {
+    const prior = corrections.get(session)
+    if (!prior || prior.region !== region || performance.now() >= prior.expires ||
+        session.lastAudioId !== prior.speechId + (typed ? 0 : 1) ||
+        preview.proofPage() !== prior.page || $('pages').dataset.documentId !== prior.edition) return
+    return {region,page:null,brand:prior.brand,correction:prior}
+  }
+
+  // A named page mark can be the sole change but in a different corner.
+  // Compare locally. Never send that other region or issue a review ticket
+  // until the user requests its actual position. Remember just the verified
+  // coordinates for one correction on this exact edition, never the image.
+  async function checkPosition(job,item,hit,original,request,page,box,where,inFigure,check,step) {
+    const {signal} = job.controller
+    const named = !inFigure && request.brand && matchesAsset(hit,request.brand)
+    const edition = $('pages').dataset.documentId
+    const key = named && edition && JSON.stringify([item.owner.id,edition,item.version,item.strict,
+      item.stamp,hit.path,hit.start,hit.original,hit.replacement,request.brand])
+    const previous = corrections.get(job.session)
+    corrections.delete(job.session)
+    if (key && previous?.key === key && previous.page === page && previous.region === request.region &&
+        (!request.correction || request.correction === previous) &&
+        performance.now() < previous.expires && contains(box,previous.box)) return previous.box
+    if (request.correction) throw Error(stale)
+    const text = original.slice(0,hit.start)+hit.replacement+original.slice(hit.end)
+    step('正在副本中隐藏标志并试编译…\n'+hit.path+' · 第 '+hit.line+' 行')
+    job.trial = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
+    let blob
+    try {
+      blob = await api('voiceLogoTrial',{file:hit.path,old:original,text,stamp:item.stamp,
+        strict:item.strict,client,trial:job.trial},null,signal)
+    } finally { job.trial = null }
+    check()
+    step('正在比对两版 PDF，核对'+where+'…')
+    const proof = await window.VoiceLogoProof.verify({doc:item.doc,blob,page,locate:!!named,
+      box:named ? [0,0,1,1] : box,signal})
+    check()
+    if (!proof?.ok) throw Error(proof?.error || '无法核对标志位置，未发送图片。')
+    if (proof.page === page && contains(box,proof.box)) return proof.box
+    const match = named && Object.entries(corners).find(([,entry])=>contains(entry[1],proof.box))
+    if (!match) throw Error('变化不在指定页角，未发送图片。')
+    const [region,[label]] = match
+    if (key) corrections.set(job.session,{key,region,edition,brand:request.brand,box:proof.box,page:proof.page,
+      speechId:job.speechId,expires:performance.now()+30000})
+    // The notification to the model contains only a page number and fixed
+    // corner labels. The asset name stays on this device.
+    const retry = key && preview.proofPage() === proof.page ? '如果是它，请说“删掉'+label+'那个”。' :
+      '请核对后重说正确的页码、页角和品牌。'
+    job.clarification = where+'没有匹配到标志。可编辑的候选在第 '+proof.page+' 页'+label+'。'+retry
+    throw Error(job.clarification)
+  }
   async function prepare(job,request,live,step) {
     const {signal} = job.controller
     const item = {doc:preview.doc,owner:project,version:revision,strict:!!project.strict}
@@ -81,10 +135,12 @@
     if (!page || page > item.doc.numPages) throw Error('请指定有效的 PDF 页码。')
     const check = () => {
       if (!live() || !fresh(item) || signal.aborted) throw Error(stale)
+      if (!request.page && preview.proofPage() !== page) throw Error('预览页已变化，请重新指定页码和页角。')
     }
     let box = quadrant, where = '第 '+page+' 页'+label
     const target = {...request,page,ask:'visual'}
-    if (window.DocumentAddress.plan(target).scope === 'figure') {
+    const inFigure = window.DocumentAddress.plan(target).scope === 'figure'
+    if (inFigure) {
       step('正在核对标志所在的插图边界…')
       const hit = await window.VoicePDF.resolve({doc:item.doc,target,
         active:() => live() && fresh(item) && !signal.aborted})
@@ -108,22 +164,11 @@
     const original = (await api('read',{file:hit.path},null,signal)).replace(/\r\n?/g,'\n')
     check()
     if (original.slice(hit.start,hit.end) !== hit.original) throw Error(stale)
-    const text = original.slice(0,hit.start)+hit.replacement+original.slice(hit.end)
-    step('正在副本中隐藏标志并试编译…\n'+hit.path+' · 第 '+hit.line+' 行')
-    job.trial = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)
-    let blob
-    try {
-      blob = await api('voiceLogoTrial',{file:hit.path,old:original,text,stamp:item.stamp,
-        strict:item.strict,client,trial:job.trial},null,signal)
-    } finally { job.trial = null }
+    const bounds = await checkPosition(job,item,hit,original,request,page,box,where,inFigure,check,step)
     check()
-    step('正在比对两版 PDF，核对'+where+'…')
-    const proof = await window.VoiceLogoProof.verify({doc:item.doc,blob,page,box,signal})
-    check()
-    if (!proof?.ok) throw Error(proof?.error || '无法核对标志位置，未发送图片。')
     // A few pixels of padding give the recognizer context, without sending
     // a whole quadrant, editor text, other pages or the desktop.
-    const region = {page,box:proof.box.map((x,i) => i<2 ? Math.max(box[i],x-.006) : Math.min(box[i],x+.006))}
+    const region = {page,box:bounds.map((x,i) => i<2 ? Math.max(box[i],x-.006) : Math.min(box[i],x+.006))}
     const url = await window.VoiceVisual.raster(item.doc,region,job.session.pageBudget()-3500,signal)
     if (!url || !await unchanged(item,signal)) throw Error(stale)
     check()
@@ -162,5 +207,5 @@
     $('voiceLogoSource').textContent = where+' · '+observation+'\n'+hit.path+' · 第 '+hit.line+' 行 · '+hit.asset+
       '\n只隐藏标志，保留原占位和素材。'
   }
-  window.VoiceLogo = {prepare,show,clear,unchanged,referenceBrand}
+  window.VoiceLogo = {prepare,show,clear,unchanged,referenceBrand,correction}
 })()

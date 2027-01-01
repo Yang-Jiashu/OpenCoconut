@@ -59,26 +59,29 @@
       }
     }
   }
-  async function compare(doc,trial,page,signal) {
+  async function compare(doc,trial,page,signal,locate) {
     const [before,after] = await Promise.all([contents(doc,signal),contents(trial,signal)])
     let target,id
     for (let i=0;i<doc.numPages;i++) {
       if (signal.aborted) throw Error()
-      const n = !i ? page : i >= page ? i+1 : i
+      // For a unique named asset, find the sole changed page locally in
+      // document order. Its position can prompt clarification, never a write.
+      const n = locate ? i+1 : !i ? page : i >= page ? i+1 : i
       const [a,b] = await Promise.all([before(n),after(n)])
       if (a.sheet.rotate!==b.sheet.rotate || a.sheet.userUnit!==b.sheet.userUnit ||
           a.sheet.view.some((v,k)=>v!==b.sheet.view[k])) return
       // Most pages are byte-identical. Avoid inflating them, particularly in
       // long papers with many paragraphs and only a few additional figures.
       if (a.compressed.length===b.compressed.length && a.compressed.every((v,k)=>v===b.compressed[k])) {
-        if (!i) return
+        if (!locate && !i) return
         continue
       }
       const [left,right] = await Promise.all([a.commands(),b.commands()])
-      if (!i) {
+      if (locate && left === right) continue
+      if (!target) {
         id = removed(left,right)
         if (id === undefined) return
-        target = [a.sheet,b.sheet]
+        target = {page:n,sheets:[a.sheet,b.sheet]}
       } else if (left !== right && renumber(left,id) !== right) return
     }
     return target
@@ -115,7 +118,7 @@
         l<w*box[0] || t<h*box[1] || r>w*box[2] || bottom>h*box[3]) return
     return [l/w,t/h,r/w,bottom/h]
   }
-  async function verify({doc,blob,page,box,signal = new AbortController().signal}) {
+  async function verify({doc,blob,page,box,locate = false,signal = new AbortController().signal}) {
     let task, stopping
     const stop = () => { if (task) stopping ||= task.destroy().catch(()=>{}) }
     try {
@@ -129,8 +132,9 @@
       signal.addEventListener('abort',stop,{once:true})
       const trial = await task.promise
       if (doc.numPages !== trial.numPages) return {error:mismatch}
-      const sheets = await compare(doc,trial,page,signal)
-      if (!sheets) return {error:mismatch}
+      const target = await compare(doc,trial,page,signal,locate)
+      if (!target) return {error:mismatch}
+      const {sheets} = target
       const {width,height} = sheets[0].getViewport({scale:1})
       const scale = Math.min(3,Math.sqrt(1600000/(width*height)),2400/Math.max(width,height))
       const view = sheets[0].getViewport({scale})
@@ -138,7 +142,7 @@
       const b = await pixels(sheets[1],view,signal)
       if (signal.aborted) throw Error()
       const changed = difference(a,b,box)
-      return changed ? {ok:true,box:changed} : {error:outside}
+      return changed ? {ok:true,page:target.page,box:changed} : {error:outside}
     } catch {
       return {error:signal.aborted ? '已取消标志核对。' : unsupported}
     } finally {

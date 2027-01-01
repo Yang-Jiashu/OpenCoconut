@@ -43,6 +43,12 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
         p.evaluate("""() => {
           window.shots = () => mockMini.events.filter(e=>e.type==='input.standalone_event' &&
             e.content.includes('看图任务 request='))
+          const original = api
+          window.logoTrials = 0
+          window.api = (op,...rest) => {
+            if (op === 'voiceLogoTrial') window.logoTrials++
+            return original(op,...rest)
+          }
         }""")
 
     tool, command = start(page,url,configure_writer=enable,quick=True)
@@ -131,9 +137,21 @@ def exercise(page, url, paper, *, brand='Acme', cls='demo.cls', pages=2):
         page.wait_for_function("$('voiceWork').classList.contains('failed')")
         assert (paper/cls).read_bytes()==original and page.is_hidden('#voiceProposal')
 
-    assert command('propose_delete',query=query)['logoStarted']
+    # A unique named asset in the wrong corner triggers a local clarification.
+    # Do not send an unexpected region or manufacture an approval ticket.
+    spoken = '麦塔' if brand == 'Meta' else brand
+    shots, trials = page.evaluate('[shots().length,logoTrials]')
+    assert command('propose_delete',query='删掉左下角的'+spoken+'标志')['logoStarted']
+    page.wait_for_function("$('voiceWork').classList.contains('failed')",timeout=60000)
+    clarification = page.inner_text('#voiceWork')
+    assert '左下角' in clarification and '左上角' in clarification, clarification
+    assert page.evaluate('shots().length') == shots and page.is_hidden('#voiceProposal')
+    assert not tool('get_status').get('proposal_id')
+    assert (paper/cls).read_bytes() == original
+    assert command('propose_delete',query='对，删掉左上角那个')['logoStarted']
     observe(request(),brand)
     ticket = proposed()
+    assert page.evaluate('logoTrials') == trials + 1
     assert page.evaluate("""mockMini.frames().filter(e=>e.input.video_frames[0]!==
         mockMini.frames()[0].input.video_frames[0]).length===shots().length""")
     assert (paper/cls).read_bytes()==original

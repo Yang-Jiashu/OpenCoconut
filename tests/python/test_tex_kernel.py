@@ -142,6 +142,17 @@ Complete.
 \check{\expandpair{\identity{ab}}{\noexpand\relax}}{\relax ab}
 \def\relay#1#2#3#4#5#6#7#8#9{#9#2#8#1#7#3#6#4#5}
 \check{\relay{12}{}{3}{4}{}{56}7{8}9}{981273564}
+\def\emptycall{}
+\def\suffix{z}
+\def\relayarg#1{\identity{#1}\emptycall\suffix}
+\def\forward#1{\relayarg{#1}}
+\check{\forward{}}{z}
+\check{\forward{\identity{\suffix}}}{zz}
+\protected\def\preserved{4}
+\check{\preserved}{\preserved}
+\ifnum\preserved=4\relax\else\errmessage{Protected macro}\fi
+{\def\suffix{x}\check{\forward{ab}}{abx}}
+\check{\forward{ab}}{abz}
 \def\discard#1{}
 \def\longlist{\discard{DATA}}
 \newcount\remaining\remaining=20

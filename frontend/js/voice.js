@@ -1054,9 +1054,13 @@
   }
   // This review stays private even for a .tex source. The transport gets
   // a single image and fixed status receipts, never the template or a diff.
-  function startLogo(request) {
+  let spokenPage
+  function startLogo(request,typed = false) {
     if (request.error) return request
     if (!useMini || !call?.options.autoContext) return {error:'请在 MiniCPM-o 通话前允许自动共享论文依据，再说出页码和方位。'}
+    if (!typed && !request.page && (!spokenPage?.page || spokenPage.id !== call.lastAudioId ||
+        spokenPage.page !== preview.proofPage() || spokenPage.edition !== $('pages').dataset.documentId))
+      return {error:'当前 PDF 页不明确或已变化，请重新指定页码和页角。'}
     if (!canFix()) return {error:'请先处理当前任务或建议。'}
     clearPage()
     unshare()
@@ -1097,8 +1101,12 @@
       if (writing !== job) return
       cancelWriting()
       progress((err.message || '核对标志失败')+' 原稿未改。',true)
-      guard?.report('本次未能核对标志，原稿未改。')
-      notifyMini(job.session,job.speechId,'本次未能核对标志，原稿未改。')
+      const notice = job.clarification ? job.clarification+'原稿未改。' : '本次未能核对标志，原稿未改。'
+      guard?.report(notice)
+      if (job.clarification && !guard && job.session === call && call.ready && !muted &&
+          !call.hearing && call.lastAudioId === job.speechId) {
+        call.sendText('请播报以下位置核对结果，等待用户另说指令。不要调用工具。'+notice)
+      } else notifyMini(job.session,job.speechId,notice)
     } finally {
       if (writing === job) cancelWriting()
     }
@@ -1255,7 +1263,7 @@
     if (speechId !== undefined && !takeSpeech({speechId})) return {handled:true}
     lastCommand = turn
     readingTurn = -1
-    if (edit.logo) return startLogo(edit.logo)
+    if (edit.logo) return startLogo(edit.logo,speechId === undefined)
     if (!edit.target) return {error:'请指定改稿位置，例如“把论文标题改成 Coastal Drift”或“润色摘要”。'}
     const result = await trackLookup(session,paperTask(edit.target,edit.instruction))
     if (session !== call || epoch !== taskEpoch || turn !== session.lastAudioId || muted) return stale
@@ -1711,6 +1719,7 @@
       onMicStream:stream => { if (call === session) reader?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
+        spokenPage = {id,page:preview.proofPage(),edition:$('pages').dataset.documentId}
         if (writing?.logo && writing.speechId !== id) cancelWriting()
         if (!guard) {
           if (reader?.localFallback) reader.begin(id)

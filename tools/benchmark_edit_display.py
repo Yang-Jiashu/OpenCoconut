@@ -22,7 +22,7 @@ from backend import compiler, package, server
 # All trigger points and frame times share one Chromium monotonic clock. Start
 # from the actual file selector event and replace in the first microtask after
 # the editor unlocks. No browser round trip or timed pause after loading a file.
-DISPLAY = r"""async ({edit, auto, pages}) => {
+DISPLAY = r"""async ({edit, auto, pages, reopen = false}) => {
   const root = $('pages'), select = $('files'), download = $('download')
   const before = root.dataset.documentId, previous = download.href, token = preview.sync
   const targets = edit ? edit.targets : [1]
@@ -62,6 +62,7 @@ DISPLAY = r"""async ({edit, auto, pages}) => {
     const t = now(), pending = original(op, ...args)
     if (op === 'build') pending.then(blob => {
       builds.push({start:t, end:now(), fresh:!!blob && !blob.info?.reused && !blob.info?.replay,
+                   restored:blob?.info?.replay === 'checkpoint' && blob?.info?.reused,
                    incremental:blob?.info?.incremental || 0})
     }, () => {})
     return pending
@@ -104,7 +105,7 @@ DISPLAY = r"""async ({edit, auto, pages}) => {
       await frame()
       if (!ready()) continue
       const end = now()
-      if (builds.length !== 1 || !builds[0].fresh || !preview.sync || token === preview.sync)
+      if (builds.length !== 1 || !(reopen && !edit ? builds[0].restored : builds[0].fresh) || !preview.sync || token === preview.sync)
         throw Error('Expected one fresh build')
       const b = builds[0], round = Math.round
       const timing = edit ? {

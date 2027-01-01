@@ -162,8 +162,12 @@ def _objects(pdf, doc, changes):
     # A content stream referenced by another page is not safe to erase.
     for page in doc.pages:
         contents = page.Contents
-        refs = [contents] if isinstance(contents, pdf.Stream) else contents
-        _check(not any(stream.objgen[0] in old for stream in refs))
+        # Avoid copying stream contents just to read their object numbers.
+        if isinstance(contents, pdf.Stream):
+            _check(contents.objgen[0] not in old)
+        else:
+            _check(isinstance(contents, pdf.Array))
+            _check(all(contents[i].objgen[0] not in old for i in range(len(contents))))
     return old, updates
 
 

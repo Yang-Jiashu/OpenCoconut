@@ -31,7 +31,7 @@ async function raster(pattern) {
 
 // A minimal set of Tectonic stream objects, including an indirect ICC colour
 // space inside an ObjStm and a FlateDecode xref with physical byte offsets.
-function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3, id='0', literalID} = {}) {
+function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3, id='0', literalID, mark} = {}) {
   const offsets = [0]
   let pdf = Buffer.from('%PDF-1.5\n%test\n')
   function add(n, dict, bytes) {
@@ -45,8 +45,21 @@ function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3,
   add(4, image+width+'/Height 4096/ColorSpace 5 0 R/SMask 3 0 R'+bits+extra, rgb)
   add(6, '/N '+channels+'/Alternate/DeviceRGB/Length SIZE/Filter/FlateDecode', deflateSync('profile'))
   add(7, '/Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length SIZE', deflateSync('5 0 [/ICCBased 6 0 R]\n'))
-  const table = Buffer.alloc(9*6)
-  offsets[8] = pdf.length
+  if (mark) {
+    function plain(id, body) {
+      offsets[id] = pdf.length
+      pdf = Buffer.concat([pdf, Buffer.from(id+' 0 obj\n'+body+'\nendobj\n')])
+    }
+    plain(1, '<< /Type /Page /MediaBox [0 0 600 800] /Resources 2 0 R /Contents[9 0 R] >>')
+    plain(2, '<</XObject<</Fm7 8 0 R>>>>')
+    add(8, '/Type/XObject/Subtype/Form/FormType 1/BBox[0 0 4000 2000]/Matrix[1 0 0 1 0 0]'+
+      '/Resources<</ProcSet[/PDF/ImageB/ImageC/ImageI]/XObject<</Im1 4 0 R>>>>/Filter/FlateDecode/Length SIZE',
+      deflateSync('q Q q /Perceptual ri q 4000 0 0 2000 0 0 cm /Im1 Do Q Q'))
+    add(9,'/Filter/FlateDecode/Length SIZE',deflateSync(mark))
+  }
+  const end = mark ? 10 : 8
+  const table = Buffer.alloc((end+1)*6)
+  offsets[end] = pdf.length
   offsets.forEach((offset, n) => {
     if (!offset) return
     table[6*n] = 1
@@ -55,8 +68,8 @@ function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3,
   table[6*5] = 2
   table.writeUIntBE(7, 6*5+1, 3)
   const encoded = literalID ? '('+literalID+')' : '<'+id.repeat(32)+'>'
-  add(8, '/Type/XRef/ID['+encoded+encoded+']/Root\n1 0 R/Info 2 0 R/Size 9/W[1 3 2]/Filter/FlateDecode/Length SIZE', deflateSync(table))
-  pdf = Buffer.concat([pdf, Buffer.from('startxref\n'+offsets[8]+'\n%%EOF\n')])
+  add(end, '/Type/XRef/ID['+encoded+encoded+']/Root\n1 0 R/Info 2 0 R/Size '+(end+1)+'/W[1 3 2]/Filter/FlateDecode/Length SIZE', deflateSync(table))
+  pdf = Buffer.concat([pdf, Buffer.from('startxref\n'+offsets[end]+'\n%%EOF\n')])
   return {pdf, offsets}
 }
 
@@ -145,6 +158,21 @@ test('reduces a large image and mask together; preserves offsets, source Blob an
   assert.ok(shown.subarray(offsets[6]).equals(revised.subarray(offsets[6])))
   const malformed = fixture(rgb,alpha,{literalID:literalID.slice(2)}).pdf
   assert.ok(Buffer.from(await prepare(new Blob([malformed]))).equals(malformed))
+  // A 40 x 20 pt paint fits within the high-density canvas at every
+  // supported zoom. A larger use of the same object needs the original
+  // display budget, even when the smaller version was already cached.
+  const mark = 'q .01 0 0 .01 40 580 cm /Fm7 Do Q '
+  for (const [paint, expected] of [[mark,1024],[mark+mark,image.width],
+    ['q 8 0 0 8 0 0 cm '+mark+'Q',image.width],
+    [mark.replace('.01 0 0 .01','.01 0 0 .4'),image.width],
+    [mark.replace('0 0 .01','1 0 .01'),image.width]]) {
+    const next = fixture(rgb,alpha,{mark:paint})
+    const shown = Buffer.from(await prepare(new Blob([next.pdf])))
+    const picture = readImage(shown, next.offsets[4])
+    assert.equal(picture.width,expected,paint)
+    assert.equal(readImage(shown,next.offsets[3]).width,expected)
+    assert.equal(shown.length,next.pdf.length)
+  }
   const badMask = Buffer.from(alpha)
   badMask[0] ^= 1
   const changed = fixture(rgb, badMask).pdf

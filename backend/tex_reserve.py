@@ -22,7 +22,7 @@ _refill_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='tex-reserve
 _preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='tex-map')
 
 
-def _parse(main, info):
+def _parse(main, info, persist=False):
     from . import compiler
     try:
         raw = page_checkpoint._unpack(info.sync)
@@ -34,6 +34,9 @@ def _parse(main, info):
         if original:
             try:
                 result.pdf = page_pdf.prepare(original)
+                if persist:
+                    from . import checkpoint_store
+                    checkpoint_store.save(main, info, entry.seed, original)
             finally:
                 original.unlink(missing_ok=True)
         return result
@@ -45,7 +48,8 @@ def schedule(worker):
     """At most one map in-flight, tied to the exact PDF generation."""
     if _preparing.acquire(False):
         try:
-            worker.parsed = _preview_pool.submit(_parse, worker.main, worker.info)
+            persist = bool(getattr(worker, 'checkpoint', None) and not getattr(worker, 'resumed', False))
+            worker.parsed = _preview_pool.submit(_parse, worker.main, worker.info, persist)
             worker.parsed.add_done_callback(lambda _: _preparing.release())
         except RuntimeError:
             _preparing.release()
@@ -389,6 +393,7 @@ def advance(consumed, info, overlay):
                 return False
             # The full PDF and its auxiliaries have been accepted. Preserve
             # only the exact private tree that produced this new generation.
+            consumed.resumed = False
             consumed.overrides = overlay
             consumed.staged_stamp = info.stamp
             consumed.prepared_pdf = consumed.layout = None

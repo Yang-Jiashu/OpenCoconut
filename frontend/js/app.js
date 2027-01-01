@@ -313,10 +313,11 @@ async function runBuild(job, resume, refresh) {
     if (file !== project.main || reused || changedPage) prepareEdit()
     const replay = blob?.info?.replay || opts.replay
     const label = changedPage ? '增量编译成功' : replay === 'trial' ? '已复用试编译 PDF' :
-      replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
+      replay === 'checkpoint' ? '已恢复本机排版' : replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
     status(label + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
     $('status').title = (changedPage ? '已从第 ' + changedPage + ' 页起用 TeX 重排受影响的页面，并保留其余页面。'
       : replay === 'trial' ? '已核对保存内容和项目依赖，沿用刚才试编译的完整 PDF 和源码定位。'
+      : replay === 'checkpoint' ? '项目文件和排版环境与本机保存的版本一致，已恢复完整 PDF 和源码定位。按住 Shift 点击编译可重新排版。'
       : replay ? '编译依赖与已编译版本一致，直接复用该版本的完整 PDF 和源码定位。'
       : blob === null ? 'PDF 未变化，已复用预览。' : '') +
       '从发送编译请求到收到完整响应，含本机传输时间，不含输入等待、保存和预览渲染。'

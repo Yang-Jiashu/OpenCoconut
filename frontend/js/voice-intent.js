@@ -164,13 +164,20 @@
   }
   // A normal visual context (e.g. a previous figure) cannot authorize an
   // edit. Only the live viewer can resolve an explicit “that logo” request.
-  function logo(raw, deletion = false, resolveMark) {
+  function logo(raw, deletion = false, resolveMark, resolveCorrection) {
     if (typeof raw !== 'string') return null
     const q = raw.normalize('NFKC').toLowerCase().replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
+    // “对，删掉左上角那个” is a new location request, not approval.
+    const correction = /^(?:对(?:的)?,?)?(?:请)?(?:帮我)?(删掉|删除|去掉|移除|隐藏)?([左右][上下])角的?那个(?:标志|logo|徽标|图标)?[。.!]?$/.exec(q.replace(/\s+/g,''))
+    if (correction && (deletion || correction[1])) {
+      const region = regions.find(([,pattern])=>pattern.test(correction[2]))[0]
+      return resolveCorrection?.(region) || {error:'请重新指定标志的页码、页角和品牌。'}
+    }
     if (!/logo|标志|徽标|商标|标识|图标/.test(q)) return null
     if (!deletion && !/删|移除|去掉|隐藏|拿掉|抹掉|去除|\b(?:remove|hide|delete)\b/.test(q)) return null
     const refused = {error:'请单独指定一页的一个标志，例如“去掉第一页左上角的 Meta logo”。'}
-    if (noImage(q) || /不|别|取消|保留|所有|每页|全文|替换|改成|文件|什么|怎么|能否|[?？吗]|(?:\.pdf|\.tex|\.cls|\.sty)\b|\b(?:don['’]?t|not|never|keep|all|every|instead|replace|how)\b/.test(q))
+    if (noImage(q) || /不|别|取消|保留|所有|每页|全文|替换|改成|文件|什么|怎么|能否|[?？吗]|(?:\.pdf|\.tex|\.cls|\.sty)\b|\b(?:don['’]?t|not|never|keep|all|every|instead|replace|how)\b/.test(q) ||
+        /[上下哪那另]一?页|最后一页|和|以及|还有|然后|确认|回退|\b(?:and|next|previous|last)\b/.test(q))
       return refused
     if (resolveMark && q.length <= 120) {
       const command = q.trim().replace(/[。.!！]+$/,'').replace(/\s+/g,'')
@@ -180,16 +187,23 @@
           /^(?:(?:刚才|刚刚)的?)?(?:这个|那个)(?:标志|logo|徽标|商标|标识|图标)$/.test(mark))
         return resolveMark() || {error:'上个标志的位置或品牌未能核实，请再指定页码和页角。'}
     }
+    // Only treat a phonetic spelling as a brand when it qualifies a mark.
+    // It remains a constraint on visual evidence, never evidence by itself.
     const text = q.replace(/首页|封面页?/g,'第一页').replace(/这一页/g,'这页')
+      .replace(/(?:麦塔|迈塔|梅塔|麦达)(?=\s*的?\s*(?:logo|标志|徽标|商标|标识|图标))/g,'meta')
     const pages = [...text.matchAll(references.page)]
-    const here = /本页|这页|当前页|\b(?:this|current) page\b/.test(text)
+    const address = figureAddress(text)
+    if (!address) return refused
+    // A bare page corner refers to the visible PDF, never a previous
+    // answer, the desktop, a figure or an unparsed page expression.
+    const implicit = !pages.length && !Object.keys(address).length &&
+      !/页|第|桌面|窗口|屏幕|电脑|应用|浏览器|图片|插图|图里|图上|图中|\b(?:pages?|desktop|window|screen|app)\b/.test(text)
+    const here = implicit || /本页|这页|当前页|\b(?:this|current) page\b/.test(text)
     const corners = regions.slice(0,4).filter(([,pattern])=>pattern.test(text))
     if (pages.length + Number(here) !== 1 || corners.length !== 1 ||
         /[一二三四五六七八九十0-9]\s*(?:和|、|到|至|[-–])\s*第?[一二三四五六七八九十0-9]/.test(text)) return refused
     const page = here ? null : reference(pages[0])
     if (!here && !page) return refused
-    const address = figureAddress(text)
-    if (!address) return refused
     const other = text.replace(references.page,' ').replace(references.figure,' ')
       .replace(references.ordinal,' ').replace(corners[0][1],' ')
     const words = (other.match(/[a-z][a-z0-9]*/g) || []).filter(word =>

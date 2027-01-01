@@ -115,18 +115,45 @@ class LogoTests(unittest.TestCase):
             self.asset.write_bytes(b'new logo')
             self.assertEqual(compiler.trial_seed(self.main, ('fonts',)), {})
 
-    @unittest.skipUnless(compiler._ENGINE.is_file(), 'Local Tectonic required')
-    def test_offline_trial_pdf_no_publication_or_source_mutation(self):
+    def sample(self):
         self.main.write_bytes(br'\documentclass{article}\usepackage{local}'
                               br'\begin{document}\badge Test\end{document}')
         (self.root/'local.sty').write_bytes(br'\RequirePackage{graphicx}'
             br'\newcommand{\badge}{\includegraphics[width=1cm]{badge-logo.png}}')
         (self.root/'badge-logo.png').write_bytes(base64.b64decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
-        trial = self.trial()
-        with patch.object(compiler, '_export') as publish:
+        return self.trial()
+
+    @unittest.skipUnless(compiler._ENGINE.is_file(), 'Local Tectonic required')
+    def test_native_retry_or_forced_pdf_keeps_its_drawing_profile(self):
+        trial = self.sample()
+
+        def invalid_overlay(main, stamp, overlay, job):
+            overlay[Path(main.name)] = br'\invalidcommand'
+
+        for force in (True, False):
+            with self.subTest(force=force), patch.object(compiler, '_cache', compiler.BuildCache()), \
+                    patch.object(compiler.pdf_speed, 'prepare', side_effect=invalid_overlay) as images:
+                build = compiler.build(self.main, force=force)
+                self.addCleanup(build.path.unlink, missing_ok=True)
+                self.assertEqual(images.call_count, int(not force))
+                _, profile = compiler.trial_inputs(self.main, build.notes)
+                self.assertFalse(profile.images or profile.tables)
+                images.reset_mock()
+                with patch.object(compiler, '_render_tables') as render:
+                    self.assertTrue(server.action(trial).startswith(b'%PDF-'))
+                    images.assert_not_called()
+                    render.assert_not_called()
+
+    @unittest.skipUnless(compiler._ENGINE.is_file(), 'Local Tectonic required')
+    def test_offline_trial_pdf_no_publication_or_source_mutation(self):
+        trial = self.sample()
+        with patch.object(compiler, '_export') as publish, \
+                patch.object(compiler, '_render_tables', wraps=compiler._render_tables) as render:
             pdf = server.action(trial)
             self.assertTrue(pdf.startswith(b'%PDF-') and pdf.rstrip().endswith(b'%%EOF'))
+            render.assert_called_once()
+            self.assertNotEqual(render.call_args.args[0].parent, self.main.parent)
             publish.assert_not_called()
         self.assertEqual(self.find()['stamp'], trial['stamp'])
         self.assertFalse((self.root / 'paper.pdf').exists())

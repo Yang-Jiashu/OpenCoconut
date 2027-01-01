@@ -195,10 +195,13 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
         stamp = compiler._stamp(source) if logo or base else {str(source / n) for n in files}
         overlay, notes = tex_compat.prepare(source / main.name, stamp)
         if logo or base:
-            # A visual trial must use the same lossless PNG wrappers as the
-            # visible PDF. Otherwise unrelated image pages can look different.
-            pdf_speed.prepare(source / main.name, stamp, overlay, job)
-            seed = compiler.trial_seed(main, notes)
+            # Match the visible PDF's PNG wrappers and PGF drawing commands.
+            # Otherwise unrelated pages can differ during logo verification.
+            seed, profile = compiler.trial_inputs(main, notes)
+            if profile.images:
+                pdf_speed.prepare(source / main.name, stamp, overlay, job)
+            if profile.tables:
+                compiler._render_tables(source / main.name, compiler._layout_stamp(stamp), overlay)
         if base and (notes != base.notes or not seed):
             base = None
         if (not logo and base and stack and

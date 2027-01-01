@@ -16,7 +16,7 @@ from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, hardware, stage_plan, tex_compat
 from . import page_checkpoint, pdf_speed, preamble, table_pass
-from . import cold_start, reference_seed, synctex, tex_kernel, tex_reserve
+from . import checkpoint_store, cold_start, reference_seed, synctex, tex_kernel, tex_reserve
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
@@ -45,6 +45,18 @@ class Build(NamedTuple):
     snapshot_run: int = 0
 
 
+class RenderProfile(NamedTuple):
+    """Staging steps used for this edition, including any native retry."""
+    images: bool = True
+    tables: bool = True
+
+    def compatible(self, other, main, overlay):
+        # Table staging only applies to a supplied bibliography. Regular
+        # manuscripts can still warm a worker after a noninteractive build.
+        return self.images == other.images and (
+            self.tables == other.tables or not preamble.supplied_bbl(main, overlay))
+
+
 class _LastBuild(NamedTuple):
     comparable: bool
     stamp: Optional[dict]
@@ -55,6 +67,7 @@ class _LastBuild(NamedTuple):
     graph: Optional[build_graph.Graph] = None
     rules: frozenset = frozenset()
     chapters: Optional[dict] = None
+    profile: RenderProfile = RenderProfile()
 
 
 class _CheckedEdit(NamedTuple):
@@ -73,14 +86,18 @@ def sync_map(main: Path, token):
                       lock=_SYNC_LOCK)
 
 
-def trial_seed(main: Path, notes):
-    """Only reuse auxiliary inputs from an exact match of the unedited project."""
+def trial_inputs(main: Path, notes):
+    """Bind the auxiliary files and drawing profile to one unedited edition."""
     with _CACHE_LOCK:
         entry = _cache.lookup(main)
-    if (entry and entry.seed and not entry.metadata.strict and entry.metadata.notes == notes
+    if (entry and not entry.metadata.strict and entry.metadata.notes == notes
             and entry.metadata.stamp and entry.metadata.stamp == _stamp(main.parent)):
-        return entry.seed
-    return {}
+        return entry.seed or {}, entry.metadata.profile
+    return {}, RenderProfile()
+
+
+def trial_seed(main: Path, notes):
+    return trial_inputs(main, notes)[0]
 
 
 def trial_base(main, files):
@@ -165,7 +182,7 @@ def _promote_trial(main, previous, stamp, minute, job):
         if stamp != _stamp(main.parent):
             raise ValueError('项目在编译期间发生变化，请重新编译。')
         info = _LastBuild(trial.comparable, stamp, minute, trial.base.notes, False, trial.index, graph,
-                          trial.rules, tex_reserve.snapshot(main, stamp))
+                          trial.rules, tex_reserve.snapshot(main, stamp), trial.base.profile)
         with _CACHE_LOCK:
             # The previous version is still useful for an immediate undo.
             # Across a minute boundary it can supply only a marked proof.
@@ -628,7 +645,8 @@ def prepare_edit(main, filename, token, job):
         if not stamp or info.stamp != stamp:
             return False
         overlay, notes = tex_compat.prepare(main, stamp)
-        if notes != info.notes or not _can_probe(main, entry.seed, overlay, stamp, stamp):
+        if (notes != info.notes or not info.profile.compatible(RenderProfile(), main, overlay)
+                or not _can_probe(main, entry.seed, overlay, stamp, stamp)):
             return False
         pdf_speed.prepare(main, stamp, overlay, job, cached_only=True)
         _render_tables(main, _layout_stamp(stamp), overlay)
@@ -645,6 +663,47 @@ def prepare_edit(main, filename, token, job):
         return False
     finally:
         _LOCK.release()
+
+
+def _restart(main, stamp, minute, job):
+    """Resume a verified, unchanged managed project. Never used by force builds."""
+    saved = checkpoint_store.load(main, stamp)
+    if not saved:
+        return
+    pdf, seed, index, rules = saved
+    try:
+        job.check()
+        chapters = tex_reserve.snapshot(main, stamp)
+        graph = build_graph.capture(main, rules, stamp)
+        overlay, notes = tex_compat.prepare(main, stamp)
+        if (not graph or not chapters or not _can_probe(main, seed, overlay, stamp, stamp)
+                or not _complete(pdf)):
+            return
+        pdf_speed.prepare(main, stamp, overlay, job)
+        _render_tables(main, _layout_stamp(stamp), overlay)
+        info = _LastBuild(True, stamp, minute, notes, False, index, graph, rules, chapters)
+        worker = tex_reserve.start(main, stamp, chapters, overlay, seed, job)
+        try:
+            if (not worker or not worker.checkpoint or not tex_reserve.bind(worker, info)
+                    or stamp != _stamp(main.parent)):
+                return
+            job.check()
+            with _CACHE_LOCK:
+                entry = _cache.store(main, pdf, seed, info)
+            worker.resumed = True
+            preamble.publish(worker, info)
+            worker = None
+            result = Build(pdf, entry.etag, notes, True, False, index.token, 'checkpoint')
+            pdf = None
+            return result
+        finally:
+            if worker:
+                worker.close()
+    except (ValueError, OSError, subprocess.SubprocessError):
+        job.check()
+    finally:
+        if pdf:
+            pdf.unlink(missing_ok=True)
 
 
 def build(main: Path, *, force=False, displayed=None, job=None, strict=False, resume=False,
@@ -692,6 +751,12 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             if prepared:
                 return prepared
         interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
+        profile = RenderProfile(not (force or strict), interactive)
+        first_build = interactive and not previous
+        if first_build and resume:
+            restored = _restart(main, stamp, minute, job)
+            if restored:
+                return restored
         changed = tex_reserve.changed(main, previous.metadata, stamp) if interactive and previous else None
         if changed:
             preamble.select(main, previous.metadata, changed)
@@ -702,13 +767,14 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
         else:
             overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
             native = overlay.copy()
-            if not force and not strict:
+            if not force and not strict and not first_build:
                 pdf_speed.prepare(main, stamp, overlay, job)
         layout = None if force or strict else _layout_stamp(stamp)
         if interactive and previous and not fast:
             _render_tables(main, layout, overlay)
         warm = previous.seed if previous and notes == previous.metadata.notes else {}
         probe = (bool(warm) and previous.metadata.comparable
+                 and previous.metadata.profile.compatible(profile, main, overlay)
                  and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
         with ExitStack() as stack, tempfile.TemporaryDirectory() as work:
             def stage(directory, seed, sync):
@@ -756,12 +822,21 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             probe = probe and (parked is not None or Path(main.with_suffix('.bbl').name) in warm)
             deadline = time.monotonic() + 600
             cold = None
-            if interactive and not previous:
-                rendered = overlay.copy()
-                _render_tables(main, layout, rendered)
-                if rendered != overlay:
-                    cold = cold_start.begin(main, layout, rendered, job, stack)
-                warm = _table_seed(main, layout, overlay, job, Path(work), deadline)
+            if first_build:
+                def seed_references(inputs):
+                    return _table_seed(main, layout, inputs, job, Path(work), deadline)
+
+                # Join the isolated draft before its temporary directory can
+                # disappear, even if conversion fails or the project changes.
+                with ExitStack() as draft:
+                    references = cold_start.start_references(main, layout, overlay, draft, seed_references)
+                    pdf_speed.prepare(main, stamp, overlay, job)
+                    rendered = overlay.copy()
+                    _render_tables(main, layout, rendered)
+                    if rendered != overlay:
+                        cold = cold_start.begin(main, layout, rendered, job, stack)
+                    warm = references.result() if references else seed_references(overlay)
+                    job.check()
                 overlay = rendered
             chapters = tex_reserve.snapshot(main, stamp) if interactive else None
             launch = None
@@ -786,6 +861,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     raise
                 # An unsupported driver or project can always retry with the original PNGs.
                 overlay = native
+                profile = RenderProfile(False, False)
                 retry = Path(work) / 'native'
                 retry.mkdir()
                 pdf, seed, comparable, index, rules = _compile(
@@ -800,7 +876,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     pass  # The optimization must never turn a valid PDF into an error.
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
-            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph, frozenset(rules or ()), chapters)
+            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph, frozenset(rules or ()),
+                              chapters, profile)
             with _CACHE_LOCK:
                 retain = bool(graph and previous and previous.metadata.graph
                               and previous.metadata.minute == minute)
@@ -816,7 +893,7 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                   and _can_probe(main, entry.seed, overlay, stamp, stamp) and tex_reserve.bind(reserve, info)):
                 reservations.pop_all()
                 preamble.publish(reserve, info)
-            elif interactive and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
+            elif interactive and profile.tables and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
                 if (candidate and parked and seed == warm and info.comparable and info.graph
                         and candidate.matches(main, previous.metadata, stamp, overlay)):
                     speculative.pop_all()
