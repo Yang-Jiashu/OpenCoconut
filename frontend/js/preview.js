@@ -13,6 +13,35 @@ function freePDFCanvas(canvas) {
   if (canvas) canvas.width = canvas.height = 0
 }
 
+// PDF.js 3.11 schedules another animation frame every time a font or
+// operator chunk arrives. The newly visible sheet already has a frame
+// scheduled for its swap. Use short continuations until the next yield.
+// Keep normal display intent, annotation rules, canvas scale and cancellation.
+// Only the pinned renderer exposes this flag. Other versions keep PDF.js
+// scheduling, as do prefetch, resizing and temporary proof paints.
+function prioritizeVisiblePaint(page, task) {
+  if (pdfjsLib.version !== '3.11.174' || !(page._intentStates instanceof Map) || task.onContinue) return
+  for (const state of page._intentStates.values()) {
+    if (!(state?.renderTasks instanceof Set)) continue
+    for (const render of state.renderTasks) {
+      if (render.task !== task || render._useRequestAnimationFrame !== true ||
+          Object.isFrozen(render) || Object.isFrozen(task)) continue
+      let start
+      render._useRequestAnimationFrame = false
+      task.onContinue = resume => {
+        const now = performance.now()
+        start ??= now
+        if (now - start < 8) resume()
+        else setTimeout(() => {
+          start = performance.now()
+          if (!render.cancelled) resume()
+        }, 0)
+      }
+      return
+    }
+  }
+}
+
 function pdfSheet(number) {
   const node = document.createElement('div')
   node.className = 'pdf-sheet'
@@ -600,6 +629,7 @@ window.Preview = class Preview {
       slot.canvas.removeAttribute('aria-hidden')
     } else {
       this.paint(slot, page, view, density)
+      if (this.canvasFirst > 0) prioritizeVisiblePaint(page, slot.paint)
       await slot.paint.promise
       if (this.active.get(node) !== slot) return
       slot.paint = null

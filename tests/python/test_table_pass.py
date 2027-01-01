@@ -113,3 +113,36 @@ class TablePassTests(unittest.TestCase):
             self.assertTrue(table_pass.prepare(self.main, compiler._stamp(self.root), overlay, render=True))
         self.main.write_bytes(overlay[Path('paper.tex')])
         self.assertEqual(typeset(), original)
+
+    @unittest.skipUnless(compiler._ENGINE.is_file(), 'Requires local Tectonic')
+    def test_rendered_color_math_and_hyperlinks_match_native(self):
+        try:
+            import pymupdf
+        except ImportError:
+            self.skipTest('Requires PyMuPDF')
+        main = MAIN.replace(br'\usepackage{nicematrix}', br"""\usepackage{xcolor}
+\usepackage{nicematrix}
+\usepackage{hyperref}""")
+        grid = GRID.replace(br'\CodeBefore\Body', br'\CodeBefore\rectanglecolor{yellow}{1-1}{2-3}\Body')
+        grid = grid.replace(br'\textbf{Metric}', br'\textcolor{blue}{\href{https://example.org}{Metric}}')
+        self.main.write_bytes(main)
+        self.tables.write_bytes((grid + br'\par' + b'\n') * 4)
+        overlay = {}
+        with patch.dict(table_pass.os.environ, OPENCOCONUT_GRID='1'):
+            self.assertTrue(table_pass.prepare(self.main, compiler._stamp(self.root), overlay, render=True))
+
+        def compile_grid(source, native=False):
+            self.main.write_bytes(source)
+            run = subprocess.run([str(compiler._ENGINE), '--untrusted', '--only-cached', self.main.name],
+                                 cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=40)
+            if native and run.returncode and b'not found' in run.stdout:
+                self.skipTest('Table packages unavailable offline')
+            self.assertEqual(run.returncode, 0, run.stdout[-500:])
+            with pymupdf.open(self.main.with_suffix('.pdf')) as doc:
+                return [(page.get_pixmap(dpi=144).digest, page.get_text('words'),
+                         [(link.get('uri'), link['from']) for link in page.get_links()]) for page in doc]
+
+        ordinary = compile_grid(main, native=True)
+        self.assertTrue(ordinary[0][2])
+        self.assertEqual(compile_grid(overlay[Path(self.main.name)]), ordinary)

@@ -134,6 +134,7 @@ atexit.register(clear)
 
 class _Pass:
     timer = child = writer = prepared_pdf = parsed = pending = None
+    checkpoint = None
     kernel = chapter_gate = shared = forward = False
     spares = chunks = ()
 
@@ -171,6 +172,14 @@ class _Pass:
             if self.remainder is not None:
                 env['OC_XETEX_FOCUS_V1'] = self.focus.as_posix()
                 self.chapter_gate = True
+        if self.checkpoint:
+            if not self.kernel or not self.shared or not self.isolated:
+                raise ValueError('Checkpoint requires an isolated native pass')
+            primary.write_bytes(self.root_source)
+            self.child = self.checkpoint.launch(args, self.cwd, env)
+            self.chapter_gate = True
+            self.tail = b''
+            return
         if not self.chapter_gate:
             primary.unlink()
             primary.symlink_to('/dev/fd/0')
@@ -252,6 +261,9 @@ class _Pass:
         if self.timer:
             self.timer.cancel()
             self.timer = None
+        if self.checkpoint:
+            self.checkpoint.close()
+            self.child = None
         if self.child:
             with suppress(OSError):
                 if self.child.poll() is None:
@@ -425,6 +437,8 @@ def _release(worker):
     global _consuming
     with _lock:
         _consuming = None
+        if _idle is worker:  # Verified snapshot returned to the next edit.
+            return
     retire(worker)
 
 
@@ -520,7 +534,10 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
             from . import tex_reserve
             holder = worker
             worker = tex_reserve.closest(holder)
-            tex_reserve.collect(holder, worker)
+            # Keep a still-running parse of this exact PDF generation
+            # alive during the fork. Never wait on it in the edit path.
+            if not worker.checkpoint or not holder.parsed or holder.parsed.done():
+                tex_reserve.collect(holder, worker)
         if not worker.matches(main, previous, stamp, overlay):
             return
         focus = worker.focus
@@ -534,6 +551,10 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
                 or (worker.clock_free and page_checkpoint._CLOCK.search(data))
                 or worker.loads != _LOADS.findall(data)):
             return
+        if worker.checkpoint:
+            if worker.remainder is None or not finish_page:
+                return
+            worker.checkpoint.prepare(worker, job.check)
         planned = None
         if finish_page and worker.isolated:
             try:
@@ -568,9 +589,15 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
             _consuming = worker
         # After a writing pause the next pass can use idle time instead of
         # competing with the PDF that the user is currently waiting for.
-        if planned and worker.shared and refill:
+        if planned and worker.shared and refill and not worker.checkpoint:
             refill(worker, data)
-        if not planned and on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
+        if worker.checkpoint:
+            code = job.restore(worker.checkpoint, timeout=worker.timeout)
+            if worker.parsed:
+                tex_reserve.collect(worker, worker)
+                if worker.layout and worker.layout[0] == planned.raw:
+                    planned = planned._replace(prepared=worker.prepared_pdf, chunks=worker.chunks)
+        elif not planned and on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
             job.check()
             # Do not delay the current input pipe while building the next
             # shadow tree. Join on every exit, including timeout/cancellation:

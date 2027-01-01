@@ -2,8 +2,8 @@
 
 An edit can be saved before the browser's file-focus hint reaches the server.
 Keep an exact, bounded baseline of editable chapter bytes and allow a small
-number of single-use processes to load the common preamble while the last
-pass is running. Nothing advances past the pipe until a build owns the pass.
+number of isolated processes to load the common preamble during the final
+pass. Compatible engines can also retain a pair of input checkpoints.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -13,7 +13,7 @@ import subprocess
 import threading
 from types import SimpleNamespace
 
-from . import build_graph, hardware, page_checkpoint, page_pdf, preamble, tex_kernel
+from . import build_graph, hardware, page_checkpoint, page_pdf, preamble, tex_kernel, tex_snapshot
 
 _LIMIT = 2 * 1024 * 1024
 _preparing = threading.BoundedSemaphore(1)
@@ -176,10 +176,19 @@ def _start(main, stamp, chapters, overlay, seed, job, count):
         entries = [m.start() for m in page_checkpoint._INPUT.finditer(source)
                    if len(gate or prefix) < m.start() < page_checkpoint._LIMIT]
         ahead = source[:entries[(len(entries)+7)//8]] if len(entries) >= 2 else None
+        checkpoint = None
+        if initial:
+            checkpoint = tex_snapshot.candidate(main, source, stamp, {**extra, **chapters, **overlay},
+                                                entries, ahead if count >= 2 else None)
+            if checkpoint:
+                count = 1
         for slot in range(count):
             forward = ahead if initial and count >= 2 and slot == count-1 else None
             opening = source[:entries[0]] if entries and slot == 1 else None
             worker = preamble._Pass(main, None, overlay, forward or opening or gate or prefix, source, root)
+            worker.checkpoint = checkpoint
+            if checkpoint:
+                worker.prefix = source[:entries[0]]
             worker.forward = bool(forward)
             worker.ahead = ahead
             worker.staged_stamp = stamp
@@ -245,6 +254,7 @@ def _select(worker, focus):
         if (not gate or not gate.startswith(worker.prefix) or not body or body.startswith(b'\xef\xbb\xbf')
                 or br'\endinput' in body or preamble._sensitive(worker.main, body)):
             return False
+        worker.use_later = bool(getattr(worker, 'ahead', None) and gate.startswith(worker.ahead))
         data, rest = body, worker.root_source[len(worker.prefix):]
     worker.disk_body = sources[focus]
     worker.original, worker.remainder = data, rest
@@ -365,7 +375,8 @@ def advance(consumed, info, overlay):
     """
     if consumed.pending and consumed.pending.done():
         finish_refill(consumed, adopt=True)
-    if not consumed.spares or consumed.remainder is None:
+    restoring = getattr(consumed, 'checkpoint', None)
+    if (not consumed.spares and not restoring) or consumed.remainder is None:
         return False
     focus = consumed.focus
     if (not info.chapters or changed(consumed.main, consumed.info, info.stamp) != focus
@@ -373,6 +384,22 @@ def advance(consumed, info, overlay):
             or consumed.overlay != preamble._other_files(overlay, focus)):
         return False
     try:
+        if restoring:
+            if not hardware.reserve_capacity(hardware.profile()) or not bind(consumed, info):
+                return False
+            # The full PDF and its auxiliaries have been accepted. Preserve
+            # only the exact private tree that produced this new generation.
+            consumed.overrides = overlay
+            consumed.staged_stamp = info.stamp
+            consumed.prepared_pdf = consumed.layout = None
+            consumed.chunks = ()
+            consumed.focus = None
+            if not select(consumed, Path(consumed.main.name)):
+                return False
+            (consumed.out.parent / 'limit.bin').unlink(missing_ok=True)
+            restoring.prefetch()
+            preamble.publish(consumed, info)
+            return True
         # A speculative pass past the first chapter might have seen
         # the old bytes already. Never carry it to a different revision.
         for standby in list(consumed.spares):
@@ -399,6 +426,25 @@ def advance(consumed, info, overlay):
         return False
 
 
+def rearm(main, info, stamp, focus, overlay, seed, job):
+    """Recreate an expired session, including when a save beats the focus hint."""
+    if (not getattr(info, 'chapters', None) or focus == Path(main.name)
+            or not tex_snapshot.supported()):
+        return False
+    worker = start(main, stamp, info.chapters, overlay, seed, job)
+    if not worker:
+        return False
+    try:
+        if worker.checkpoint and bind(worker, info) and select(worker, focus):
+            preamble.publish(worker, info)
+            worker = None
+            return True
+    finally:
+        if worker:
+            worker.close()
+    return False
+
+
 def recover(main, info, stamp, focus, overlay, warm, job):
     """Recover a missed focus hint only for an untransformed literal edit."""
     if (focus in overlay or not info.sync or not info.sync.boundaries or not info.comparable
@@ -409,6 +455,8 @@ def recover(main, info, stamp, focus, overlay, warm, job):
             updated = stream.read(_LIMIT + 1)
         old = info.chapters[focus]
         if len(updated) > _LIMIT or not page_checkpoint.trial_source(old, old, updated):
+            return
+        if rearm(main, info, stamp, focus, overlay, warm, job):
             return
         worker = start(main, stamp, info.chapters, overlay, warm, job, count=1)
         if worker:

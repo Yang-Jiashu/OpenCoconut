@@ -4,14 +4,17 @@ The caller verifies TeX state and source dependencies. Here we keep the
 original page tree, outlines and link targets. A cut can contain forward
 links whose destinations do not exist until the rest of the book is present.
 """
+from contextlib import suppress
 import io
 import os
+from pathlib import Path
 import platform
 import re
 import sys
 import tempfile
 import threading
 
+from . import pdf_delta
 from .paths import VENDOR
 
 
@@ -199,7 +202,7 @@ def merge(base, cut, dest, page, total, last=None, *, witness=True, prepared=Non
         last = page
     if not 1 <= page <= last < total or not available():
         return False
-    tmp = None
+    temp = None
     try:
         if dest.resolve() in {base.resolve(), cut.resolve()}:
             return False
@@ -216,7 +219,7 @@ def merge(base, cut, dest, page, total, last=None, *, witness=True, prepared=Non
                 nav = _navigation(full, count)
             if nav != _navigation(part, count):
                 return False
-            replaced = False
+            changes = []
             for i, candidate in enumerate(part.pages, 1):
                 target = full.pages[i - 1]
                 changed = _contents(target) != _contents(candidate)
@@ -227,34 +230,40 @@ def merge(base, cut, dest, page, total, last=None, *, witness=True, prepared=Non
                 if not _agrees(target, candidate, changed):
                     return False
                 if changed:
-                    # Import the matching glyph subsets and encodings as a unit.
-                    target.Resources = full.copy_foreign(part.make_indirect(candidate.Resources))
+                    # The non-font resources already compared equal. Keep their
+                    # original object numbers, including the large embedded
+                    # image graphs. Import glyph subsets as an inseparable unit.
+                    changes.append((target, target.Contents))
+                    resources = _pdf.Dictionary(target.Resources)
+                    if '/Font' in candidate.Resources:
+                        resources.Font = full.copy_foreign(part.make_indirect(candidate.Resources.Font))
+                    target.Resources = full.make_indirect(resources)
                     target.Contents = full.copy_foreign(part.make_indirect(candidate.Contents))
-                    replaced = True
-            if not replaced:
+            if not changes:
                 return False
-            # QPDF issues many small writes. Batch them, preserving encoded
-            # image streams instead of decoding full-resolution artwork.
-            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stream:
-                tmp = stream.name
-                if base.stat().st_size <= _MAX_BUFFER:
-                    with io.BytesIO() as data:
-                        full.save(data, stream_decode_level=_pdf.StreamDecodeLevel.none)
-                        stream.write(data.getbuffer())
-                else:
-                    full.save(stream)
+            temp = tempfile.TemporaryDirectory(dir=dest.parent)
+            tmp = Path(temp.name) / 'new.pdf'
+            if not pdf_delta.write(_pdf, base, full, changes, tmp):
+                # Periodic compaction, unsupported input or a disabled delta.
+                for key in ('/OCCount', '/OCStart'):
+                    if key in full.trailer:
+                        del full.trailer[key]
+                with tmp.open('wb') as stream:
+                    if base.stat().st_size <= _MAX_BUFFER:
+                        with io.BytesIO() as data:
+                            full.save(data, stream_decode_level=_pdf.StreamDecodeLevel.none)
+                            stream.write(data.getbuffer())
+                    else:
+                        full.save(stream)
             if full.get_warnings() or part.get_warnings():
                 return False
         os.replace(tmp, dest)
-        tmp = None
         return True
     except Exception:
         # pikepdf uses independent exception types for passwords, decoding
         # and foreign objects. Any failure here requires an ordinary run.
         return False
     finally:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        if temp:
+            with suppress(OSError):
+                temp.cleanup()

@@ -65,8 +65,8 @@ class Job:
             _active.discard(self)
 
     def _cancel(self):
-        # Called under _lock. Target our own Tectonic child, never a PID
-        # or process group. The worker finishes the wait and stops its timer.
+        # Called under _lock. Target only our own Tectonic child or its
+        # isolated snapshot session. The worker finishes the wait.
         if not self._cancelled.is_set():
             self._cancelled.set()
             if self._process is not None:
@@ -98,6 +98,25 @@ class Job:
         """Attach an already parked single-pass engine to normal cancellation."""
         self._wait(child, timeout, body)
         return child.returncode
+
+    def restore(self, snapshot, *, timeout):
+        """A resumable child stays alive between calls. Cancel its whole
+        private session if another revision supersedes a running pass.
+        """
+        try:
+            with _lock:
+                self._process = snapshot
+                self.check()
+            snapshot.resume(timeout)
+            self.snapshot_run = snapshot.runs
+        except BaseException:
+            snapshot.kill()
+            raise
+        finally:
+            with _lock:
+                self._process = None
+        self.check()
+        return 0
 
     def _wait(self, child, timeout, body=None):
         try:

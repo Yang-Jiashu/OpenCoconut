@@ -27,6 +27,8 @@ def configure(args, out, env=None, *, parked=False):
     result[_TRACE] = str(out.parent / 'boundary.bin')
     result.pop(_REQUEST, None)
     result.pop('OC_XETEX_FOCUS_V1', None)
+    result.pop('OC_XETEX_SNAPSHOT_V1', None)
+    result.pop('OC_XETEX_NEXT_V1', None)
     if parked:
         result[_REQUEST] = str(out.parent / 'limit.bin')
     return result

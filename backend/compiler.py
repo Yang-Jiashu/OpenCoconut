@@ -16,7 +16,7 @@ from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, hardware, stage_plan, tex_compat
 from . import page_checkpoint, pdf_speed, preamble, table_pass
-from . import reference_seed, synctex, tex_kernel, tex_reserve
+from . import cold_start, reference_seed, synctex, tex_kernel, tex_reserve
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
@@ -42,6 +42,7 @@ class Build(NamedTuple):
     sync: Optional[str] = None
     replay: str = ""
     incremental: int = 0
+    snapshot_run: int = 0
 
 
 class _LastBuild(NamedTuple):
@@ -631,6 +632,8 @@ def prepare_edit(main, filename, token, job):
             return False
         pdf_speed.prepare(main, stamp, overlay, job, cached_only=True)
         _render_tables(main, _layout_stamp(stamp), overlay)
+        if tex_reserve.rearm(main, info, stamp, focus, overlay, entry.seed, job):
+            return True
         from .voice_check import isolated_pass
         worker = preamble.prepare(main, info, overlay, lambda d: isolated_pass(
             main, focus, entry.seed, overlay, d, stamp, job), focus=focus)
@@ -752,14 +755,22 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             # probe such a manuscript when the earlier pass actually survived.
             probe = probe and (parked is not None or Path(main.with_suffix('.bbl').name) in warm)
             deadline = time.monotonic() + 600
+            cold = None
             if interactive and not previous:
+                rendered = overlay.copy()
+                _render_tables(main, layout, rendered)
+                if rendered != overlay:
+                    cold = cold_start.begin(main, layout, rendered, job, stack)
                 warm = _table_seed(main, layout, overlay, job, Path(work), deadline)
-                _render_tables(main, layout, overlay)
+                overlay = rendered
             chapters = tex_reserve.snapshot(main, stamp) if interactive else None
             launch = None
             if interactive and not previous and warm and chapters:
                 launch = tex_reserve.Launch(main, stamp, chapters, overlay, warm, job)
                 stack.callback(launch.close)
+            if cold and warm:
+                parked = cold_start.finish(cold, warm, job)
+                probe = bool(parked)
             changed_page = 0
             try:
                 if isinstance(parked, page_checkpoint.Result):
@@ -815,7 +826,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                         speculative.close()
                     preamble.start(main, info, overlay, lambda d: stage(d, entry.seed, index), edit_line)
             return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None,
-                         incremental=changed_page)
+                         incremental=changed_page,
+                         snapshot_run=getattr(job, 'snapshot_run', 0) if changed_page else 0)
 
 
 # A prefix proof never supplies the download, auxiliary files or a cache entry.

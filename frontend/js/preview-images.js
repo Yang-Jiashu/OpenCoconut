@@ -142,16 +142,81 @@
     return {table,stride:width+3}
   }
 
+  function trailer(pdf) {
+    const tail = /startxref\n(\d+)\n%%EOF\n$/.exec(text(pdf, -48))
+    if (tail) return {offset:+tail[1], end:pdf.length-tail[0].length}
+  }
+
+  // Only follow our own bounded, uncompressed xref chain. Read offsets
+  // backwards, then apply newer entries in order. The initial PDF still
+  // owns the large raster streams, including the original transparency mask.
+  function delta(pdf, offset, end) {
+    const marker = '%OpenCoconut-delta-v1\n'
+    const header = /^(\d+) 0 obj\n<< \/Type \/XRef \/Length (\d+) \/W \[1 4 2\] \/Index \[([\d ]+)\] \/Info \d+ 0 R \/Root \d+ 0 R \/Size (\d+) \/ID \[<[\da-f]{32}><[\da-f]{32}>\] \/Prev (\d+) \/OCStart (\d+) \/OCCount (\d+) >>\nstream\n/.exec(text(pdf,offset,Math.min(end,offset+8192)))
+    if (!header) return
+    const size = +header[4], prev = +header[5], start = +header[6], count = +header[7]
+    const data = offset + header[0].length
+    check(count >= 1 && count <= 12 && 9 <= prev && prev < start && start < offset &&
+          text(pdf,start,start+marker.length) === marker && +header[1] === size-1 && size <= 50000 &&
+          data + Number(header[2]) + 18 === end && text(pdf,end-18,end) === '\nendstream\nendobj\n')
+    const spans = header[3].split(' ').map(Number)
+    check(spans.length % 2 === 0 && spans.length <= 128)
+    const entries = []
+    let at = data
+    for (let i=0; i<spans.length; i+=2) {
+      const id = spans[i], n = spans[i+1]
+      check(id > (entries.at(-1)?.id || 0) && n > 0 && id+n <= size)
+      for (let j=0; j<n; j++,at+=7) {
+        check(at+7 <= end-18 && pdf[at] === 1 && !pdf[at+5] && !pdf[at+6])
+        const ref = new DataView(pdf.buffer,pdf.byteOffset+at+1,4).getUint32(0)
+        check(ref >= start+marker.length && ref <= offset && text(pdf,ref,ref+20).startsWith((id+j)+' 0 obj\n'))
+        entries.push({id:id+j, type:1, ref, slot:0})
+      }
+    }
+    check(at === end-18 && entries.at(-1)?.id === size-1 && entries.at(-1).ref === offset)
+    return {start, prev, count, size, entries, end}
+  }
+
+  function directObjects(pdf, direct, end, inspect) {
+    direct.sort((a, b) => a.ref - b.ref)
+    for (let i=0; i<direct.length; i++) {
+      const e = direct[i]
+      const next = direct[i+1]?.ref ?? end
+      check(e.ref >= 9 && e.ref < next && !e.slot)
+      const obj = object(pdf, e.ref, next)
+      if (obj?.id === e.id) e.obj = obj
+      else if (!obj && next-e.ref <= 100) {
+        const value = /^(\d+) 0 obj\n\[ (\/ICCBased )?(\d+) 0 R \]\nendobj\n$/.exec(text(pdf,e.ref,next))
+        if (value && +value[1] === e.id) e.array = '['+(value[2] || '')+value[3]+' 0 R]'
+      }
+      // The voice logo verifier looks up the latest page's /Contents.
+      if (inspect && !obj && !e.array && next-e.ref <= 8192) {
+        const page = /^(\d+) 0 obj\n(<< [^<>\r\n]+ \/Type \/Page >>)\nendobj\n$/.exec(text(pdf,e.ref,next))
+        if (page && +page[1] === e.id) e.page = page[2]
+      }
+    }
+  }
+
   async function index(pdf, inspect = false) {
     check(text(pdf, 0, 9) === '%PDF-1.5\n')
-    const tail = /startxref\n(\d+)\n%%EOF\n$/.exec(text(pdf, -48))
+    let tail = trailer(pdf)
     if (!tail) return
-    const end = pdf.length - tail[0].length
-    const xref = object(pdf, +tail[1], end)
+    const full = pdf, updates = []
+    for (;;) {
+      const update = delta(pdf,tail.offset,tail.end)
+      if (!update) break
+      check(!updates.length || update.count === updates.at(-1).count - 1)
+      updates.push(update)
+      pdf = pdf.subarray(0,update.start)
+      tail = trailer(pdf)
+      check(tail && tail.offset === update.prev)
+    }
+    check(!updates.length || updates.at(-1).count === 1)
+    const xref = object(pdf, tail.offset, tail.end)
     // xdvipdfmx can encode its 16-byte IDs as literal strings instead of
-    // hex. Accept those for read-only comparisons, not for image rewrites.
+    // hex. Accept exactly two complete 16-byte IDs for either encoding.
     const header = /^<<\/Type\/XRef\/ID\[(?:<[\da-f]{32}>){2}\]/.exec(xref?.dict) ||
-      inspect && /^<<\/Type\/XRef\/ID\[(?:\((?:\\[0-7]{3}|\\[\\()nrtbf]|[^()\\]){16}\)){2}\]/.exec(xref?.dict)
+      /^<<\/Type\/XRef\/ID\[(?:\((?:\\[0-7]{3}|\\[\\()nrtbf]|[^()\\]){16}\)){2}\]/.exec(xref?.dict)
     let table, stride
     if (header) {
       const layout = /^\/Root \d+ 0 R\/Info \d+ 0 R\/Size (\d+)\/W\[1 ([1-4]) 2\]\/Filter\/FlateDecode\/Length \d+>>$/.exec(xref.dict.slice(header[0].length))
@@ -173,18 +238,13 @@
       entries.push(entry)
       if (entry.type === 1) direct.push(entry)
     }
-    direct.sort((a, b) => a.ref - b.ref)
-    check(direct.at(-1)?.ref === +tail[1])
-    for (let i = 0; i < direct.length; i++) {
-      const e = direct[i]
-      const next = direct[i+1]?.ref ?? end
-      check(e.ref >= 9 && e.ref < next && !e.slot)
-      const obj = object(pdf, e.ref, next)
-      if (obj?.id === e.id && !e.slot) e.obj = obj
-      else if (!obj && next-e.ref <= 100) {
-        const value = /^(\d+) 0 obj\n\[ (\/ICCBased )?(\d+) 0 R \]\nendobj\n$/.exec(text(pdf,e.ref,next))
-        if (value && +value[1] === e.id) e.array = '['+(value[2] || '')+value[3]+' 0 R]'
-      }
+    directObjects(pdf, direct, tail.end, inspect)
+    check(direct.at(-1)?.ref === tail.offset)
+    for (const revision of updates.reverse()) {
+      check(revision.size > entries.length)
+      directObjects(full, revision.entries, revision.end, inspect)
+      for (const entry of revision.entries) entries[entry.id] = entry
+      check(!entries.includes(undefined))
     }
     return entries
   }
@@ -192,6 +252,7 @@
   async function compressedObject(entries, id, cache = {}) {
     const e = entries[id]
     if (e?.array) return e.array
+    if (e?.page) return e.page
     if (e?.type !== 2) return false
     const container = entries[e.ref]?.obj
     const desc = /^<<\/Type\/ObjStm\/N (\d+)\/First (\d+)\/Filter\/FlateDecode\/Length \d+>>$/.exec(container?.dict)
@@ -283,7 +344,8 @@
 
   async function resized(rgb, mask, width, height) {
     const hash = async obj => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', obj.bytes))).join('.')
-    const key = width+'x'+height+':rgb:'+await hash(rgb)+(mask ? ':gray:'+await hash(mask) : '')
+    const [color, gray] = await Promise.all([hash(rgb), mask && hash(mask)])
+    const key = width+'x'+height+':rgb:'+color+(mask ? ':gray:'+gray : '')
     if (cache.has(key)) {
       const hit = cache.get(key)
       cache.delete(key)

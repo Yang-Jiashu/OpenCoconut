@@ -31,7 +31,7 @@ async function raster(pattern) {
 
 // A minimal set of Tectonic stream objects, including an indirect ICC colour
 // space inside an ObjStm and a FlateDecode xref with physical byte offsets.
-function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3, id='0'} = {}) {
+function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3, id='0', literalID} = {}) {
   const offsets = [0]
   let pdf = Buffer.from('%PDF-1.5\n%test\n')
   function add(n, dict, bytes) {
@@ -54,9 +54,36 @@ function fixture(rgb, alpha, {width=8192, maskWidth=width, extra='', channels=3,
   })
   table[6*5] = 2
   table.writeUIntBE(7, 6*5+1, 3)
-  add(8, '/Type/XRef/ID[<'+id.repeat(32)+'><'+id.repeat(32)+'>]/Root\n1 0 R/Info 2 0 R/Size 9/W[1 3 2]/Filter/FlateDecode/Length SIZE', deflateSync(table))
+  const encoded = literalID ? '('+literalID+')' : '<'+id.repeat(32)+'>'
+  add(8, '/Type/XRef/ID['+encoded+encoded+']/Root\n1 0 R/Info 2 0 R/Size 9/W[1 3 2]/Filter/FlateDecode/Length SIZE', deflateSync(table))
   pdf = Buffer.concat([pdf, Buffer.from('startxref\n'+offsets[8]+'\n%%EOF\n')])
   return {pdf, offsets}
+}
+
+// Like backend/pdf_delta.py, revise one existing page and append a new
+// /Contents array, stream and sparse xref containing its own offset.
+function appendRevision(base, first, count) {
+  const prev = /startxref\n(\d+)\n%%EOF\n$/.exec(base.subarray(-48).toString('latin1'))[1]
+  const chunks = [base,Buffer.from('%OpenCoconut-delta-v1\n')]
+  const xref = Buffer.alloc(28)
+  function add(i, n, body) {
+    const pos = chunks.reduce((sum,x)=>sum+x.length,0)
+    xref[i*7] = 1
+    xref.writeUInt32BE(pos,i*7+1)
+    chunks.push(Buffer.from(n+' 0 obj\n'),...body, Buffer.from('\nendobj\n'))
+    return pos
+  }
+  add(0, 1, [Buffer.from('<< /Contents '+first+' 0 R /Parent 2 0 R /Type /Page >>')])
+  add(1, first, [Buffer.from('[ '+(first+1)+' 0 R ]')])
+  const bytes = deflateSync('revision '+count)
+  add(2, first+1, [Buffer.from('<< /Filter /FlateDecode /Length '+bytes.length+' >>\nstream\n'),
+    bytes, Buffer.from('\nendstream')])
+  const id = '<'+'b'.repeat(32)+'>'
+  const offset = add(3, first+2, [Buffer.from('<< /Type /XRef /Length 28 /W [1 4 2] /Index [1 1 '+
+    first+' 3] /Info 2 0 R /Root 1 0 R /Size '+(first+3)+' /ID ['+id+id+'] /Prev '+prev+
+    ' /OCStart '+base.length+' /OCCount '+count+' >>\nstream\n'),xref,Buffer.from('\nendstream')])
+  chunks.push(Buffer.from('startxref\n'+offset+'\n%%EOF\n'))
+  return Buffer.concat(chunks)
 }
 
 function readImage(pdf, start) {
@@ -101,10 +128,50 @@ test('reduces a large image and mask together; preserves offsets, source Blob an
   assert.equal(ctx.inflates, 6)
   assert.ok(second.subarray(0, offsets[6]).equals(data.subarray(0, offsets[6])))
   assert.ok(second.subarray(offsets[6]).equals(other.subarray(offsets[6])))
+  const updated = appendRevision(appendRevision(pdf,9,1),12,2)
+  const fresh = Buffer.from(await prepare(new Blob([updated])))
+  assert.ok(fresh.subarray(0,pdf.length).equals(data))
+  assert.ok(fresh.subarray(pdf.length).equals(updated.subarray(pdf.length)))
+  const broken = Buffer.from(updated)
+  broken[pdf.length] = 32
+  assert.ok(Buffer.from(await prepare(new Blob([broken]))).equals(broken))
+  // XeTeX may alternate between hex and octal-escaped IDs on every build.
+  // Either representation must find the cached pixels in a sparse update.
+  const literalID = 'ab\\231\\315'.repeat(4)
+  const literal = fixture(rgb,alpha,{literalID}).pdf
+  const revised = appendRevision(literal,9,1)
+  const shown = Buffer.from(await prepare(new Blob([revised])))
+  assert.ok(shown.subarray(0,offsets[6]).equals(data.subarray(0,offsets[6])))
+  assert.ok(shown.subarray(offsets[6]).equals(revised.subarray(offsets[6])))
+  const malformed = fixture(rgb,alpha,{literalID:literalID.slice(2)}).pdf
+  assert.ok(Buffer.from(await prepare(new Blob([malformed]))).equals(malformed))
   const badMask = Buffer.from(alpha)
   badMask[0] ^= 1
   const changed = fixture(rgb, badMask).pdf
   assert.ok(Buffer.from(await prepare(new Blob([changed]))).equals(changed))
+})
+
+test('incremental PDF uses newest page streams and rejects incomplete revision chains', async () => {
+  const window = {}
+  vm.runInNewContext(script, {window,TextDecoder,ReadableStream,DecompressionStream})
+  const {index,compressedObject} = window.PreviewStreams
+  const bytes = deflateSync('test')
+  const base = fixture(bytes,bytes).pdf
+  const first = appendRevision(base,9,1)
+  const pdf = appendRevision(first,12,2)
+  const entries = await index(pdf)
+  assert.equal(entries.length,15)
+  assert.match(await compressedObject(entries,1),/\/Contents 12 0 R/)
+  assert.equal(await compressedObject(entries,12),'[13 0 R]')
+  assert.equal(inflateSync(entries[13].obj.bytes).toString(),'revision 2')
+  assert.equal(inflateSync(entries[4].obj.bytes).toString(),'test')
+  for (const [key,delta] of [['/OCCount ',9],['/Prev ',6],['%OpenCoconut-',1],['12 0 obj',1],['/Index [1 1 ',10]]) {
+    const invalid = Buffer.from(pdf)
+    const pos = invalid.lastIndexOf(key)
+    assert.ok(pos >= first.length)
+    invalid[pos+delta] ^= 1
+    await assert.rejects(index(invalid), /Unsupported preview stream/)
+  }
 })
 
 test('leaves unsupported streams and corrupt files untouched', async () => {

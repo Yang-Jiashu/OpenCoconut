@@ -123,7 +123,7 @@ _SCRIPT = r'''
       previousEnd = performance.now()
       if (document.hidden || outputs.length !== rows.length+1 || !(outputs.at(-1) instanceof Blob))
         throw Error('Unexpected app visibility or PDF count')
-      rows.push({...row, gap_ms:gap})
+      rows.push({...row, gap_ms:gap, snapshot_run:outputs.at(-1).info?.snapshotRun || 0})
       if (!edit && !auto && $('auto').checked) $('auto').click()
     }
     for (const [i, blob] of outputs.entries()) await post(i + '.pdf', blob)
@@ -131,7 +131,7 @@ _SCRIPT = r'''
   } catch (error) {
     // Distinguish an occluded window from a failed compiler or paint.
     const state = {hidden:document.hidden, pages:preview.numPages, proof:!!preview.proof,
-                   outputs:outputs.length, busy, dirty, compiled, revision,
+                   outputs:outputs.length, busy:!!busy, dirty, compiled, revision,
                    canvas:[...$('pages').querySelectorAll('canvas')].map(c => c.dataset.state)}
     await post('result.json', JSON.stringify({error:String(error), rows, state}))
   }
@@ -209,6 +209,17 @@ def verify(folder, args, result):
             if len(pdf) != args.pages:
                 raise ValueError('Unexpected page count')
             current = {n: normalized(pdf[n-1].get_text()) for n in targets}
+            kind, count = pdf.xref_get_key(-1, 'OCCount')
+            row['delta_depth'] = row['appended_bytes'] = 0
+            if kind == 'int':
+                depth = int(count)
+                offset = int(pdf.xref_get_key(-1, 'OCStart')[1])
+                with pdf_path.open('rb') as f:
+                    f.seek(offset)
+                    if not 0 < depth <= 12 or f.readline(64) != b'%OpenCoconut-delta-v1\n':
+                        raise ValueError('Invalid incremental PDF marker')
+                row['delta_depth'] = depth
+                row['appended_bytes'] = pdf_path.stat().st_size - offset
         if any(not current[n] or previous.get(n) == current[n] for n in row['painted']):
             raise ValueError(f'Missing or unchanged text at edit {i}')
         if i:

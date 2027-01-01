@@ -694,3 +694,33 @@ test('a slow adjacent page cannot starve selection or revive stale layers after 
   assert.equal(root.children[0].children[0].dataset.state,'fallback')
   assert.equal(root.children[0].children.length,1)
 })
+
+test('a fresh visible PDF task can continue between frames, yields, and honors cancellation', () => {
+  let now = 0, calls = 0
+  const timers = []
+  const ctx = {window:{}, pdfjsLib:{version:'3.11.174'}, Map, Set,
+    performance:{now:()=>now}, setTimeout:fn=>timers.push(fn)}
+  vm.runInNewContext(script, ctx)
+  const task = {}, render = {task, _useRequestAnimationFrame:true}
+  const neighbor = {task:{}, _useRequestAnimationFrame:true}
+  const page = {_intentStates:new Map([['view', {renderTasks:new Set([neighbor, render])}]])}
+  ctx.prioritizeVisiblePaint(page, task)
+  assert.equal(render._useRequestAnimationFrame, false)
+  assert.equal(neighbor._useRequestAnimationFrame, true)
+  task.onContinue(()=>calls++)
+  assert.equal(calls,1)
+  now = 9
+  task.onContinue(()=>calls++)
+  assert.equal(calls,1)
+  timers.shift()()
+  assert.equal(calls,2)
+  now = 20
+  task.onContinue(()=>calls++)
+  render.cancelled = true
+  timers.shift()()
+  assert.equal(calls,2)
+  ctx.pdfjsLib.version = 'other'
+  ctx.prioritizeVisiblePaint(page, neighbor.task)
+  assert.equal(neighbor._useRequestAnimationFrame, true)
+  assert.equal(neighbor.task.onContinue,undefined)
+})

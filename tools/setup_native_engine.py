@@ -62,7 +62,8 @@ def prepare(work, archives):
     for name in ('engine.patch', 'dvipdfmx.patch'):
         with (NATIVE / name).open('rb') as patch:
             subprocess.run(['patch', '-p1', '-f', '-F', '0'], cwd=source, stdin=patch, check=True)
-    shutil.copyfile(NATIVE / 'oc_boundary.h', source / 'crates/engine_xetex/xetex/oc_boundary.h')
+    for name in ('oc_boundary.h', 'oc_snapshot.h'):
+        shutil.copyfile(NATIVE / name, source / 'crates/engine_xetex/xetex' / name)
     return source
 
 

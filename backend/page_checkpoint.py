@@ -44,6 +44,7 @@ class Plan(NamedTuple):
     through: int = 0  # Last affected anchor. Nonzero only for a native cut.
     prepared: object = None
     chunks: tuple = ()
+    offsets: tuple = ()
 
 
 class Result(NamedTuple):
@@ -332,7 +333,7 @@ def plan(worker, data):
         if last-first+1 != len(hits) or last >= len(pages):
             return
         tex_kernel.request(worker.out, first, last, index.boundaries)
-        return Plan(first, len(pages), raw, body, last, worker.prepared_pdf, worker.chunks)
+        return Plan(first, len(pages), raw, body, last, worker.prepared_pdf, worker.chunks, tuple(pages))
     found = {_locate(index, raw, pages, worker.focus, line) for line in lines}
     if len(found) != 1:
         return
@@ -345,7 +346,7 @@ def plan(worker, data):
 def _merge_map(base, cut, plan, last=None):
     """Replace a contiguous span of source records, retaining later inputs."""
     raw, partial = plan.raw, _unpack(cut)
-    old, new = _pages(raw), _pages(partial)
+    old, new = plan.offsets or _pages(raw), _pages(partial)
     last = last or plan.page
     if not (1 <= plan.page <= last < len(old) == plan.total
             and len(new) == last + (not plan.through)):

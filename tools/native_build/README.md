@@ -6,6 +6,12 @@ XeTeX can pause before opening the chapter under edit. At each page break it rec
 
 Within each TeX pass, a small table caches control sequence names and indices. Hits compare the full Unicode name and still resolve the current definition. Sequential source reads use partial blocks of up to 8 KiB so that a pipe can pause at a chapter boundary. The token scanner skips exhausted macro argument lists before dispatching to the general scanner. When matching macro arguments, XeTeX reads ordinary tokens directly from token lists. It keeps parameter substitution, outer commands, alignment transitions and file input on the original scanner. Successfully matched arguments record their final list node so XeTeX can recycle each list without walking the whole argument again. Incomplete arguments stay on the original error path.
 
+## Restoring a pass
+
+Rebuild after updating the [checkpoint hook](../../native/xetex/oc_snapshot.h). An older binary retains the single-use input gate. The optional snapshot protocol runs in a single-threaded, offline XeTeX process with a private project tree and a private process group. An idle parent waits on a pipe. Its child resumes at the input hook, and the parent restores shared file offsets before accepting the next edit. A second checkpoint can be discarded when an earlier chapter changes. No process image is loaded from disk.
+
+The editor checks the input revision, page boundary, SyncTeX map, auxiliary prefix and PDF navigation before it can reuse the suffix. For unsupported edits the ordinary engine takes over. Run `python3 -m unittest tests.python.test_tex_snapshot` after installation with cached article-class packages. Use `OPENCOCONUT_SNAPSHOT=0` to retain page cuts without process snapshots. The independent PDF writer can be disabled with `OPENCOCONUT_PDF_DELTA=0`.
+
 ## Local build
 
 Install a current stable Rust toolchain with Cargo, Python 3.9+, a C/C++ compiler and `patch`. Install the development libraries used by [Tectonic's build](https://github.com/tectonic-typesetting/tectonic/blob/tectonic%400.17.0/.github/actions/pkgconfig-deps/action.yml).

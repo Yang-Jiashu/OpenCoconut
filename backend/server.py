@@ -261,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('ETag', build.etag)
             self.send_header('X-Compile', json.dumps(dict(notes=build.notes, reused=build.reused,
                                                           refresh=build.refresh, sync=build.sync, replay=build.replay,
-                                                          incremental=build.incremental)))
+                                                          incremental=build.incremental,
+                                                          snapshotRun=build.snapshot_run)))
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
         self.end_headers()

@@ -67,11 +67,28 @@ _PASS = _START + _DIMENSIONS + _compact(br"""
 \box_use_drop:N\l__nicematrix_cell_box
 """) + _END
 
-# Keep PGF's actual picture, resources and transformation matrix in output.
-# Computing the bounding box directly only skips unused named cell anchors.
-_RENDER = (_START + br'\pgfpicture\pgfsetbaseline\c_zero_dim\pgfrememberpicturepositiononpagetrue'
-           + _DIMENSIONS + br'\pgftransformxshift{\pgf@picminx}'
-           + br'\pgfqboxsynced{\l__nicematrix_cell_box}\endpgfpicture' + _END)
+# The guarded versions above use one rectangle with an identity transform
+# and a horizontal translation per cell. Build that PGF scope directly.
+# Skip per-cell layers, general transform parsing, trim and baseline evaluation.
+# Keep the actual color, line width, driver transforms and position marks.
+# nullfont matters even with no glyphs: PGF driver glue shifts the marks.
+_RENDER = _START + br'\begingroup\pgfpicturetrue' + _DIMENSIONS + _compact(br"""
+\global\advance\pgf@picture@serial@count by 1\relax
+\edef\pgfpictureid{pgfid\the\pgf@picture@serial@count}
+\setbox\pgfpic=\hbox to 0pt{
+\pgfsys@beginpicture\pgfsys@beginscope
+\pgfsetcolor{.}\pgfsetlinewidth{0.4pt}\pgftransformreset
+\nullfont\spaceskip0pt\xspaceskip0pt
+\pgf@pt@x=\pgf@picminx
+\pgfqboxsynced{\l__nicematrix_cell_box}
+\hbox to 0pt{\pgfsys@markposition{\pgfpictureid}}
+\pgfsys@discardpath\pgfsys@endscope\pgfsys@endpicture\hss}
+\def\pgf@shift@baseline{0pt}
+\def\pgf@trimleft@final{0pt}
+\def\pgf@trimright@final{0pt}
+\pgfsys@typesetpicturebox\pgfpic
+\endgroup
+""") + _END
 
 
 def _grid_size(data):

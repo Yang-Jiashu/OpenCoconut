@@ -13,6 +13,9 @@ extern int oc_maps_ready;
 int oc_maps_ready;
 static const char *oc_focus;
 void oc_before_input(const char *name);
+static const char *oc_trace, *oc_request;
+
+#include "oc_snapshot.h"
 
 /* For a nested include, let XeTeX finish all earlier chapters while the
  * user types. Wait before opening the real, seekable isolated chapter.
@@ -21,11 +24,16 @@ void oc_before_input(const char *name)
 {
     if (!oc_focus)
         return;
+    oc_maybe_rewind();
     while (name[0] == '.' && name[1] == '/')
         name += 2;
     size_t n = strlen(name);
     if (!strcmp(name, oc_focus) ||
         (strlen(oc_focus) == n + 4 && !strncmp(name, oc_focus, n) && !strcmp(oc_focus + n, ".tex"))) {
+        if (oc_reply >= 0) {
+            oc_checkpoint();
+            return;
+        }
         if (getchar() != 'G')
             _tt_abort("Cancelled chapter input");
         oc_focus = NULL;
@@ -34,7 +42,6 @@ void oc_before_input(const char *name)
 
 extern bool oc_boundary_stop;
 bool oc_boundary_stop;
-static const char *oc_trace, *oc_request;
 static uint64_t oc_state;
 static int oc_budget;
 static bool oc_valid;
@@ -47,6 +54,7 @@ static void oc_begin(void)
     oc_trace = getenv("OC_XETEX_TRACE_V1");
     oc_request = oc_trace ? getenv("OC_XETEX_CUT_V1") : NULL;
     oc_focus = oc_request ? getenv("OC_XETEX_FOCUS_V1") : NULL;
+    oc_snapshot_init();
     if (oc_request && !in_initex_mode && !oc_maps_ready) {
         /* The parked -r 0 job runs TeX and the PDF driver in one process,
          * with the same read-only bundle and private project files. */
@@ -190,6 +198,7 @@ static void oc_nodes(int32_t p, int depth)
  */
 static void oc_page(void)
 {
+    oc_maybe_rewind();
     if (!oc_trace || !total_pages || total_pages > 4096)
         return;
     oc_state = UINT64_C(14695981039346656037);

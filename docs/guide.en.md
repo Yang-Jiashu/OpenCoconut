@@ -141,23 +141,31 @@ The `incremental_page` field identifies the first replaced page. Zero means a no
 
 ### Immediate edits in the Mac app
 
-These timings use an isolated copy of the installed OpenCoconut.app with WKWebView on an Apple M5 with 16 GiB running macOS 26.3.1. Each version completed three runs, each with its own installed engine, cached packages and a fresh import of the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783). All values are milliseconds. [Individual timings](benchmarks/xetex-macos-93p.csv)
+An isolated copy of the installed OpenCoconut.app ran the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783) in WKWebView on an Apple M5 with 16 GiB and macOS 26.3.1. Three consecutive runs each used a fresh project with installed TeX packages. Times are in milliseconds. The prior measurements used the same machine and workflow at a different system load. [Current measurements](benchmarks/xetex-snapshots-93p.csv) · [Previous measurements](benchmarks/xetex-macos-93p.csv)
 
-| Action | Median at 7fc617e | New median | New range |
-| --- | ---: | ---: | ---: |
-| Open to the first page of the full PDF | 9,519 | 7,433 | 7,366–7,664 |
-| Change a coefficient on page 8 | 815 | 667 | 662–700 |
-| Rewrite two lines on page 1 | 788 | 784 | 575–834 |
-| Move text back from page 2 by shortening a paragraph | 1,287 | 969 | 964–977 |
-| Return to page 8 for three more coefficient changes per run | 1,248 | 945 | 876–1,113 |
+| Action | Median at fd6c352 | Current median | Current range | Median including file switch |
+| --- | ---: | ---: | ---: | ---: |
+| Open to the first page of the full PDF | 7,433 | 6,479 | 6,300–7,974 | — |
+| Change a coefficient on page 8 | 667 | 525 | 500–565 | 566 |
+| Rewrite two lines on page 1 | 784 | 492 | 378–544 | 515 |
+| Move text back from page 2 by shortening a paragraph | 969 | 680 | 649–686 | 719 |
+| Return to page 8 for three more coefficient changes per run | 945 | 456 | 418–512 | 486 |
 
-Opening excludes app startup and ZIP import. Each operation positions the viewport and switches files, even when returning to the same file. The timer starts at text replacement as soon as the editor unlocks. It includes scheduling, saving, compilation, transfer and painting. Timing ends one frame after the target canvases of the new full PDF are ready, including both pages for reflow. The next operation starts immediately. Export and validation run after all six edits. Continuous single-character typing has a separate debounce.
+Opening excludes app startup and ZIP import. Each operation positions the viewport and switches files, even when returning to the same file. The timer starts at text replacement as soon as the editor unlocks. It includes saving, automatic compilation, transfer and painting. Timing ends one frame after the target canvases of the new full PDF are ready, including both pages for reflow. Gaps between operations were 0–1 ms. Continuous single-character typing has a separate debounce.
 
-macOS reported a memory pressure warning at the start of all six completed runs. Three additional attempts returned no complete window timings and are excluded. Two occurred during development and one during the final comparison. The driver now checks for visibility changes. The cause of those interruptions is unknown.
+All 18 edits took over 300 ms with a median of 491 ms. Both `snapshot_run` and `delta_depth` advanced from 1 to 6 in each run. The file grew by 40,876–66,258 bytes per edit. The viewer still receives a full PDF. After timing, all 21 PDFs matched the corresponding independent full builds for page size, words and positions, links, outlines, named destinations and pixels at 72 DPI.
 
-All 21 PDFs from the three updated runs matched independent full builds for page size, words and positions, links, outlines, named destinations and pixels at 72 DPI.
+A separate 18-edit backend stress run discarded the checkpoints before edits 5 and 10 to simulate expiry. Recovery and compilation took about 1.67 seconds with file preparation and 2.30 seconds without a switch hint. Edit 13 rewrote the file and edit 14 resumed incremental writes. This run checked page counts, PDF readability and updated formulas. It is excluded from the display timings.
 
-Windows also gets the table, reference and visible-page scheduling changes. Native XeTeX standby and incremental reflow currently target macOS and Linux. With native and standby workers disabled, a stock Tectonic build of the same report on the Mac also passed the page-by-page comparison. We did not measure latency on other platforms.
+macOS reported a memory pressure warning when runs two and three started. An earlier development run took 29.5 seconds to display page one. Investigation revealed that one PDF identifier encoding bypassed the large transparent image optimization. All three reported runs followed that fix. Tests interrupted by hidden windows produced no complete timings.
+
+### Engine snapshots and incremental PDF writes
+
+Rebuild the [native engine](../tools/native_build/README.md) on macOS or Linux. For eligible large multi-file projects, a private process retains XeTeX state before opening the first chapter and may read ahead to a second checkpoint. Edits resume via copy-on-write. Returning to an earlier chapter can interrupt read-ahead. The in-memory checkpoints expire after 20 seconds of inactivity. First builds still compute references and typeset the entire document. Supported table templates can overlap package loading with the reference pass.
+
+Publishing requires checks of page boundaries, source mappings, auxiliary files and navigation. On supported PDFs, a private clone receives new page objects, fonts and cross-reference data. Replaced page content streams are cleared. The writer falls back to a full rewrite after 12 updates, for additions over 1 MiB, for files over 32 MiB or for incompatible structures. For redaction, rebuild from sanitized source to avoid retaining historical objects.
+
+Set `OPENCOCONUT_SNAPSHOT=0` to disable process snapshots or `OPENCOCONUT_PDF_DELTA=0` to disable incremental writes. Windows retains normal builds and applicable table and visible-page optimizations. Other systems and chips were not timed in these runs.
 
 Keep the window visible. This example measures the first formula edit. Repeat `--edit` for subsequent changes and use `1:2` for reflow. Add `--copy-vendor` to copy the installed dependencies to a new path, which may trigger additional operating system checks.
 
