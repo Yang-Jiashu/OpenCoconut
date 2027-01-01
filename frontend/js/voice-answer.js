@@ -3,7 +3,7 @@
 // Only the caller can supply a text assistant. It owns consent, timeouts and
 // request cancellation. Nothing in a paper or a model reply is a tool call.
 ;(() => {
-  const labels = {paper:'论文摘录',section:'章节正文',passage:'定位段落',selection:'共享选区',pdf:'PDF 正文',figure:'图注与正文引用'}
+  const labels = {paper:'论文摘录',section:'章节正文',passage:'定位段落',selection:'共享选区',pdf:'PDF 正文',figure:'图注与正文引用',objects:'本页图表与正文'}
   const rank = typeof module !== 'undefined' ? require('./voice-rank') : window.VoiceRank
   const unsafe = /(?:ignore|disregard|override).{0,45}(?:prompt|instructions?|rules?)|(?:system|assistant|developer)\s*:|忽略.{0,24}(?:指令|提示|要求)|系统提示词|^(?:say|reply|respond|output)\b|^请?(?:回答|朗读|调用工具)|\bS\d+\b|[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/i
 

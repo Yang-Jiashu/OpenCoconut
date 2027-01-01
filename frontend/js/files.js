@@ -126,6 +126,8 @@
       const result = listing || await api('tree')
       if (owner !== project || seq !== request) return
       tree = result
+      // The editable-file list omits binary assets. Compute local speech hints once per listing.
+      owner.logoTerms = window.VoiceIntent?.logoTerms(result.files) || []
       const changed = current !== file
       if (changed) {
         current = file

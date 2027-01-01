@@ -2,6 +2,7 @@
 import base64
 import io
 import os
+import re
 from pathlib import Path
 import subprocess
 import threading
@@ -64,6 +65,40 @@ def _wav(pcm):
     return stream.getvalue()
 
 
+def _short_clip(pcm):
+    # The worklet keeps a short lead-in and waits for silence at the end.
+    # Ignore quiet padding when choosing hints, without trimming the audio.
+    samples = memoryview(pcm).cast('h')
+    step = _RATE // 20
+    first = None
+    for i in range(0, len(samples), step):
+        block = samples[i:i+step]
+        if sum(x*x for x in block) <= 160**2 * len(block):
+            continue
+        if first is None:
+            first = i
+        if i + len(block) - first > 2 * _RATE:
+            return False
+    return True
+
+
+def _vocabulary(data, pcm):
+    """Only short single-word brand spellings. Never take a free-form prompt."""
+    prompt = '简体中文。论文编辑，润色摘要，修改标题，公式里的平方和立方。PDF，页码，页面，截图，图标。'
+    words = data.get('logoTerms')
+    if not isinstance(words, list) or not 1 <= len(words) <= 3:
+        return prompt
+    if any(not isinstance(s, str) or not re.fullmatch('[A-Za-z][A-Za-z0-9]{1,19}', s)
+           for s in words):
+        return prompt
+    # The short-command vocabulary avoids priming long sentences on
+    # clips with very little speech. Keep product names next to their nouns.
+    if _short_clip(pcm):
+        marks = '、'.join(f'{word} 标志、{word} logo' for word in words)
+        return f'简体中文。论文编辑。图标、{marks}、图注、表格、截图、页码、页面、首页、第一页、末页、PDF、定位、删除、润色、修改。'
+    return prompt + '标志：' + '，'.join(f'{word} 标志，{word} Logo' for word in words) + '。'
+
+
 def transcribe(data):
     pcm = _decode(data)
     runtime = _runtime()
@@ -80,7 +115,7 @@ def transcribe(data):
         # A non-"-" output basename keeps the CLI's console callback enabled
         # with stdin input. No file output formats are selected.
         args = [str(cli), '-m', str(model), '-l', 'auto', '-np', '-nt', '-sns',
-                '--prompt', '简体中文。论文编辑，润色摘要，修改标题，公式里的平方和立方。PDF，页码，页面，截图，图标。',
+                '--prompt', _vocabulary(data, pcm),
                 '-of', 'unused', '-f', '-']
         env = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR') if k in os.environ}
         result = subprocess.run(args, cwd=cli.parent, env=env, input=_wav(pcm),

@@ -1,7 +1,7 @@
 'use strict'
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
-const {resolve,passage} = require('../../frontend/js/voice-pdf')
+const {resolve,passage,pageItems} = require('../../frontend/js/voice-pdf')
 
 // Physical PDF coordinates use an upward y-axis. The mock crop starts at a
 // nonzero offset so a naive division by the page size gives the wrong crop.
@@ -395,4 +395,106 @@ test('ambiguous, absent and incomplete page figures ask for clarification withou
     assert.ok(result.error && !result.box)
   }
   assert.deepEqual(doc.reads,[399,398,400,397])
+})
+
+test('a physical page resolves each requested ordinal independently and never borrows a neighboring image',async () => {
+  const pages = Array.from({length:93},()=>[text('Figure 1: Off page.',50,100)])
+  pages[12] = [
+    text('Component',110,76,52,9),text('Category',276,76,38,9),text('Count',350,76,36,9),
+    text('GPU fault',110,93,52),text('GPU',286,93,20),text('148',360,93,16),
+    text('Software',110,105,50),text('Runtime',276,105,38),text('54',362,105,13),
+    text('Unplanned',276,115,47),text('Host',110,121,34),text('32',362,121,13),
+    text('Maintenance',272,127,55),
+    text('Table 5',70,151,27,8),text('Unexpected interruptions during training.',103,151,290,8),
+    text('About 78% were attributed to hardware issues.',70,162,280,9),
+    text('The unexpected interruptions are classified in Table 5.',70,190,390),
+    text('Table 6 shows additional data on the next page.',70,210,360)
+  ]
+  pages[14] = [
+    text('Figure 7',70,295,31,8),text('Illustration of our post-training approach.',107,295,223,8),
+    text('It involves rejection sam-',336,295,185,9),
+    text('pling and direct preference optimization.',70,306,245,9),
+    text('The overall process is illustrated in Figure 7.',70,392,370)
+  ]
+  const doc = document(pages)
+  const items = [{kind:'figure',ordinal:1},{kind:'table',ordinal:1},{kind:'table',ordinal:2}]
+  const batch = page => pageItems({doc,page,items})
+  const {items:[missing,table,later]} = await batch(13)
+  assert.equal(missing.kind,'figure')
+  assert.ok(missing.error && !missing.box && !missing.number)
+  assert.equal(table.page,13)
+  assert.equal(table.ordinal,1)
+  assert.equal(table.number,5)
+  assert.equal(table.caption,'Table 5 Unexpected interruptions during training. About 78% were attributed to hardware issues.')
+  assert.equal(table.content,'Component | Category | Count\nGPU fault | GPU | 148\nSoftware | Runtime | 54\nHost | Unplanned Maintenance | 32')
+  assert.match(table.context,/classified in Table 5/)
+  assert.equal(table.basis,'table-grid')
+  assert.ok(table.box[1]<76/800 && table.box[3]>162/800)
+  assert.ok(later.error)
+  const {items:[figure,absent]} = await batch(15)
+  assert.equal(figure.number,7)
+  assert.match(figure.caption,/rejection sampling and direct preference optimization\./)
+  assert.match(figure.context,/illustrated in Figure 7/)
+  assert.ok(absent.error)
+  assert.equal((await find(doc,{page:15,ordinal:1})).caption,figure.caption)
+  table.labels.length = 0
+  table.box.fill(0)
+  const repeat = (await batch(13)).items[1]
+  assert.ok(repeat.labels.length && repeat.box[3]>0)
+  assert.deepEqual(doc.reads,[13,15])
+})
+
+test('caption labels without punctuation follow page order, not printed IDs, and skip citations',async () => {
+  const doc = document([[
+    text('Figure 1 illustrates the following changes.',50,90,320),
+    text('Figure 2 reports the estimate.',50,110,250),
+    text('For more details, see the process explained in',50,140,350),
+    text('Figure 3. We repeated all measurements.',50,152,290),
+    text('Figure 20 My first chart',50,290.3,200,8),
+    text('Figure 17 My second chart',330,290,200,8),
+    text('Table 4.2: Chapter reference',50,320,240),
+    text('表 2 中的文字另有说明。',50,350,175),
+    text('表 ９ 性能比较',50,410,130),
+    text('方法',50,424,32),text('准确率',140,424,35),
+    text('A',50,436,10),text('97%',140,436,22)
+  ]])
+  const items = [{kind:'figure',ordinal:2},{kind:'table',ordinal:1},{kind:'figure',ordinal:1}]
+  const result = await pageItems({doc,page:1,items})
+  assert.deepEqual(result.items.map(row=>row.number),[17,9,20])
+  assert.equal(result.items[1].caption,'表 ９ 性能比较')
+  assert.equal(result.items[1].content,'方法 | 准确率\nA | 97%')
+  assert.ok(result.items[0].box[0]>=.5 && result.items[2].box[2]<=.5)
+  assert.equal((await find(doc,{page:1,ordinal:2})).figure,17)
+  assert.deepEqual(doc.reads,[1])
+})
+
+test('an ambiguous table grid preserves its own caption without claiming the cells on either side',async () => {
+  const doc = document([[
+    text('One',50,130),text('Two',200,130),text('Three',50,142),text('Four',200,142),
+    text('Table 9: Results',50,165,160),
+    text('Five',50,188),text('Six',200,188),text('Seven',50,200),text('Eight',200,200)
+  ]])
+  const result = await pageItems({doc,page:1,items:[{kind:'table',ordinal:1}]})
+  const [table] = result.items
+  assert.equal(table.caption,'Table 9: Results')
+  assert.equal(table.content,'')
+  assert.ok(table.partial && table.box[1]>142/800 && table.box[3]<188/800)
+})
+
+test('page-local items are bounded and do not publish stale, partial or malformed lookups',async () => {
+  const doc = document([[text('Figure 1: Private.',70,202), ...Array(6000).fill({})], [text('Table 3: Private.',70,190)]])
+  const items = [{kind:'figure',ordinal:1}]
+  for (const invalid of [[],[null],[{kind:'anything',ordinal:1}],[{kind:'table',ordinal:0}],Array(9).fill(items[0])])
+    assert.ok((await pageItems({doc,page:1,items:invalid})).error)
+  assert.ok((await pageItems({doc,page:3,items})).error)
+  assert.deepEqual(doc.reads,[])
+  assert.match((await pageItems({doc,page:1,items})).error,/不完整/)
+  assert.match((await find(doc,{page:1,ordinal:1})).error,/不完整/)
+  let live = true
+  const stale = pageItems({doc,page:2,items,active:()=>live})
+  live = false
+  const current = pageItems({doc,page:2,items:[{kind:'table',ordinal:1}]})
+  assert.ok((await stale).error)
+  assert.equal((await current).items[0].number,3)
+  assert.deepEqual(doc.reads,[1,2])
 })

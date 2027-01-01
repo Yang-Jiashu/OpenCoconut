@@ -73,6 +73,24 @@ class VoiceAsrTests(unittest.TestCase):
             self.assertEqual(clip.readframes(clip.getnframes()), pcm)
         self.assertEqual(set(self.root.iterdir()), {self.cli, self.model})
 
+    def test_short_vocabulary_ignores_padding_but_counts_mid_sentence_pause(self):
+        voice = b'\x34\x12' * 16000
+        pause = bytes(32000)
+        self.assertTrue(voice_asr._short_clip(pause + voice + pause))
+        self.assertFalse(voice_asr._short_clip(voice + pause + voice))
+
+    def test_prompt_accepts_only_bounded_brand_tokens(self):
+        def prompt(terms, seconds=1):
+            _request(b'\x34\x12' * (seconds * 16000), logoTerms=terms)
+            args = self.run.call_args.args[0]
+            return args[args.index('--prompt')+1]
+
+        default = prompt(None)
+        for invalid in ('Demo', ['path/Demo'], ['A' * 21], ['Demo', 'a b'], [1], ['Demo'] * 4):
+            self.assertEqual(prompt(invalid), default)
+        for seconds in (1, 4):
+            self.assertIn('Demo 标志', prompt(['Demo'], seconds))
+
     def test_explicit_absolute_paths_override_defaults(self):
         other = self.root / 'local model.bin'
         self.model.rename(other)

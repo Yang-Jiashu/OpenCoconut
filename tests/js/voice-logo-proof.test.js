@@ -25,8 +25,9 @@ function exercise(oldPages,newPages,opts={}) {
         render:({canvasContext})=>{
           paints.push(n)
           if (markVisible && !opts.blank) {
+            const [x,right] = opts.extent || [5,16]
             for (let y=12;y<17;y++)
-              canvasContext.data.fill(0,(y*100+5)*4,(y*100+16)*4)
+              canvasContext.data.fill(0,(y*100+x)*4,(y*100+right)*4)
           }
           return {promise:Promise.resolve()}
         }
@@ -91,5 +92,16 @@ test('local position discovery finds a unique mark on another page and rejects m
     const result = await exercise(before,trial,{locate:true,page:3})
     assert.ok(result.value.error)
     assert.deepEqual(result.paints,[])
+  }
+})
+
+test('a named page search measures centered content and still enforces the small-mark limit',async()=>{
+  const opts={locate:true,box:[0,0,1,1],extent:[44,56]}
+  const {value}=await exercise(before,after,opts)
+  assert.deepEqual(Array.from(value.box),[.44,.12,.56,.17])
+  for (const extra of [{blank:true},{extent:[12,85]}]) {
+    const {value}=await exercise(before,after,{...opts,...extra})
+    assert.match(value.error,/小标志/)
+    assert.ok(!value.box)
   }
 })

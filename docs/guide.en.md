@@ -483,17 +483,21 @@ Both model options can incur charges. With automatic sharing off, typed or local
 
 Document-wide PDF text searches for figures check the first 256 pages. You can specify a later page directly. Custom macros, missing captions, subfigures and multi-column layouts may prevent detection or include nearby text in the crop. Check the highlighted region and the evidence. Asking about figures grants no editing permissions.
 
-### Removing a corner logo by voice
+### Questions about figures and tables on a page
 
-When you specify a corner inside a figure, the difference must also lie within that corner of the figure. A boundary estimated from a caption cannot authorize a change. A logo baked into an image requires editing the original asset.
+Ask “What do the first figure and the first table on page 13 show?” You can also say “定位到第十三页” and then “第一个表呢”. Numbered captions determine the order of figures and tables separately on that physical page. Each result has its own printed number and excerpts or a message about the missing item. “Figure 7” uses the printed number across the document. Specify the page again after scrolling away or rebuilding. Scanned pages, unnumbered objects and complex layouts can defeat caption detection.
 
-Wait for a successful build, then start a MiniCPM-o call in automatic mode. Say “Remove the Meta logo at the top left of page 1.” No source selection or manual page sharing is required.
+### Removing a logo by voice
 
-OpenCoconut finds a literal `\includegraphics` in a project source, class or style, then hides that occurrence in a temporary build. It checks the page count, page drawing commands and target-page pixel changes. This opt-in sends one close-up of the changed area to the voice model automatically and may incur charges. The template source stays local. Check the thumbnail, file and line before saying “确认” to apply and compile or “放弃” to discard. Say “回退” while still in the file to undo. The edit uses `\phantom{…}` to preserve the space and keeps the original asset.
+Wait for a successful build and start a MiniCPM-o call in automatic mode. Say “定位到第一页，删除 Meta 标志” or navigate to page 1 and say “Remove the Meta logo.” No source selection is required. When the brand matches a unique standalone logo reference, OpenCoconut hides that occurrence in a trial build. It compares page counts, drawing commands and the changed pixels on the requested page. The candidate thumbnail stays local. If local Whisper is installed, up to three short brand names from logo filenames can guide local transcription.
+
+Check the thumbnail, file and line before saying “确认” separately to apply and compile, or “放弃” to discard. Say “回退” while still in the file to undo. The edit uses `\phantom{…}` to preserve the space and keeps the original asset.
+
+If you specify a corner, the automatic call also sends a close-up of that region to the voice model for verification. Charges may apply. The template source stays local. When the corner is inside a figure, the difference must lie within that corner of the figure. A boundary estimated from a caption is insufficient.
 
 If you omit the page, the assistant uses the visible page. On page one of the Llama 3 report, “删掉左下角的麦塔标志” points to the wrong corner. If the only match is at the top left, the assistant reports the mismatch and withholds the crop and edit. Within 30 seconds on the same page and revision, say “对，删掉左上角那个” to correct the corner. Check the proposal before confirming. Repeat the full request if the page or revision changed.
 
-This feature requires a specific physical page and corner and an independent image with a name such as `example-logo.pdf`. Shared headers, marks embedded in other images, generated drawings and ambiguous matches are unsupported. Model identification can be wrong. The automatic sharing grant resets after the call.
+The image must be included with a literal `\includegraphics` path from a project source, class or style file and have a name such as `example-logo.pdf`. Shared headers, marks embedded in other images, generated drawings and ambiguous matches are unsupported. Model identification can be wrong. The automatic sharing grant resets after the call.
 
 ### Switching passages
 

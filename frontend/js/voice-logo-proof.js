@@ -142,7 +142,8 @@
       const b = await pixels(sheets[1],view,signal)
       if (signal.aborted) throw Error()
       const changed = difference(a,b,box)
-      return changed ? {ok:true,page:target.page,box:changed} : {error:outside}
+      if (!changed) return {error:locate ? '试编译的可见差异不足以确认一个独立小标志。' : outside}
+      return {ok:true,page:target.page,box:changed}
     } catch {
       return {error:signal.aborted ? '已取消标志核对。' : unsupported}
     } finally {

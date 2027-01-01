@@ -1055,13 +1055,37 @@
   // This review stays private even for a .tex source. The transport gets
   // a single image and fixed status receipts, never the template or a diff.
   let spokenPage
+  function speechPage(id,page) {
+    return {session:call,id,page,edition:$('pages').dataset.documentId,owner:project,version:revision}
+  }
+  function samePage(id) {
+    return !!spokenPage?.page && spokenPage.session === call && spokenPage.id === id &&
+      spokenPage.owner === project && spokenPage.version === revision &&
+      spokenPage.page === preview.proofPage() && spokenPage.edition === $('pages').dataset.documentId
+  }
+  function navigateTurn(page,meta) {
+    if (meta?.speechId && (meta.speechId !== call.lastAudioId || muted)) return stale
+    const result = actions.page(page)
+    if (result.page && call && preview.proofPage() === page) {
+      // Only an actual navigation within this live utterance may replace the
+      // speech-start anchor. A manual scroll must not silently retarget edits.
+      if (meta?.speechId && spokenPage?.id === meta.speechId && spokenPage.session === call &&
+          spokenPage.version === revision && spokenPage.edition === $('pages').dataset.documentId)
+        spokenPage = speechPage(meta.speechId,page)
+      reader?.onPage(page)
+    }
+    return result
+  }
   function startLogo(request,typed = false) {
     if (request.error) return request
     if (!useMini || !call?.options.autoContext) return {error:'请在 MiniCPM-o 通话前允许自动共享论文依据，再说出页码和方位。'}
-    if (!typed && !request.page && (!spokenPage?.page || spokenPage.id !== call.lastAudioId ||
-        spokenPage.page !== preview.proofPage() || spokenPage.edition !== $('pages').dataset.documentId))
+    if (!typed && !request.page && !samePage(call.lastAudioId))
       return {error:'当前 PDF 页不明确或已变化，请重新指定页码和页角。'}
     if (!canFix()) return {error:'请先处理当前任务或建议。'}
+    if (request.page && request.page !== preview.proofPage()) {
+      const result = navigateTurn(request.page,typed ? null : {speechId:call.lastAudioId})
+      if (result.error) return result
+    }
     clearPage()
     unshare()
     source.reset()
@@ -1070,7 +1094,8 @@
       id:++serial,speechId:call.lastAudioId,logo:true,checked:true}
     controls()
     prepareLogo(job,request)
-    return {logoStarted:true,status:'正在本机核对标志。等待编辑器的看图任务，无需再调用其他工具。'}
+    return {logoStarted:true,status:request.region ? '正在本机核对标志。等待编辑器的看图任务，无需再调用其他工具。' :
+      '正在本机核对指定页上的候选标志。等候局部预览，未写入，不要再次调用工具。'}
   }
   async function prepareLogo(job,request) {
     const live = () => job === writing && call === job.session && call.ready && inProject() && !muted &&
@@ -1089,11 +1114,12 @@
       pending.checked = true
       replacement.readOnly = true
       $('voiceReplacementLabel').hidden = replacement.hidden = true
-      $('voiceReviewLabel').textContent = '移除标志 · 副本已核对'
+      $('voiceReviewLabel').textContent = info.localCandidate ? '核对要移除的标志 · '+info.where : '移除标志 · 副本已核对'
       $('voiceApply').textContent = '确认隐藏并编译'
       window.VoiceLogo.show(info)
       taskStatus = '已核对标志，等待确认'
-      const text = review ? '标志已定位，请核对图片，再说确认或放弃。' : '标志已定位，请在面板核对图片并确认。'
+      const found = info.localCandidate ? info.where+'找到一个候选标志，' : '标志已定位，'
+      const text = found+(review ? '请核对图片，再说确认或放弃。' : '请在面板核对图片并确认。')
       if (guard) guard.report(text)
       notifyMini(job.session,job.speechId,text+(review ? '建议编号 '+review.id : ''))
       proposal.scrollIntoView({block:'nearest'})
@@ -1279,7 +1305,7 @@
   }
 
   function editOrRead(hint, text, read) {
-    const logo = (reader?.logoRequest || window.VoiceIntent.logo)(text)
+    const logo = (reader?.logoRequest || window.VoiceIntent.logo)(window.VoiceIntent.logoParts(hint,text))
     if (logo) return startLogo(logo)
     const edit = window.VoiceIntent.editRequest(text,hint)
     if (!edit) return read()
@@ -1719,7 +1745,7 @@
       onMicStream:stream => { if (call === session) reader?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
-        spokenPage = {id,page:preview.proofPage(),edition:$('pages').dataset.documentId}
+        spokenPage = speechPage(id,preview.proofPage())
         if (writing?.logo && writing.speechId !== id) cancelWriting()
         if (!guard) {
           if (reader?.localFallback) reader.begin(id)
@@ -1774,10 +1800,24 @@
         if (name === 'report_visual' && writing?.logo)
           return writing.receive?.(args) || {error:'未等待图片答复。'}
         if (name === 'report_visual' && reader) return reader.receive(args)
+        // A provider may split "go to page n and remove X" across tools.
+        // A pure navigation consumes no edit ticket and shares no paper data.
+        if (!routed && reader && args && meta?.speechId && (
+            name === 'locate_source' && Object.keys(args).length===1 ||
+            name === 'explain_paper' && Object.keys(args).length===2 && typeof args.target === 'string' &&
+            /定位到?|翻到|跳到|跳转到|切到|转到/.test(args.question))) {
+          const page = window.VoiceIntent.navigation(name === 'locate_source' ? args.query : args.question)
+          if (page) {
+            name = 'show_page'
+            args = {page}
+          }
+        }
         if (guard && !routed)
           return guard.tool(name,args,meta,() => handleTool(name,args,meta,true))
         const receipt = !routed && reader?.localReceipt(name,args,meta)
         if (receipt) return receipt
+        const waiting = !routed && reader?.pendingTranscript(name,args,meta,() => handleTool(name,args,meta,true))
+        if (waiting) return waiting
         // MiniCPM may dispatch its next call before an async lookup resolves.
         // Only dependent operations wait. Playback, stop and status stay live.
         if (locating && ['read_selection','propose_edit','rewrite_selection'].includes(name)) {
@@ -1821,6 +1861,7 @@
         if ((writing?.checked || pending?.checked || pending?.fileRestore || pending?.localRepair) && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
+          page:page => navigateTurn(page,meta),
           propose:text => !useDesktop && valid() && target.preflight && !pending
             ? startCheck(plan.instruction || '按语音要求修改选区',text)
             : actions.propose(text, handsFree ? ++serial : undefined),
@@ -1833,7 +1874,7 @@
           explain:(target,question) => editOrRead(target,question,() =>
             (reader?.explain || reading.explain)(target,question)),
           task:(target,instruction) => {
-            const logo = (reader?.logoRequest || window.VoiceIntent.logo)(target+' '+instruction)
+            const logo = (reader?.logoRequest || window.VoiceIntent.logo)(window.VoiceIntent.logoParts(target,instruction))
             if (logo) return startLogo(logo)
             if (!plan.state) return paperTask(target,instruction)
             const item = {target,instruction}
@@ -1904,7 +1945,7 @@
     })
     call = session
     if (!useDesktop && !codex) reader = window.VoiceGuard.create({
-      session,reading,selection:pdfSelection,automatic,quick,requestEdit,
+      session,reading,selection:pdfSelection,automatic,quick,requestEdit,samePage,
       canRequestEdit:id => id > lastCommand && canFix() && !locating,
       claimPage:speechId => window.pdfVoiceMode() === 'send' && !busy && compiled === revision &&
         !preview.proof && !!preview.doc && takeSpeech({speechId}),

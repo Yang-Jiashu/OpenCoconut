@@ -16,17 +16,33 @@
   const middle = line => (line.left+line.right)/2
   const positive = x => Number.isSafeInteger(x) && x > 0
 
-  // Captions need a label and separator at the start of a line. Do not index
-  // prose citations, subfigures (2a) or appendix/chapter numbers as Figure 2.
-  function printed(text) {
-    const match = /^(figure|fig\.?|图)\s*([1-9]\d{0,3})(.*)$/i.exec(text.normalize('NFKC'))
+  // Numbered captions can use a separator or just typographic spacing.
+  // Numeric labels in prose ("Figure 4 shows ...") are not captions.
+  const labelPattern = /^(?:figure|fig\.?|table|tab\.?|图|表)\s*[1-9]\d{0,3}(?=$|\s|[:：.、|—–-])/i
+  function printed(line,previous) {
+    const match = /^(figure|fig\.?|图|table|tab\.?|表)\s*([1-9]\d{0,3})(.*)$/i.exec(line.text.normalize('NFKC'))
     if (!match) return
-    const rest = match[3]
-    if (/^\s*(?:[:：、|—–]|[.．](?!\d)|-\s)/.test(rest) ||
-        match[1] === '图' && /^\s+[\u3400-\u9fff]/.test(rest) &&
-        !/^\s*(?:所示|中的?|是|为|显示|展示|给出|指出|表明|描述|说明|可见|列出)/.test(rest))
-      return Number(match[2])
+    const rest = match[3], title = rest.trimStart()
+    const table = /^(t|表)/i.test(match[1])
+    const separated = /^(?:[:、|—–]|\.(?!\d)|-\s)/.test(title)
+    if (!separated) {
+      if (!/^\s+\S/.test(rest) ||
+          /^(?:所示|中的?|是|为|显示|展示|给出|指出|表明|描述|说明|可见|列出|所列|和|与|的|上|下|见|及|被)/.test(title) ||
+          /^(?:shows?|illustrates?|reports?|gives?|presents?|describes?|lists?|demonstrates?|compares?|contains?|summari[sz]es?|depicts?|is|are|in|of|and|or|for|to|from|we|it|the following)\b/i.test(title))
+        return
+      // A gap after a standalone label can denote a caption even if
+      // its title starts with a lowercase acronym. With a single run,
+      // require a title-like start and a break from preceding prose.
+      if (!line.labelGap && (!/^(?:[A-Z0-9\u3400-\u9fff]|[a-z]{1,5}\d|[“‘"])/.test(title) ||
+          previous && line.y-previous.y > line.h*.5 && line.y-previous.y < line.h*1.5 && previous.text.length>30)) return
+    }
+    // Don't turn a wrapped reference such as "... shown in\nFigure 2.
+    // We ..." into a second printed caption.
+    if (/^\.\s/.test(title) && previous && line.y-previous.y < line.h*1.5 &&
+        /\b(?:in|to|see|from|of|and|as|by|with|on)\s*$/i.test(previous.text)) return
+    line[table ? 'table' : 'number'] = Number(match[2])
   }
+  const captioned = line => line.number || line.table
 
   function layout(items,view) {
     const runs = [], lines = []
@@ -58,10 +74,15 @@
       for (const run of row) {
         const em = current && Math.min(current.h,run.h)
         const gap = current && run.x-current.end
-        if (!current || gap > .9*em || gap < -.5*em) {
+        // Wide spacing in a justified caption may exceed an ordinary
+        // word gap. Never fuse side-by-side labels from different columns.
+        const starts = current && labelPattern.test(current.text)
+        const split = starts && labelPattern.test(run.text)
+        if (!current || split || gap > (starts ? 1.5 : .9)*em || gap < -.5*em) {
           current = {...run}
           lines.push(current)
         } else {
+          if (starts && gap>=.4*em && /\d$/.test(current.text)) current.labelGap = true
           current.text += (gap > .13*em ? ' ' : '')+run.text
           current.end = Math.max(current.end,run.end)
           current.h = Math.max(current.h,run.h)
@@ -69,14 +90,16 @@
       }
       i = j
     }
+    let previous
     for (const line of lines) {
       line.left = clamp(line.x/view.width)
       line.right = clamp(line.end/view.width)
       line.base = line.y/view.height
       line.size = line.h/view.height
-      line.number = printed(line.text)
+      printed(line,previous)
+      previous = line
     }
-    return {lines,figures:lines.filter(line => line.number),partial}
+    return {lines,figures:lines.filter(line => line.number),tables:lines.filter(line => line.table),partial}
   }
 
   function cacheFor(doc) {
@@ -136,7 +159,7 @@
       const box = [line.left,clamp(line.base-line.size),line.right,clamp(line.base+.25*line.size)]
       for (let i=rows.length-1;i>=Math.max(0,rows.length-4);i--) {
         const block = rows[i], prev = block.last
-        if (line.number || Math.abs(line.left-prev.left)>.035 ||
+        if (captioned(line) || Math.abs(line.left-prev.left)>.035 ||
             line.base-prev.base < .5*line.size || line.base-prev.base > 1.7*line.size ||
             Math.abs(line.size-prev.size)>.2*line.size) continue
         // Two short, equally indented LaTeX paragraphs can have exactly
@@ -177,7 +200,7 @@
         const prev = all[i]
         if (Math.abs(prev.box[0]-box[0])>.035) continue
         if (prev.text.length<90 && !/[。！？.!?]$/.test(prev.text) && box[1]-prev.box[3]<.04 &&
-            prev.last.h>all[index].last.h && !prev.last.number) heading = prev.text+' '
+            prev.last.h>all[index].last.h && !captioned(prev.last)) heading = prev.text+' '
         break
       }
       const search = (heading+text).normalize('NFKC').toLowerCase().replace(/([a-z])-\s+(?=[a-z])/g,'$1')
@@ -273,32 +296,40 @@
   }
 
   function column(lines,caption) {
-    const left = caption.right <= .5, right = caption.left >= .5
+    const left = caption.right <= .505, right = caption.left >= .495
     // Short left-aligned captions can also belong to full-width figures.
     // Require evidence for a second column before clipping at the gutter.
     if ((left || right) && lines.some(l => Math.abs(l.base-caption.base)<.32 &&
-        (left ? l.left >= .5 : l.right <= .5) && (l.number || l.text.length>14)))
+        (left ? l.left >= .5 : l.right <= .5) && (captioned(l) || l.text.length>14)))
       return left ? [0,.5] : [.5,1]
     return [0,1]
+  }
+
+  function readCaption(same,caption) {
+    let label = caption.text, bottom = caption.base, right = caption.right
+    for (let i=same.indexOf(caption)+1;i<same.length;i++) {
+      const line = same[i], next = same[i+1]
+      if (caption.table && next && Math.abs(next.y-line.y)<line.h*.3) break
+      if (captioned(line) || line.base-bottom > caption.size*1.65 || line.base-bottom < caption.size*.45 ||
+          Math.abs(line.left-caption.left) > .025 || Math.abs(line.h-caption.h) > caption.h*.22 ||
+          label.length+line.text.length >= 600) break
+      if (/[a-z]-$/i.test(label) && /^[a-z]/.test(line.text)) label = label.slice(0,-1)+line.text
+      else label += (/[\u3400-\u9fff]$/.test(label) && /^[\u3400-\u9fff]/.test(line.text) ? '' : ' ')+line.text
+      right = Math.max(right,line.right)
+      bottom = line.base
+    }
+    return {label:label.slice(0,600),bottom,right}
   }
 
   function figureArea({lines,graphics = []},caption) {
     const [left,right] = column(lines,caption)
     const same = lines.filter(l => middle(l) >= left && middle(l) < right)
-    const after = same.filter(l => l.base > caption.base)
-    let label = caption.text, bottom = caption.base
-    for (const line of after) {
-      if (line.number || line.base-bottom > caption.size*1.6 || line.base-bottom < caption.size*.45 ||
-          Math.abs(line.left-caption.left) > .025 || Math.abs(line.h-caption.h) > caption.h*.22 ||
-          label.length+line.text.length >= 600) break
-      label += ' '+line.text
-      bottom = line.base
-    }
+    const {label,bottom,right:captionEnd} = readCaption(same,caption)
     const before = same.filter(l => l.base < caption.base-caption.size*.45)
     // Stop at another caption or a block of body text. Allow the graphic to
     // be completely vector-based, with no extractable glyphs of its own.
     const stop = before.findLastIndex((l,i) => {
-      if (l.number) return true
+      if (captioned(l)) return true
       const prev = before[i-1]
       return prev && l.base-prev.base > l.size*.5 && l.base-prev.base < l.size*1.65 &&
         Math.abs(l.left-prev.left)<.05 && prev.text.length>28
@@ -326,7 +357,7 @@
       if (!head || head.base > y+.005 || y-head.base>.08) above = ''
       const box = [Math.min(x,caption.left,above ? head.left : 1)-.016,
         Math.min(y,above ? head.base-head.size : 1)-.016,
-        Math.max(r,caption.right,above ? head.right : 0)+.016,end].map(clamp)
+        Math.max(r,captionEnd,above ? head.right : 0)+.016,end].map(clamp)
       return {caption:label.slice(0,600),above,box,body:[x,y,r,b],basis:'graphic'}
     }
     return {caption:label.slice(0,600),above,body:[left,top,right,clamp(bodyEnd)],basis:'caption-estimate',
@@ -391,6 +422,118 @@
     return result
   }
 
+  // A centered label can wrap around the baseline of a row's other
+  // cells. Join it only when both fragments fit the same unoccupied gap.
+  function rowText(rows) {
+    const lines = []
+    for (let i=0;i<rows.length;i++) {
+      let cells = rows[i]
+      const body = rows[i+1], tail = rows[i+2]
+      if (cells.length===1 && body?.length>=2 && tail?.length===1) {
+        const a = cells[0], b = tail[0]
+        if (Math.abs(middle(a)-middle(b))<.01 && Math.abs((a.y+b.y)/2-body[0].y)<1 &&
+            b.y-a.y < a.h*1.6 && body.every(c=>c.right<Math.min(a.left,b.left) || c.left>Math.max(a.right,b.right))) {
+          cells = [...body,{left:a.left,text:a.text+' '+b.text}].sort((x,y)=>x.left-y.left)
+          i += 2
+        }
+      }
+      lines.push(cells.map(cell=>cell.text).join(' | '))
+    }
+    return lines
+  }
+
+  // Captions may precede or follow a table. Only report aligned rows on
+  // the caption's page and in its column. A title can still be useful when
+  // cells are rasterized, merged, or equally plausible on both sides.
+  function tableArea(data,caption) {
+    const [left,right] = column(data.lines,caption)
+    const same = data.lines.filter(l => middle(l)>=left && middle(l)<right)
+    const {label,bottom,right:captionEnd} = readCaption(same,caption)
+    const rows = []
+    for (const line of same) {
+      const row = rows.at(-1)
+      if (!row || Math.abs(row[0].y-line.y)>Math.min(2,line.h*.22)) rows.push([line])
+      else row.push(line)
+    }
+    function candidate(side,anchor) {
+      const grid = []
+      let edge = anchor, count = 0
+      for (const row of side) {
+        const first = row[0]
+        if (row.some(captioned) || Math.abs(first.base-edge) > (grid.length ? 2.25 : 3.3)*Math.max(first.size,caption.size)) break
+        if (row.length>1) count++
+        else if (first.text.length>40 || grid.at(-1)?.length===1) break
+        grid.push(row)
+        edge = first.base
+      }
+      if (count<2) return
+      const starts = grid.filter(r=>r.length>1)
+      // Require at least one column with repeated left or right edges.
+      const aligned = starts.some((row,i) => i && row.some(cell =>
+        starts[i-1].some(other=>Math.min(Math.abs(other.left-cell.left),Math.abs(other.right-cell.right))<.018)))
+      if (aligned) return grid
+    }
+    const before = candidate(rows.filter(r=>r[0].base<caption.base-caption.size*.45).reverse(),caption.base)?.reverse()
+    const after = candidate(rows.filter(r=>r[0].base>bottom+caption.size*.45),bottom)
+    const grid = before && after ? [] : before || after || []
+    const box = [caption.left,caption.base-caption.size,captionEnd,bottom+.25*caption.size]
+    const labels = []
+    let length = 0
+    for (const row of grid) {
+      for (const cell of row) {
+        box[0] = Math.min(box[0],cell.left)
+        box[1] = Math.min(box[1],cell.base-cell.size)
+        box[2] = Math.max(box[2],cell.right)
+        box[3] = Math.max(box[3],cell.base+.25*cell.size)
+      }
+    }
+    const textRows = rowText(grid)
+    for (const text of textRows) {
+      length += text.length+1
+      if (length>2400 || labels.length>=60) break
+      labels.push(text)
+    }
+    return {caption:label,box:box.map((x,i)=>clamp(x+(i<2 ? -.008 : .008))),labels,
+      partial:!labels.length || labels.length<textRows.length,basis:grid.length ? 'table-grid' : 'caption'}
+  }
+
+  // A page-local ordinal is independent of the printed number, and tables
+  // never advance the figure counter. Preserve misses as individual results
+  // so that one missing object cannot suppress a valid sibling.
+  async function pageItems({doc,page,items,active = () => true}) {
+    if (!active()) return cancelled
+    if (!positive(doc?.numPages)) return {error:'请先编译出完整 PDF。'}
+    if (!positive(page) || page>doc.numPages) return {error:'页码超出范围，当前 PDF 共 '+doc.numPages+' 页。'}
+    if (!Array.isArray(items) || !items.length || items.length>8 ||
+        items.some(item=>!['figure','table'].includes(item?.kind) || !positive(item.ordinal)))
+      return {error:'请指定该页的第几张图或第几个表。'}
+    try {
+      const data = await pageText(doc,page,cacheFor(doc),active)
+      if (!data || !active()) return cancelled
+      if (data.partial) return {error:'第 '+page+' 页的文字提取不完整，无法确认图表顺序。'}
+      if (items.some(item=>item.kind==='figure' && item.ordinal<=data.figures.length))
+        await graphics(doc,page,data,active)
+      if (!active()) return cancelled
+      const passagesHere = data.passages ||= passages(data.lines)
+      return {page,items:items.map(({kind,ordinal})=>{
+        const table = kind==='table', list = table ? data.tables : data.figures
+        const caption = list[ordinal-1]
+        if (!caption) return {kind,ordinal,error:'第 '+page+' 页未识别到第 '+ordinal+(table ? ' 个带编号的表格。' : ' 张带编号的插图。')}
+        const number = table ? caption.table : caption.number
+        const found = table ? tableArea(data,caption) : detail(page,data,ordinal-1)
+        const ref = new RegExp((table ? '(?:\\btab(?:le|\\.)|表)' : '(?:\\bfig(?:ure|\\.)|图)')+
+          '\\s*'+number+'(?![a-z0-9]|[.]\\d)','i')
+        const context = passagesHere.find(row=>row.text.length>30 && ref.test(row.text) &&
+          !/^(?:table|tab\.|figure|fig\.|图|表)\s*\d/i.test(row.text) &&
+          (row.box[3]<found.box[1] || row.box[1]>found.box[3]))?.text || ''
+        return {kind,ordinal,number,page,caption:found.caption,box:found.box,basis:found.basis,
+          labels:found.labels,content:found.labels.join('\n'),partial:found.partial,context}
+      })}
+    } catch {
+      return active() ? {error:'无法读取第 '+page+' 页的图表，请重新编译后再试。'} : cancelled
+    }
+  }
+
   function copyLocation(hit) {
     return {...hit,box:hit.box.slice(),objectBox:hit.objectBox.slice(),
       figureBox:hit.figureBox.slice(),labels:hit.labels.slice()}
@@ -432,6 +575,7 @@
         }
         if (!active()) return cancelled
         const entry = cache.index.get(n) || data
+        if (ordinal && entry.partial) return {error:'部分页面文字不完整，无法确认图序。请指定图号或页码。'}
         const numbers = entry.numbers || entry.figures.map(f => f.number)
         for (let i=0;i<numbers.length;i++) {
           if (ordinal ? --remaining !== 0 : numbers[i] !== figure) continue
@@ -441,7 +585,6 @@
         }
         if (ordinal && found) break
         partial ||= entry.partial
-        if (ordinal && partial) return {error:'部分页面文字不完整，无法确认图序。请指定图号或页码。'}
       }
       if (matches.length>1) return {error:'找到多个图 '+figure+'，请指定页码和该页第几张图。',pages:[...new Set(matches)]}
       partial ||= !page && doc.numPages>limit && !ordinal
@@ -468,7 +611,7 @@
     }
   }
 
-  const api = {resolve,passage}
+  const api = {resolve,passage,pageItems}
   if (typeof module !== 'undefined') module.exports = api
   else window.VoicePDF = api
 })()

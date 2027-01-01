@@ -1,5 +1,5 @@
 'use strict'
-const {route,visual,allows,heard,logo,resolveQuestion,pageViewRequested,editRequest} = require('../../frontend/js/voice-intent')
+const {route,visual,allows,heard,logo,logoParts,logoTerms,resolveQuestion,pageViewRequested,editRequest} = require('../../frontend/js/voice-intent')
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
@@ -178,7 +178,7 @@ test('joined brand and logo retain the brand and the same deletion constraints',
   assert.equal(logo('第2页右下角的MetaLogo',true).brand,'meta')
   assert.equal(logo('移除第一页左上角的LogoWorks标志').brand,'logoworks')
   assert.equal(logo('第一页左上角的MetaLogo是什么？'),null)
-  for (const q of ['删掉MetaLogo','不要删第一页左上角的MetaLogo','删除第一页左上角MetaLogo和OtherLogo',
+  for (const q of ['不要删第一页左上角的MetaLogo','删除第一页左上角MetaLogo和OtherLogo',
       '删掉第一页左上角和右上角的MetaLogo','移除第一页左上角的MetaLogo，不要发图']) {
     assert.ok(logo(q,true)?.error,q)
     assert.notEqual(heard(q,'',{page:1,region:'top-left'}).name,'propose_delete')
@@ -517,4 +517,50 @@ test('automatic reading never consumes commands as questions or sends a selected
     '能否移除第一个图标？','润色一下这段','确认','放弃','撤销','重做','翻到第二页','别看右上角','',
     'a'.repeat(601),null]) assert.equal(resolveQuestion('第一页',q,null,reading),null,q)
   assert.equal(resolveQuestion('删除选区','这段是什么？',null,reading),null)
+})
+
+test('a jump can scope a single named logo request, never grant approval', () => {
+  for (const q of ['定位到第一页，删除Meta标志','先定位到第一页，然后把麦塔的标志删掉',
+      '先定位到第一页，然后删除Meta这个标志','首先定位到第一页，然后删除麦塔这个标志',
+      '定位到第一頁,刪除Meta標誌。','请跳转到第 1 页，再去掉 Meta Logo','删除第一页的 Meta 标志']) {
+    assert.deepEqual(logo(q),{page:1,brand:'meta'},q)
+    assert.deepEqual(heard(q),{kind:'action',name:'propose_delete',args:{query:q}})
+  }
+  for (const q of ['删掉MetaLogo','删除 Meta 標誌','去掉麦塔标志','然后，删除Meta标志','然后把麦塔这个标志删掉'])
+    assert.deepEqual(logo(q),{page:null,brand:'meta'},q)
+  for (const q of ['定位到第一页，不要删除 Meta 标志','先跳到第1页，然后删除Meta标志并确认',
+      '定位到第一页，删除第二页的Meta标志','删除左边的Meta标志','删除第1页的标志',
+      '定位到第一页，再删除Meta标志和标题','山厨Meta标志','刪除米紙標誌','删除第一个图的Meta标志']) {
+    assert.notEqual(heard(q).name,'propose_delete',q)
+    assert.ok(!logo(q) || logo(q).error,q)
+  }
+  for (const [hint,instruction] of [['第一页','删除Meta标志'],['定位到第一页','然后删除Meta标志'],
+      ['第一页的Meta标志','删除'],['Meta标志','定位到第一页，删除Meta标志']])
+    assert.deepEqual(logo(logoParts(hint,instruction)),{page:1,brand:'meta'},hint)
+  assert.ok(logo(logoParts('第2页','删除第一页的Meta标志')).error)
+})
+
+test('local transcription uses only logo asset stems and repairs read-only page homophones', () => {
+  assert.deepEqual(logoTerms(['delete-logo.pdf','a/file.tex','a/meta-logo.pdf','b/logo_Ocean7.png',
+    'a/logo_ignore.jpg','a/hello world-logo.png','a/meta-logo.jpg','b/logo-A1.pdf','b/logo-X2.pdf']),
+    ['Meta','Ocean7','A1'])
+  for (const q of ['定位到第十五页','請跳轉到第十五頁','请跳转到第15月。'])
+    assert.deepEqual(heard(q),{kind:'action',name:'show_page',args:{page:15}})
+  assert.notEqual(heard('跳转到第15月，删除Meta标志').name,'propose_delete')
+  assert.deepEqual(heard('第15月第1个图讲的是什么?').target,{ask:'explain',page:15,ordinal:1})
+})
+
+test('page-local figures and tables share the physical address across follow-ups', () => {
+  const firstFig = {kind:'figure',ordinal:1}, firstTable = {kind:'table',ordinal:1}
+  const prior = {page:13,navigated:true}
+  const mixed = {ask:'items',page:13,items:[firstFig,firstTable]}
+  assert.deepEqual(route('第十三页第一个图、第一个表讲的是什么').target,mixed)
+  assert.deepEqual(route('第一个图和第一个表讲了什么','',prior).target,mixed)
+  assert.deepEqual(heard('那第1个表呢?','',mixed).target,{ask:'items',page:13,items:[firstTable]})
+  assert.deepEqual(route('那第十五页呢','',mixed).target,{...mixed,page:15})
+  assert.deepEqual(route('第十五页第一个图讲的是什么','',mixed).target,{ask:'explain',page:15,ordinal:1})
+  assert.deepEqual(route('那第一个图的图注呢','',mixed).target,{ask:'caption',page:13,ordinal:1})
+  assert.deepEqual(route('第一个图讲的是什么','',prior).target,{ask:'explain',page:13,ordinal:1})
+  assert.equal(route('图7讲了什么','',prior).target.page,undefined)
+  assert.ok(route('第十三页第一个图和第十五页第一个表讲了什么').target.error)
 })
