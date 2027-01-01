@@ -1,18 +1,19 @@
-"""Bounded XeTeX checkpoints for a single, local, side-effect-free edit.
+"""Bounded XeTeX checkpoints for local text and math edits.
 
 The running process retains all of XeTeX's state before the input gate. A
-successful pass must ship the actual changed page and one unchanged successor.
-The successor, PDF navigation, source positions and auxiliary writes are
-independent witnesses. Never publish the truncated output of this process.
+successful pass must ship the changed pages and either reach a matching
+native page-builder boundary or ship an unchanged successor. PDF navigation,
+source positions and auxiliary writes are independent checks. Never publish the truncated output of this process.
 """
 import os
 from pathlib import Path
 import re
 import secrets
+import struct
 from typing import NamedTuple
 import zlib
 
-from . import synctex
+from . import synctex, tex_kernel
 
 # Loaded lazily: the app can run entirely without the optional PDF library.
 _LIMIT = 512 * 1024
@@ -40,6 +41,9 @@ class Plan(NamedTuple):
     total: int
     raw: bytes
     body: bytes
+    through: int = 0  # Last affected anchor. Nonzero only for a native cut.
+    prepared: object = None
+    chunks: tuple = ()
 
 
 class Result(NamedTuple):
@@ -150,8 +154,25 @@ def arm(worker, source, body, overlay):
                 worker.prefix = gate
                 worker.remainder = source[len(gate):]
         worker.original = body
+        if info.sync.boundaries:
+            raw = _unpack(info.sync)
+            worker.layout = (raw, _pages(raw))
     except (OSError, ValueError, ImportError, zlib.error):
         return
+
+
+def _block(data):
+    # A byte-aligned, independent deflate block can be reused after edits
+    # to earlier pages. Do not concatenate separate gzip members: mapping()
+    # rejects trailing data. The whole stream gets a fresh CRC at commit.
+    encoder = zlib.compressobj(1, wbits=-15)
+    return encoder.compress(data) + encoder.flush(zlib.Z_FULL_FLUSH)
+
+
+def prepare_blocks(worker):
+    raw, pages = worker.layout
+    starts = [0] + [a for a, _ in pages] + [len(raw)]
+    worker.chunks = tuple(_block(raw[a:b]) for a, b in zip(starts, starts[1:]))
 
 
 def _changes(old, new):
@@ -229,7 +250,7 @@ def _pages(raw):
     return pages
 
 
-def _locate(index, raw, pages, focus, line):
+def _locate(index, raw, pages, focus, line, *, span=False):
     paths = {focus.as_posix().encode(), (index.cwd / focus).as_posix().encode()}
     hits = [tag for tag, name in re.findall(br'\nInput:(\d+):([^\n]*)', raw) if name in paths]
     if len(hits) != 1:
@@ -237,7 +258,37 @@ def _locate(index, raw, pages, focus, line):
     # A source line split across pages cannot use a single-page checkpoint.
     expr = re.compile(br'\n[gkx(]' + hits[0] + b',%d:' % line)
     numbers = [i for i, (a, b) in enumerate(pages, 1) if expr.search(raw, a-1, b)]
+    if span and numbers and numbers[-1] - numbers[0] + 1 == len(numbers):
+        return numbers
     return numbers[0] if len(numbers) == 1 else None
+
+
+# Conservative lexical filter for content that can be captured for later
+# output. A saved box, float, footnote or user macro argument can live outside
+# both the current page and XeTeX's contribution list.
+_CONTEXT = re.compile(br'\\(begin|end)\{([A-Za-z*]+)\}|\\.|%[^\n]*|[{}]')
+_FLOW = {b'document', b'abstract', b'itemize', b'enumerate', b'description',
+         b'align', b'align*', b'equation', b'equation*', b'displaymath'}
+
+
+def _flow_context(data, line):
+    position = 0
+    for _ in range(line):
+        position = data.index(b'\n', position) + 1
+    depth, stack = 0, []
+    for m in _CONTEXT.finditer(data, 0, position):
+        if m[1] == b'begin':
+            stack.append(m[2])
+        elif m[1] == b'end':
+            if not stack or stack.pop() != m[2]:
+                return False
+        elif m[0] == b'{':
+            depth += 1
+        elif m[0] == b'}':
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and all(env in _FLOW for env in stack)
 
 
 def plan(worker, data):
@@ -248,8 +299,11 @@ def plan(worker, data):
     if not changes:
         return
     index = worker.info.sync
-    raw = _unpack(index)
-    pages = _pages(raw)
+    if getattr(worker, 'layout', None):
+        raw, pages = worker.layout
+    else:
+        raw = _unpack(index)
+        pages = _pages(raw)
     if len(pages) < 12:
         return
     if worker.remainder is None and not data.startswith(worker.prefix):
@@ -265,8 +319,20 @@ def plan(worker, data):
         lines = [worker.prefix.count(b'\n') + 1]
     else:
         body = data[len(worker.prefix):] if worker.remainder is None else worker.remainder
+        if not _flow_context(old, changes[0]):
+            return
         previous = old.split(b'\n')
         lines = [_anchor(previous, n) for n in changes]
+    if getattr(worker, 'kernel', False) and len(index.boundaries) == len(pages)*8:
+        locations = [_locate(index, raw, pages, worker.focus, n, span=True) for n in lines]
+        if not all(locations):
+            return
+        hits = {i for group in locations for i in group}
+        first, last = min(hits), max(hits)
+        if last-first+1 != len(hits) or last >= len(pages):
+            return
+        tex_kernel.request(worker.out, first, last, index.boundaries)
+        return Plan(first, len(pages), raw, body, last, worker.prepared_pdf, worker.chunks)
     found = {_locate(index, raw, pages, worker.focus, line) for line in lines}
     if len(found) != 1:
         return
@@ -276,11 +342,13 @@ def plan(worker, data):
     return Plan(page, len(pages), raw, _STOP % (page + 1) + body)
 
 
-def _merge_map(base, cut, plan):
-    """Replace only the new page's source records, retaining all later inputs."""
+def _merge_map(base, cut, plan, last=None):
+    """Replace a contiguous span of source records, retaining later inputs."""
     raw, partial = plan.raw, _unpack(cut)
     old, new = _pages(raw), _pages(partial)
-    if len(new) != plan.page + 1:
+    last = last or plan.page
+    if not (1 <= plan.page <= last < len(old) == plan.total
+            and len(new) == last + (not plan.through)):
         return
     # Match actual input tags, including paths and repeated loads. Refuse an
     # unexpected namespace rather than pointing into a different source file.
@@ -295,20 +363,39 @@ def _merge_map(base, cut, plan):
                 name = b''
             entries.append((tag, name))
         return entries
-    if inputs(raw, base.cwd, old[plan.page][1]) != inputs(partial, cut.cwd, new[-1][1]):
+    if inputs(raw, base.cwd, old[len(new)-1][1]) != inputs(partial, cut.cwd, new[-1][1]):
         return
     for i, (a, b) in enumerate(new):
         u, v = old[i]
-        if i != plan.page - 1 and raw[u:v].rsplit(b'\n!', 1)[0] != partial[a:b].rsplit(b'\n!', 1)[0]:
+        if not plan.page - 1 <= i < last and raw[u:v].rsplit(b'\n!', 1)[0] != partial[a:b].rsplit(b'\n!', 1)[0]:
             return
-    u, v = old[plan.page-1]
-    a, b = new[plan.page-1]
+    u, v = old[plan.page-1][0], old[last-1][1]
+    # Keep original Input records between pages: a cut's absolute paths
+    # belong to a different, disposable directory.
+    pieces = []
+    for i in range(plan.page-1, last):
+        if pieces:
+            pieces.append(raw[old[i-1][1]:old[i][0]])
+        pieces.append(partial[new[i][0]:new[i][1]])
     # This packed payload is internal to synctex.mapping, which reads only
     # source records sequentially, never SyncTeX's optional seek offsets.
-    encoder = zlib.compressobj(1, wbits=31)
-    packed = encoder.compress(raw[:u] + partial[a:b] + raw[v:]) + encoder.flush()
+    if plan.chunks:
+        if len(plan.chunks) != len(old) + 1:
+            return
+        end = old[last][0]
+        revised = b''.join(pieces) + raw[v:end]
+        crc = zlib.crc32(raw[:u])
+        crc = zlib.crc32(revised, crc)
+        crc = zlib.crc32(raw[end:], crc)
+        trailer = struct.pack('<II', crc, u + len(revised) + len(raw) - end)
+        packed = (b'\x1f\x8b\x08\0\0\0\0\0\x04\xff' + b''.join(plan.chunks[:plan.page])
+                  + _block(revised) + b''.join(plan.chunks[last+1:]) + b'\x03\0' + trailer)
+    else:
+        encoder = zlib.compressobj(1, wbits=31)
+        packed = encoder.compress(raw[:u] + b''.join(pieces) + raw[v:]) + encoder.flush()
     if len(packed) <= synctex._PACKED:
-        return synctex.Index(secrets.token_hex(16), base.cwd, packed)
+        records = cut.boundaries + base.boundaries[last*8:] if plan.through else b''
+        return synctex.Index(secrets.token_hex(16), base.cwd, packed, records)
 
 
 def complete(main, base, original, seed, candidate, planned, job):
@@ -334,11 +421,19 @@ def complete(main, base, original, seed, candidate, planned, job):
         if not written or not seed[name].startswith(written):
             return
     cut = synctex.capture(out / (main.stem + '.synctex.gz'), cwd)
-    index = cut and _merge_map(base.sync, cut, planned)
+    last = planned.page
+    if cut and planned.through:
+        actual = tex_kernel.trace(out)
+        last = tex_kernel.convergence(base.sync.boundaries, actual, planned.page, planned.through)
+        if not last:
+            return
+        cut = cut._replace(boundaries=actual)
+    index = cut and _merge_map(base.sync, cut, planned, last)
     if not index:
         return
     job.check()
     result = out.parent / 'incremental.pdf'
-    if page_pdf.merge(original, out / (main.stem + '.pdf'), result, planned.page, planned.total):
+    if page_pdf.merge(original, out / (main.stem + '.pdf'), result, planned.page, planned.total,
+                      last=last, witness=not planned.through, prepared=planned.prepared):
         job.check()
         return Result(result, index, base.rules, seed, planned.page)

@@ -118,9 +118,14 @@ On macOS or Linux with standby TeX support, run this once using the Python inter
 python3 tools/setup_page_engine.py
 ```
 
-After a complete build, opening or returning to a source file can start one isolated XeTeX process. It expires after 20 idle seconds. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and an unambiguous SyncTeX location. Single-page edits on the first 24 pages may qualify if at least two later pages remain. Supported edits include up to five adjacent lines of plain text and some formula changes, preserving line counts.
+For cross-page edits, follow the [native build instructions](../tools/native_build/README.md), run `python3 tools/setup_native_engine.py` and restart. The app detects the optional binary automatically.
 
-XeTeX typesets the changed page and its successor with the original template. The editor checks the following page, source map, auxiliary file prefixes and PDF navigation before replacing the changed page contents and fonts in a complete PDF. Trial outputs stay private until confirmation. Reflow across pages, structural edits, failed checks and unavailable dependencies fall back to normal builds. Custom macros can have nonlocal effects. Shift-click Compile for a full run before submission. Set `OPENCOCONUT_PAGE_ENGINE=0` to disable page builds.
+After a complete build, opening or returning to a source file can start one isolated XeTeX worker. It expires after 20 idle seconds. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and a clear SyncTeX location. Edits can change up to five adjacent lines of plain text or one line of an existing simple formula, preserving source line counts.
+
+- **Native engine** workers can wait just before reading the selected chapter. They follow reflow for up to six pages starting at the first affected page, stopping when the page-builder fingerprint matches and at least one later page remains. Unresolved reflow falls back to a regular build.
+- **Stock engine** workers support single-page edits on the first 24 pages with at least two later pages remaining. They typeset the next page to check that it stays unchanged.
+
+Both paths check source positions, auxiliary file prefixes and PDF navigation before merging into a complete PDF. Trial results stay private until confirmation. A page fingerprint cannot capture all TeX state, including arbitrary macro side effects. Shift-click Compile for a full run before submission. Set `OPENCOCONUT_NATIVE=0` to disable the native binary or `OPENCOCONUT_PAGE_ENGINE=0` to disable both page optimizations.
 
 ### Measuring edits with no matching PDF
 
@@ -132,7 +137,17 @@ Run this on your own source ZIP. Replace the filename and all three snippets. Th
 python3 tools/benchmark_edits.py paper.zip --edit main.tex 'original text' 'trial text' 'manual text'
 ```
 
-The `incremental_page` field identifies the replaced page. Zero means a normal build. The values `full_ms` and `validation_ms` measure a complete PDF build and a trial respectively. Local previews do not count. Compare first builds, immediate edits and edits after idle time separately.
+The `incremental_page` field identifies the first replaced page. Zero means a normal build. The `native_cut` flag indicates a successful engine-level stop. The values `full_ms` and `validation_ms` measure a complete PDF build and a trial respectively. Local previews do not count. Compare first builds, immediate edits and edits after idle time separately.
+
+On an Apple M5 with cached packages, five fresh copies of the 93-page [Llama 3 report](https://arxiv.org/abs/2407.21783) took a median 12.46 s to build initially. File preparation took a median 270 ms, followed by two seconds of editing time. Median backend timings in milliseconds follow.
+
+| Edit | Manual | Trial |
+| --- | ---: | ---: |
+| Formula on page 8 | 279 | 291 |
+| Two lines of prose on page 1 | 224 | 234 |
+| Shorten a paragraph so text flows back from page 2 | 687 | 695 |
+
+The [individual measurements](benchmarks/xetex-kernel-93p.csv) include one stock comparison (`baseline`), five warmed runs (1–5) and one run immediately after preparation (0). Immediate edits took 1,208–1,778 ms. In a separate Chromium run, click-to-display times were 425, 390 and 890 ms respectively. Use `--capture NEW_DIR` to keep complete PDFs and `python3 tools/verify_edit_pdfs.py FULL_DIR INCREMENTAL_DIR --pages 93` with PyMuPDF to compare text positions, pixels, links and outlines.
 
 ### Local compiler timings
 

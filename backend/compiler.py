@@ -16,7 +16,7 @@ from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, hardware, stage_plan, tex_compat
 from . import page_checkpoint, pdf_speed, preamble, table_pass
-from . import synctex
+from . import synctex, tex_kernel
 
 _ENGINE = engine_path().resolve()
 _LOCK = threading.Lock()
@@ -491,8 +491,25 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, park
                 continue
             with tempfile.TemporaryFile() as log:
                 execute = job.run if job else subprocess.run
-                run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
-                              timeout=deadline - time.monotonic())
+                options = {}
+                if (sync and stamp and job and getattr(job, 'client', None) and tex_kernel.enabled()
+                        and sum(v[2] for k, v in stamp.items() if v[0] != 'dir' and k.endswith('.tex')) >= 16384):
+                    options['env'] = tex_kernel.configure(args, out)
+                try:
+                    run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                                  timeout=deadline - time.monotonic(), **options)
+                except OSError:
+                    if not options:
+                        raise
+                    run = None
+                if options and (run is None or run.returncode):
+                    job.check()
+                    # Retry with a fresh output directory and the original
+                    # executable if the optional build cannot load or run.
+                    original = work / (mode + '-stock')
+                    args, cwd, out, deps = _stage(main, warm, mode, original, overlay, sync, stamp)
+                    run = execute(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                                  timeout=deadline - time.monotonic())
                 pdf = out / main.with_suffix('.pdf').name
                 if run.returncode or not _complete(pdf):
                     if mode != 'clean':
@@ -522,6 +539,8 @@ def _compile(main, warm, probe, deadline, work, overlay, job, *, sync=True, park
             warm = seed
             continue
         index = synctex.capture(pdf.with_suffix('.synctex.gz'), cwd) if sync else None
+        if index:
+            index = index._replace(boundaries=tex_kernel.trace(out))
         try:
             rules = build_graph.inputs(main, out, deps) if seed else None
         except (OSError, ValueError):
@@ -652,15 +671,20 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             prepared = _promote_trial(main, previous, stamp, minute, job)
             if prepared:
                 return prepared
-        overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
+        interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
+        fast = preamble.saved_chapter(main, previous.metadata, stamp) if interactive and previous else None
+        if fast:
+            overlay, notes = fast, previous.metadata.notes
+            native = None
+        else:
+            overlay, notes = ({}, ()) if strict else tex_compat.prepare(main, stamp)
+            native = overlay.copy()
+            if not force and not strict:
+                pdf_speed.prepare(main, stamp, overlay, job)
         layout = None if force or strict else _layout_stamp(stamp)
-        native = overlay.copy()
-        if not force and not strict:
-            pdf_speed.prepare(main, stamp, overlay, job)
         warm = previous.seed if previous and notes == previous.metadata.notes else {}
         probe = (bool(warm) and previous.metadata.comparable
                  and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
-        interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
         with ExitStack() as stack, tempfile.TemporaryDirectory() as work:
             def stage(directory, seed, sync):
                 if stamp and (str(main.with_suffix('.bbl')) in stamp or page_checkpoint.supported(sync)):
@@ -689,6 +713,13 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                                        finish_page=page_finisher(main, previous.metadata, job))
             else:
                 preamble.clear()
+            if fast and not isinstance(parked, page_checkpoint.Result):
+                # A rejected speculative run must never change the regular
+                # compiler's staging rules or its diagnostics.
+                parked = None
+                overlay, notes = tex_compat.prepare(main, stamp)
+                native = overlay.copy()
+                pdf_speed.prepare(main, stamp, overlay, job)
             # Without BibTeX the normal engine can converge in one pass. Only
             # probe such a manuscript when the earlier pass actually survived.
             probe = probe and (parked is not None or Path(main.with_suffix('.bbl').name) in warm)

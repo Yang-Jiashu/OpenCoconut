@@ -5,6 +5,7 @@ expiry or pipe failure falls back to the normal compiler. Nothing is dumped
 to a format file, and only an exact byte-for-byte prefix can be reused.
 """
 import atexit
+import hashlib
 import os
 import re
 import subprocess
@@ -15,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 
-from . import hardware, page_checkpoint, tex_compat
+from . import hardware, page_checkpoint, tex_compat, tex_kernel
 
 _IDLE_SECONDS = 20
 _RAPID_SECONDS = 0.9
@@ -39,6 +40,8 @@ _INPUTS = ('.tex', '.ltx', '.sty', '.cls', '.cfg', '.clo', '.def', '.bbl',
 _lock = threading.Lock()
 _idle = None
 _consuming = None
+_reaper = ThreadPoolExecutor(max_workers=1, thread_name_prefix='tex-cleanup')
+_reaping = threading.BoundedSemaphore(1)
 
 
 def _source(main, overlay):
@@ -128,7 +131,8 @@ atexit.register(clear)
 
 
 class _Pass:
-    timer = child = writer = None
+    timer = child = writer = prepared_pdf = None
+    kernel = chapter_gate = False
 
     def __init__(self, main, info, overlay, prefix, source, focus):
         self.main = main
@@ -156,11 +160,23 @@ class _Pass:
             if not self.isolated or slot.is_symlink() or not slot.resolve().is_relative_to(self.cwd):
                 raise ValueError('Expected a private chapter')
             slot.write_bytes(br'\errmessage{Premature chapter read}')
-        primary.unlink()
-        primary.symlink_to('/dev/fd/0')
+        env = options[0] if options else None
+        if (self.isolated and getattr(self, 'original', None) and self.info.sync.boundaries
+                and tex_kernel.enabled()):
+            env = tex_kernel.configure(args, self.out, env, parked=True)
+            self.kernel = True
+            if self.remainder is not None:
+                env['OC_XETEX_FOCUS_V1'] = self.focus.as_posix()
+                self.chapter_gate = True
+        if not self.chapter_gate:
+            primary.unlink()
+            primary.symlink_to('/dev/fd/0')
         self.child = subprocess.Popen([args[0], '--only-cached', *args[1:]], cwd=self.cwd,
                                       stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, env=options[0] if options else None)
+                                      stderr=subprocess.DEVNULL, env=env)
+        if self.chapter_gate:
+            self.tail = b''
+            return
         # XeTeX sniffs two BOM bytes and cannot rewind a pipe. Initial ASCII
         # spaces are ignored at the start of the first ordinary LaTeX line,
         # including on engines that put the sniffed bytes back.
@@ -234,6 +250,9 @@ class _Pass:
                 self.child.wait(timeout=1)
             with suppress(OSError):
                 self.child.stdin.close()
+        if self.prepared_pdf is not None:
+            self.prepared_pdf.close()
+            self.prepared_pdf = None
         with suppress(OSError):
             self.temp.cleanup()
 
@@ -335,6 +354,21 @@ def prepare(main, info, overlay, stage, edit_line=None, *, focus=None):
         if worker.clock_free:
             page_checkpoint.arm(worker, source, body, overlay)
         worker.start(stage)
+        if worker.kernel:
+            page_checkpoint.prepare_blocks(worker)
+            if worker.chapter_gate:
+                path = main.parent / target
+                with path.open('rb') as stream:
+                    worker.disk_body = stream.read(_MAX_SOURCE + 1)
+            from . import compiler, page_pdf
+            with compiler._CACHE_LOCK:
+                entry = compiler._cache.lookup(main)
+                original = entry.export() if entry and entry.metadata is info else None
+            if original:
+                try:
+                    worker.prepared_pdf = page_pdf.prepare(original)
+                finally:
+                    original.unlink(missing_ok=True)
         return worker
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         if worker:
@@ -378,7 +412,41 @@ def _release(worker):
     global _consuming
     with _lock:
         _consuming = None
+    # Once the child is reaped and the complete PDF has independent owners,
+    # removing hundreds of *private* input files can run off the request path.
+    if worker.kernel and worker.child.poll() is not None and _reaping.acquire(False):
+        try:
+            _reaper.submit(worker.close).add_done_callback(lambda _: _reaping.release())
+            return
+        except RuntimeError:
+            _reaping.release()
     worker.close()
+
+
+def saved_chapter(main, previous, stamp):
+    """Reuse the isolated raster and compatibility overlays for a literal edit.
+
+    Match the original on-disk bytes, not just the transformed chapter. Only
+    edits for which the trial path can patch the same literal lines qualify.
+    """
+    with _lock:
+        worker = _idle
+        if (not worker or not worker.chapter_gate or not stamp
+                or not worker.matches(main, previous, stamp, worker.overlay)):
+            return
+        focus = worker.focus
+    path = main.parent / focus
+    key = stamp.get(str(path))
+    if not key or key[0] == 'dir' or key[2] > _MAX_SOURCE:
+        return
+    try:
+        with path.open('rb') as stream:
+            data = stream.read(_MAX_SOURCE + 1)
+        if (len(data) == key[2] and len(worker.disk_body) <= _MAX_SOURCE
+                and previous.graph and previous.graph.sources.get(str(path)) == hashlib.sha256(worker.disk_body).digest()):
+            return trial_overlay(main, previous, focus, worker.disk_body, data)
+    except OSError:
+        return
 
 
 def ready(main, info, focus):
@@ -451,6 +519,8 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
         if planned:
             body = worker.tail + planned.body
             worker.stopping = True
+        if worker.chapter_gate:
+            body = b'G'
         if not body:
             return
         with _lock:

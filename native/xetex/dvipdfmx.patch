@@ -1,0 +1,30 @@
+--- a/crates/engine_xdvipdfmx/xdvipdfmx/dvipdfmx.c
++++ b/crates/engine_xdvipdfmx/xdvipdfmx/dvipdfmx.c
+@@ -370,7 +370,10 @@
+ 
+   pdf_font_set_deterministic_unique_tags(deterministic_tags ? 1 : 0);
+ 
+-  pdf_init_fontmaps(); /* This must come before parsing options... */
++  /* OpenCoconut: a single-pass worker may already have loaded these maps. */
++  extern int oc_maps_ready;
++  if (!oc_maps_ready)
++    pdf_init_fontmaps();
+ 
+   /* We used to read the config file here. It synthesized command-line
+    * arguments, so we emulate the default TeXLive config file by copying those
+@@ -385,9 +388,12 @@
+   pdfdecimaldigits = 5;
+   image_cache_life = -2;
+   ttpi_source_date_epoch = build_date;
+-  pdf_load_fontmap_file("pdftex.map", FONTMAP_RMODE_APPEND);
+-  pdf_load_fontmap_file("kanjix.map", FONTMAP_RMODE_APPEND);
+-  pdf_load_fontmap_file("ckx.map", FONTMAP_RMODE_APPEND);
++  if (!oc_maps_ready) {
++    pdf_load_fontmap_file("pdftex.map", FONTMAP_RMODE_APPEND);
++    pdf_load_fontmap_file("kanjix.map", FONTMAP_RMODE_APPEND);
++    pdf_load_fontmap_file("ckx.map", FONTMAP_RMODE_APPEND);
++  }
++  oc_maps_ready = 0;
+ 
+   if (pagespec) {
+     select_pages(pagespec);

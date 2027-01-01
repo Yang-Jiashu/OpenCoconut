@@ -24,6 +24,7 @@ class Index(NamedTuple):
     token: str
     cwd: Path
     packed: bytes
+    boundaries: bytes = b''
 
 
 def capture(path, cwd):

@@ -4,6 +4,7 @@ The caller verifies TeX state and source dependencies. Here we keep the
 original page tree, outlines and link targets. A cut can contain forward
 links whose destinations do not exist until the rest of the book is present.
 """
+import io
 import os
 import platform
 import re
@@ -16,6 +17,7 @@ from .paths import VENDOR
 
 _lock = threading.Lock()
 _pdf = None
+_MAX_BUFFER = 32 * 1024 * 1024
 
 
 def available():
@@ -52,8 +54,8 @@ def _outlines(root):
         if node.objgen in seen:
             raise ValueError('Cyclic outline')
         seen.add(node.objgen)
-        fields = {k: v for k, v in node.items()
-                  if k not in ('/Parent', '/First', '/Last', '/Prev', '/Next')}
+        # Avoid materializing values for pointers back into the tree.
+        fields = {k: node[k] for k in node.keys() - {'/Parent', '/First', '/Last', '/Prev', '/Next'}}
         rows.append((depth, fields))
         if '/Next' in node:
             stack.append((node.Next, depth))
@@ -62,7 +64,7 @@ def _outlines(root):
     return rows
 
 
-def _navigation(doc, count):
+def _navigation(doc, count=None):
     root = doc.Root
     if doc.is_encrypted or root.keys() - {
             '/Type', '/Pages', '/Outlines', '/PageMode', '/OpenAction', '/Names'}:
@@ -85,11 +87,63 @@ def _navigation(doc, count):
     return doc.pdf_version, info, root.get('/PageMode'), action, outlines, anchors
 
 
+class _Prepared:
+    """One private PDF awaiting a single merge, possibly on another thread."""
+
+    def __init__(self, doc, data):
+        self.lock = threading.Lock()
+        self.doc = doc
+        self.data = data
+        self.navigation = _navigation(doc)
+
+    def take(self, base):
+        # Each export has a new filename. A path, timestamp, or page count is
+        # insufficient to bind this mutable document to the current revision.
+        with self.lock:
+            if self.doc is None or base.stat().st_size != len(self.data):
+                raise ValueError('Expired PDF')
+            with base.open('rb') as stream:
+                if stream.read(len(self.data) + 1) != self.data:
+                    raise ValueError('Base PDF changed')
+            doc, nav = self.doc, self.navigation
+            self.doc = self.navigation = self.data = None
+            return doc, nav
+
+    def close(self):
+        with self.lock:
+            if self.doc is not None:
+                self.doc.close()
+                self.doc = self.navigation = self.data = None
+
+
+def prepare(base):
+    """Use idle time to parse a bounded snapshot and resolve its navigation."""
+    if not available():
+        return
+    doc = None
+    try:
+        if base.stat().st_size > _MAX_BUFFER:
+            return
+        with base.open('rb') as stream:
+            data = stream.read(_MAX_BUFFER + 1)
+        if len(data) > _MAX_BUFFER:
+            return
+        # The source is a temporary export which may be unlinked immediately.
+        doc = _pdf.open(io.BytesIO(data), attempt_recovery=False)
+        return _Prepared(doc, data)
+    except Exception:
+        if doc is not None:
+            doc.close()
+
+
 def _fonts(fonts):
     # Subset tags vary with the glyphs used by the omitted pages.
-    return {k: (font.get('/Subtype'), re.sub(r'^/[A-Z]{6}\+', '/', str(font.BaseFont)),
-                font.get('/Encoding'))
-            for k, font in fonts.items()}
+    out = {}
+    for key in fonts.keys():
+        font = fonts[key]
+        name = re.sub(r'^/[A-Z]{6}\+', '/', str(font.BaseFont))
+        out[key] = (font.get('/Subtype'), name, font.get('/Encoding'))
+    return out
 
 
 def _contents(page):
@@ -132,32 +186,63 @@ def _agrees(before, after, changed):
             any(left[k] != right[k] for k in left.keys() - {'/Font'}) or
             _fonts(left.get('/Font', {})) != _fonts(right.get('/Font', {}))):
         return False
-    return (_contents(before) != _contents(after)) == changed
+    return True
 
 
-def merge(base, cut, dest, page, total):
-    """Patch page (1-based) only after checking the next complete page."""
-    if not 1 <= page < total or not available():
+def merge(base, cut, dest, page, total, last=None, *, witness=True, prepared=None):
+    """Patch a 1-based inclusive span after verifying the untouched prefix.
+
+    Ordinary stopped TeX runs must include an unchanged successor. Only a
+    caller that verified convergence in the engine may omit that witness.
+    """
+    if last is None:
+        last = page
+    if not 1 <= page <= last < total or not available():
         return False
     tmp = None
     try:
         if dest.resolve() in {base.resolve(), cut.resolve()}:
             return False
         options = dict(attempt_recovery=False, access_mode=_pdf.AccessMode.mmap)
-        with _pdf.open(base, **options) as full, _pdf.open(cut, **options) as part:
-            if (len(full.pages) != total or len(part.pages) != page + 1 or
-                    _navigation(full, page + 1) != _navigation(part, page + 1)):
+        count = last + int(witness)
+        source_doc, previous = prepared.take(base) if prepared else (_pdf.open(base, **options), None)
+        with source_doc as full, _pdf.open(cut, **options) as part:
+            if len(full.pages) != total or len(part.pages) != count:
                 return False
-            for i, candidate in enumerate(part.pages):
-                if not _agrees(full.pages[i], candidate, i == page - 1):
+            if prepared:
+                *details, anchors = previous
+                nav = (*details, {k: v for k, v in anchors.items() if v[0] < count})
+            else:
+                nav = _navigation(full, count)
+            if nav != _navigation(part, count):
+                return False
+            replaced = False
+            for i, candidate in enumerate(part.pages, 1):
+                target = full.pages[i - 1]
+                changed = _contents(target) != _contents(candidate)
+                # A native stop can include one final unchanged page. Never
+                # accept an entirely unchanged span as a successful edit.
+                if changed != (page <= i <= last) and (witness or i != last):
                     return False
-            target, source = full.pages[page - 1], part.pages[page - 1]
-            # Import the matching glyph subsets and encodings as a unit.
-            target.Resources = full.copy_foreign(part.make_indirect(source.Resources))
-            target.Contents = full.copy_foreign(part.make_indirect(source.Contents))
+                if not _agrees(target, candidate, changed):
+                    return False
+                if changed:
+                    # Import the matching glyph subsets and encodings as a unit.
+                    target.Resources = full.copy_foreign(part.make_indirect(candidate.Resources))
+                    target.Contents = full.copy_foreign(part.make_indirect(candidate.Contents))
+                    replaced = True
+            if not replaced:
+                return False
+            # QPDF issues many small writes. Batch them, preserving encoded
+            # image streams instead of decoding full-resolution artwork.
             with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stream:
                 tmp = stream.name
-                full.save(stream)
+                if base.stat().st_size <= _MAX_BUFFER:
+                    with io.BytesIO() as data:
+                        full.save(data, stream_decode_level=_pdf.StreamDecodeLevel.none)
+                        stream.write(data.getbuffer())
+                else:
+                    full.save(stream)
             if full.get_warnings() or part.get_warnings():
                 return False
         os.replace(tmp, dest)

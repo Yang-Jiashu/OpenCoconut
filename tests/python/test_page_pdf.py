@@ -96,6 +96,66 @@ class PagePdfTests(unittest.TestCase):
                 self.assertFalse(self.merge())
                 self.assertEqual(self.dest.read_bytes(), b'previous')
 
+    def test_cross_page_reflow_updates_both_pages_and_checks_successor(self):
+        self.write(self.cut, ['first', 'second', 'three'])
+        self.assertTrue(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, last=2))
+        with self.pdf.open(self.dest) as doc:
+            self.assertEqual(len(doc.pages), 4)
+            for page, word in zip(doc.pages, [b'first', b'second', b'three', b'four']):
+                self.assertIn(word, page.Contents.read_bytes())
+            link = doc.pages[1].Annots[0].A
+            names = self.pdf.NameTree(doc.Root.Names.Dests)
+            self.assertEqual(names[str(link.D)][0].objgen, doc.pages[3].objgen)
+        saved = self.dest.read_bytes()
+        for words in (['first', 'second'], ['first', 'second', 'drift']):
+            self.write(self.cut, words)
+            self.assertFalse(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, last=2))
+            self.assertEqual(saved, self.dest.read_bytes())
+
+    def test_engine_boundary_accepts_final_unchanged_page_but_rejects_prefix_drift(self):
+        for words, valid in ((['one', 'new'], True),
+                             (['one', 'new', 'changed'], True),
+                             (['one', 'new', 'three'], True),
+                             (['one', 'two', 'three'], False),
+                             (['drift', 'new', 'three'], False)):
+            with self.subTest(words=words):
+                self.write(self.cut, words)
+                self.assertIs(page_pdf.merge(self.base, self.cut, self.dest,
+                                             2, 4, last=len(words), witness=False), valid)
+
+    def test_parsed_snapshot_is_bound_to_bytes_and_single_use(self):
+        self.write(self.cut, ['first', 'second', 'three'])
+        export = self.base.with_name('export.pdf')
+        export.write_bytes(self.base.read_bytes())
+        ready = page_pdf.prepare(export)
+        self.assertIsNotNone(ready)
+        self.addCleanup(ready.close)
+        export.unlink()
+        self.assertTrue(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, 2, prepared=ready))
+        self.assertFalse(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, 2, prepared=ready))
+
+        ready = page_pdf.prepare(self.base)
+        self.addCleanup(ready.close)
+        data = self.base.read_bytes()
+        self.base.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        self.assertFalse(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, 2, prepared=ready))
+        self.base.write_bytes(data)
+        ready.close()
+        self.assertFalse(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, 2, prepared=ready))
+
+    def test_prepared_navigation_rejects_moved_anchor_and_bad_input(self):
+        def move(doc, names):
+            names['dest-1'][3] = 220
+        self.write(self.cut, ['first', 'second', 'three'], move)
+        ready = page_pdf.prepare(self.base)
+        self.addCleanup(ready.close)
+        self.assertFalse(page_pdf.merge(self.base, self.cut, self.dest, 1, 4, 2, prepared=ready))
+        self.assertFalse(self.dest.exists())
+        self.cut.write_bytes(b'bad input')
+        self.assertIsNone(page_pdf.prepare(self.cut))
+        with patch.object(page_pdf, '_MAX_BUFFER', 32):
+            self.assertIsNone(page_pdf.prepare(self.base))
+
     def test_failure_or_unavailable_dependency_leaves_no_output(self):
         self.cut.write_bytes(b'broken')
         self.assertFalse(self.merge())

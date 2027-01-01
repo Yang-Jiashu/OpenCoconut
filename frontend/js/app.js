@@ -270,7 +270,7 @@ async function runBuild(job, resume, refresh) {
     const label = changedPage ? '增量编译成功' : replay === 'trial' ? '已复用试编译 PDF' :
       replay === 'revision' ? '已恢复版本 PDF' : reused ? '已复用 PDF' : '编译成功'
     status(label + ' · ' + pages + ' 页 · ' + elapsed + ' ms')
-    $('status').title = (changedPage ? '已用 TeX 重排第 ' + changedPage + ' 页并核对下一页，保留未变页面。'
+    $('status').title = (changedPage ? '已从第 ' + changedPage + ' 页起用 TeX 重排受影响的页面，并保留其余页面。'
       : replay === 'trial' ? '已核对保存内容和项目依赖，沿用刚才试编译的完整 PDF 和源码定位。'
       : replay ? '编译依赖与已编译版本一致，直接复用该版本的完整 PDF 和源码定位。'
       : blob === null ? 'PDF 未变化，已复用预览。' : '') +

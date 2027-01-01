@@ -1,0 +1,133 @@
+--- a/crates/engine_xetex/xetex/xetex-shipout.c
++++ b/crates/engine_xetex/xetex/xetex-shipout.c
+@@ -44,9 +44,12 @@
+ static void dvi_font_def(internal_font_number f);
+ 
+ 
++#include "oc_boundary.h"
++
+ void
+ initialize_shipout_variables(void)
+ {
++    oc_begin();
+     output_file_name = 0;
+     dvi_buf = xmalloc_array(eight_bits, DVI_BUF_SIZE);
+     dvi_limit = DVI_BUF_SIZE;
+@@ -288,6 +291,7 @@
+     ttstub_output_flush(rust_stdout);
+     flush_node_list(p);
+     synctex_teehs();
++    oc_page();
+ }
+ 
+ 
+--- a/crates/engine_xetex/xetex/xetex-xetex0.c
++++ b/crates/engine_xetex/xetex/xetex-xetex0.c
+@@ -16913,6 +16913,8 @@
+ }
+ 
+ 
++extern bool oc_boundary_stop;
++
+ void
+ main_control(void)
+ {
+@@ -16922,6 +16924,10 @@
+         begin_token_list(LOCAL(every_job), EVERY_JOB_TEXT);
+ 
+ big_switch: /* big_switch */
++    if (oc_boundary_stop) {
++        cur_chr = 0;
++        return;
++    }
+     get_x_token();
+ 
+ reswitch:
+--- a/crates/bridge_core/support/support.c
++++ b/crates/bridge_core/support/support.c
+@@ -88,6 +88,13 @@
+ /* The global state helpers */
+ 
+ static ttbc_state_t *tectonic_global_bridge_core = NULL;
++
++/* OpenCoconut: both FONT_MAP readers in this pinned driver are sequential
++ * tt_mfgets consumers. Batch the C/Rust crossings and digest updates, without
++ * reading ahead on TeX input streams (especially the live input gate). */
++static rust_input_handle_t oc_map;
++static uint8_t oc_bytes[32768];
++static size_t oc_pos, oc_len;
+ static jmp_buf jump_buffer;
+ 
+ 
+@@ -123,6 +130,7 @@
+ jmp_buf *
+ ttbc_global_engine_enter(ttbc_state_t *api)
+ {
++    oc_map = INVALID_HANDLE;
+     tectonic_global_bridge_core = api;
+     return &jump_buffer;
+ }
+@@ -234,7 +242,12 @@
+ rust_input_handle_t
+ ttstub_input_open(char const *path, ttbc_file_format format, int is_gz)
+ {
+-    return ttbc_input_open(tectonic_global_bridge_core, path, format, is_gz);
++    rust_input_handle_t h = ttbc_input_open(tectonic_global_bridge_core, path, format, is_gz);
++    if (format == TTBC_FILE_FORMAT_FONT_MAP && !oc_map && h) {
++        oc_map = h;
++        oc_pos = oc_len = 0;
++    }
++    return h;
+ }
+ 
+ 
+@@ -301,6 +314,17 @@
+ int
+ ttstub_input_getc(rust_input_handle_t handle)
+ {
++    if (handle && handle == oc_map) {
++        if (oc_pos == oc_len) {
++            ssize_t count = ttbc_input_read_partial(tectonic_global_bridge_core,
++                                                    handle, oc_bytes, sizeof oc_bytes);
++            if (count <= 0)
++                return EOF;
++            oc_len = (size_t) count;
++            oc_pos = 0;
++        }
++        return oc_bytes[oc_pos++];
++    }
+     return ttbc_input_getc(tectonic_global_bridge_core, handle);
+ }
+ 
+@@ -308,6 +332,10 @@
+ int
+ ttstub_input_ungetc(rust_input_handle_t handle, int ch)
+ {
++    if (handle && handle == oc_map && oc_pos && ch >= 0) {
++        oc_bytes[--oc_pos] = (uint8_t) ch;
++        return 0;
++    }
+     return ttbc_input_ungetc(tectonic_global_bridge_core, handle, ch);
+ }
+ 
+@@ -315,6 +343,8 @@
+ int
+ ttstub_input_close(rust_input_handle_t handle)
+ {
++    if (oc_map == handle)
++        oc_map = INVALID_HANDLE;
+     if (ttbc_input_close(tectonic_global_bridge_core, handle)) {
+         // Nonzero return value indicates a serious internal error.
+         longjmp(jump_buffer, 1);
+--- a/crates/engine_xetex/xetex/xetex-io.c
++++ b/crates/engine_xetex/xetex/xetex-io.c
+@@ -37,6 +37,9 @@
+         capture_to_diagnostic(NULL);
+         return INVALID_HANDLE;
+     } else {
++        extern void oc_before_input(const char *);
++        if (filefmt == TTBC_FILE_FORMAT_TEX)
++            oc_before_input(name_of_file);
+         handle = ttstub_input_open (name_of_file, (ttbc_file_format) filefmt, 0);
+     }
+ 
