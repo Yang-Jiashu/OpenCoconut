@@ -539,6 +539,18 @@ When the voice model calls paper_task, the editor locates the target, tries a lo
 
 Trials use cached packages and allow 96 MiB, 4,096 entries and 30 seconds. Run a normal build first to populate the package cache. For offline checks, run `python3 tests/browser/voice_agent.py` and `python3 tests/browser/voice_tasks.py` with Playwright and Tectonic. These simulate model calls and verify real PDF output.
 
+### Cross-section assistant
+
+In a main-branch build, configure a text model under **模型设置**. Codex CLI, compatible APIs and Ollama are supported. Choose a model that can follow a JSON schema. Open **语音改稿** in automatic mode, review the destination under **跨章节助手**, select **本次启用** and start the call. Speak or type a question.
+
+* Ask “Compare the sample sizes in Methods and Results.” Expand **查看原文依据** to check the quotes, files and starting lines. Ask “Where did those numbers come from?” to check the current manuscript again.
+* Request a conditional edit with “If the sample counts disagree, update Methods and the abstract to match Results.” Check that the counts refer to the same population. Review and approve each diff separately after a trial build. The next step waits for the full PDF.
+* Interrupt analysis with a new turn or **停止分析**. Cancel the remaining plan to change its scope. Approved changes stay in place. Voice undo covers the latest voice edit in the current file. Use file history for earlier changes in other files.
+
+Delegation is off by default and expires at the end of the call. Each task can make four text model requests with the question, the previous goal for follow-ups, search hints, headings and up to 6,000 distinct excerpt characters. Excerpts can recur in requests. Cancelled requests may still incur charges. The text agent receives no audio or PDF images. Voice and image sharing follow the call settings. You can inspect, save, reload and clear up to six project-specific search hints on the device. Hints may include short passages. They grant no editing rights.
+
+Retrieval is limited to six queries over reachable source, including literal `\input` and `\include` paths. Dynamic macros or custom numbering can lead to missed evidence. Up to eight exact replacements are supported in eligible prose. Partial passages, complex environments and reference lookup results are read-only. Check the interpretation of quoted evidence yourself. Page layout and logos still use the existing PDF tools.
+
 ### Multi-step voice editing
 
 Start desktop v0.3.0 or later. Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen and let the first build finish. The sample files are in [tools/demo/plan](../tools/demo/plan). The numbers and citation are fictional.

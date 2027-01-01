@@ -26,7 +26,9 @@ OpenCoconut 是一款源码公开的全双工 LaTeX 论文写作助手。<br>
 
 桌面版支持一次安排 **2–8 处修改**，可跨文件。每一步先在副本试编译，等你确认后才写入。完整 PDF 更新后，再处理下一处。说“暂停”可以改口，取消计划会保留已确认的改动。
 
-把 [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) 拖到主页。配置语音服务后，点 **语音改稿 → 开始对话** 即可。复杂改写可在「自定义权限与模型」里另开文字助手。[配置与复测](docs/guide.md#多步骤语音改稿) · [示例源码](tools/demo/plan)
+把 [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) 拖到主页。配置语音服务后，点 **语音改稿 → 开始对话** 即可。[配置与复测](docs/guide.md#多步骤语音改稿) · [示例源码](tools/demo/plan)
+
+想先核对再改稿？主分支可在通话前启用[跨章节助手](docs/guide.md#跨章节助手)，试着说“对比摘要和实验的样本数，若不一致就按实验修正摘要”。展开原文依据能看到文件、行号和引文。
 
 ## 试着打断 AI
 

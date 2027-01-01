@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 import zipfile
@@ -68,6 +69,52 @@ class DocumentMemoryTests(unittest.TestCase):
         for bad in ('../outside', OTHER+'x', None):
             with self.assertRaises(ValueError):
                 self.action('list', bad)
+
+    def test_agent_hints_are_local_ordered_replaced_and_never_exported(self):
+        self.assertEqual(self.action('agentLoad'), [])
+        self.assertEqual(self.action('agentClear'), [])
+        self.assertFalse(self.state.exists())
+        evidence = self.save(SOURCE)
+        hints = [dict(kind='section', query='3.2'), dict(kind='search', query='保密检索词'),
+                 dict(kind='overview', query=''), dict(kind='references', query=''),
+                 dict(kind='search', query='A'*120), dict(kind='search', query='😀'*60)]
+        self.assertEqual(self.action('agentSave', hints=hints, op='documentMemory',
+                                     author='Tester', file='main.tex'), hints)
+        self.assertEqual(self.action('agentLoad'), hints)
+        self.assertEqual(self.action('agentLoad', OTHER), [])
+        self.assertEqual(self.action('list'), [evidence])
+        with zipfile.ZipFile(io.BytesIO(self.action('export', key=evidence['id']))) as archive:
+            for name in archive.namelist():
+                self.assertNotIn('保密检索词', archive.read(name).decode())
+        self.assertEqual(self.action('agentSave', hints=hints[:1]), hints[:1])
+        self.assertEqual(self.action('agentLoad'), hints[:1])
+        self.assertEqual(self.action('agentClear'), [])
+        self.assertEqual(self.action('agentLoad'), [])
+        self.assertEqual(self.action('list'), [evidence])
+        self.assertEqual(self.main.read_text(encoding='utf-8'), 'Original manuscript.')
+        self.assertEqual(list(self.main.parent.iterdir()), [self.main])
+
+    def test_rejected_hints_do_not_overwrite_or_expose_untrusted_state(self):
+        hint = dict(kind='search', query='public')
+        self.action('agentSave', hints=[hint])
+        bad_queries = (' ', '', 3, None, 'a\tb', 'a\rb', 'a\nb', '\x00', '\x7f', '\u202e',
+                       'x'*121, '😀'*61, '\ud800')
+        for bad in (None, hint, [hint]*7, ['source'], [dict(kind='overview')], [dict(hint, kind=[])],
+                    [dict(hint, kind='edit')], [dict(hint, text='excerpts')],
+                    *([dict(hint, query=q)] for q in bad_queries)):
+            with self.subTest(hints=bad), self.assertRaises(ValueError):
+                self.action('agentSave', hints=bad)
+        with self.assertRaises(ValueError):
+            self.action('agentClear', hints=[hint])
+        self.assertEqual(self.action('agentLoad'), [hint])
+        path = self.state / 'document-memory' / (PROJECT + '.sqlite')
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        with db:
+            db.execute("UPDATE agent_hints SET kind='edit'")
+        with self.assertRaises(ValueError):
+            self.action('agentLoad')
+        self.assertEqual(self.action('agentClear'), [])
 
     def test_export_contains_only_the_selected_record_and_a_static_escaped_card(self):
         self.save(PDF, quote='Unselected excerpt')

@@ -213,6 +213,28 @@
       <small id="voiceRetryInfo" hidden>仅在本机副本试编译。重试会附上失败建议和错误类别，可能额外计费。</small>
       </div>
     </div>
+    <section id="voiceAgent" aria-label="跨章节助手" hidden>
+      <div class="row">
+        <strong>跨章节助手</strong><i></i>
+        <button type="button" id="voiceAgentEnable" aria-pressed="false" disabled>本次启用</button>
+        <button type="button" id="voiceAgentCancel" hidden>停止分析</button>
+      </div>
+      <small id="voiceAgentInfo"></small>
+      <div id="voiceAgentState" role="status"></div>
+      <div id="voiceAgentResult" dir="auto"></div>
+      <details id="voiceAgentSources" hidden>
+        <summary>查看原文依据</summary><div id="voiceAgentQuotes"></div>
+      </details>
+      <details id="voiceAgentMemory" hidden>
+        <summary>检索线索</summary>
+        <small>保存在本机后，下次可手动载入。追问时会把线索发给当前文字助手，原文会重新核对。</small>
+        <div id="voiceAgentHints"></div>
+        <button type="button" id="voiceAgentSave">保存在本机</button>
+        <button type="button" id="voiceAgentLoad">载入上次线索</button>
+        <button type="button" id="voiceAgentClear">清除线索</button>
+        <small id="voiceAgentSaved" role="status"></small>
+      </details>
+    </section>
     <div id="voiceConnected" hidden></div>
     <div id="voicePDFTarget" hidden>
       <b id="voicePDFTitle"></b>
@@ -562,6 +584,8 @@
 <script src="voice-history.js"></script><script src="voice-locate.js"></script><script src="voice-targets.js"></script>
 <script src="voice-repair.js"></script><script src="voice-agent.js"></script><script src="voice-source.js"></script>
 <script src="voice-documents.js"></script><script src="voice-rank.js"></script>
+<script src="paper-context.js"></script><script src="paper-reasoner.js"></script>
+<script src="paper-workflow.js"></script><script src="paper-controller.js"></script>
 <script src="voice-evidence.js"></script><script src="voice-reading.js"></script>
 <script src="voice-intent.js"></script><script src="voice-document-query.js"></script>
 <script src="voice-asr.js"></script>

@@ -77,7 +77,7 @@
     request:{type:'string',maxLength:24},certain:{type:'boolean'},
     observation:{type:'string',maxLength:240},evidence:{type:'string',maxLength:160}
   })
-  function protocol(delegate, {microphone = false, confirm = false, paragraphs = false, vision = false, logoVision = false} = {}) {
+  function protocol(delegate, {microphone = false, confirm = false, paragraphs = false, vision = false, logoVision = false, paperAgent = false} = {}) {
     const enabled = [...(delegate ? writingTools : tools)]
     const rules = [instructions]
     if (!microphone) rules.push('自己改稿或听写时，先用 read_selection 核对材料，再调用 propose_edit。')
@@ -144,6 +144,13 @@
         '失败停在当前步骤，不跳步。用 get_status 查进度。用户要求暂停、继续、取消计划、重试时分别用 plan_control 的 pause、resume、cancel、retry。' +
         '暂停时用户明确纠正这一步，用 paper_task 提交本步新的目标和完整要求。计划在 draft 阶段需要你用 read_selection 读取当前选段后用 propose_edit 提交本步草稿。')
     } else if (microphone) rules.push('多处修改请用户分步提出，每次只处理一个明确目标。')
+    if (microphone && confirm && paragraphs && paperAgent) {
+      enabled.unshift(tool('paper_agent','全文或跨章节推理、条件修改、追问。逐字传用户完整问题。',{
+        goal:{type:'string',maxLength:600}
+      }))
+      rules.push('遇到跨章节对比、核对矛盾、依赖查证结果的修改或其追问，优先只调用一次 paper_agent，goal 必须保留用户原话、否定和条件。'+
+        '不能自行补充修改要求。等编辑器朗读答复。每条修改仍需单独确认。翻页、看图和控制指令继续走专用工具。')
+    }
     return {tools:enabled, instructions:rules.join('\n')}
   }
 
@@ -226,6 +233,8 @@
           return {error:'请提供讲解范围（最多 120 字符）和问题（最多 600 字符）。'}
         return actions.explain(target.trim(),question.trim())
       }
+      case 'paper_agent': return validField(args.goal,600) && actions.analyze ?
+        actions.analyze(args.goal.trim()) : {error:'请完整说明问题或修改条件。'}
       case 'paper_task': {
         const {target,instruction} = args
         if (typeof target !== 'string' || !target.trim() || target.length > 120 || /[\x00-\x1f]/.test(target) ||

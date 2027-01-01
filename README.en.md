@@ -26,7 +26,9 @@ Ask for several edits at once. Interrupt anytime, review each diff and say “Co
 
 The desktop app supports **2–8 edits per plan**, including edits across files. Each step gets a trial build in a copy, a separate approval and a full PDF update before the next step starts. Pause to revise a step or cancel to keep only the changes already applied.
 
-Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen. Configure your voice service, then select **语音改稿 → 开始对话**. For complex rewrites, you can add a text assistant under **自定义权限与模型**. [Setup and tests](docs/guide.en.md#multi-step-voice-editing) · [Example source](tools/demo/plan)
+Drag [VoicePlan.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download/v0.3.0/VoicePlan.zip) onto the home screen. Configure your voice service, then select **语音改稿 → 开始对话**. [Setup and tests](docs/guide.en.md#multi-step-voice-editing) · [Example source](tools/demo/plan)
+
+On the main branch, enable the [cross-section assistant](docs/guide.en.md#cross-section-assistant) before a call. Try “Compare the sample sizes in the abstract and results. If they differ, revise the abstract to match the results.” Check each quote, file and line before approving a change.
 
 ## Try interrupting the assistant
 

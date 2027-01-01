@@ -232,19 +232,55 @@ background:#eef8f4;font-size:1.15em;white-space:pre-wrap}p{white-space:pre-wrap}
     return stream.getvalue()
 
 
+def _hints(items):
+    """Only approved lookup arguments may persist, never answers or excerpts."""
+    error = '检索线索格式无效'
+    _require(isinstance(items, list) and len(items) <= 6, error)
+    clean = []
+    for item in items:
+        _require(isinstance(item, dict) and set(item) == {'kind', 'query'}, error)
+        kind = item['kind']
+        _require(kind in ('section', 'search', 'overview', 'references'), error)
+        query = _text(item['query'], 120)
+        # The browser enforces a 120 UTF-16 code unit limit.
+        _require(len(query.encode('utf-16-le')) <= 240 and not re.search(
+            r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]', query), error)
+        _require(query.strip() or kind in ('overview', 'references'), error)
+        clean.append(dict(kind=kind, query=query.strip()))
+    return clean
+
+
 def action(state, main, data):
     key, command = data['id'], data.get('command')
     _require(isinstance(key, str) and ID.fullmatch(key))
-    _require(command in ('html', 'list', 'save', 'export', 'delete'), '不支持的摘录操作')
+    agent = command in ('agentSave', 'agentLoad', 'agentClear')
+    _require(agent or command in ('html', 'list', 'save', 'export', 'delete'), '不支持的摘录操作')
+    if agent:
+        allowed = {'op', 'id', 'file', 'author', 'command'}
+        if command == 'agentSave':
+            allowed.add('hints')
+        _require(set(data) <= allowed, '检索线索格式无效')
+        hints = _hints(data.get('hints')) if command == 'agentSave' else []
     if command == 'html':
         return html_blocks(data.get('html'))
     doc = 'opencoconut:' + key
     folder = state / 'document-memory'
     path = folder / (key + '.sqlite')
-    if not path.exists() and command == 'list':
+    if not path.exists() and command in ('list', 'agentLoad', 'agentClear'):
         return []
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(sqlite3.connect(path, timeout=3)) as db, db:
+        if agent:
+            db.execute('CREATE TABLE IF NOT EXISTS agent_hints ('
+                       'slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 0 AND 5), '
+                       'kind TEXT NOT NULL, query TEXT NOT NULL)')
+            if command == 'agentLoad':
+                return _hints([dict(kind=k, query=q) for k, q in db.execute(
+                    'SELECT kind, query FROM agent_hints ORDER BY slot')])
+            db.execute('DELETE FROM agent_hints')
+            db.executemany('INSERT INTO agent_hints (slot, kind, query) VALUES (?, ?, ?)',
+                           [(i, h['kind'], h['query']) for i, h in enumerate(hints)])
+            return hints
         db.execute('CREATE TABLE IF NOT EXISTS evidence (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
         if command == 'list':
             records = []

@@ -1,10 +1,12 @@
 """Simulated ModelBest tool calls, real mic worklet, CodeMirror, TeX and PDF.js."""
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
 from voice_review import CONTROLLED, PDF_TEXT, local_editor, speech
+from backend import voice_asr
 
 
 PAPER = r"""\documentclass{article}
@@ -146,6 +148,8 @@ if __name__ == '__main__':
         sample = root / 'papers' / 'Sample'
         sample.mkdir(parents=True)
         (sample / 'main.tex').write_text(PAPER, encoding='utf8')
-        with local_editor(root) as url, driver.chromium.launch(
+        # The worklet receives a sine wave. Only the fake provider supplies words.
+        with patch.object(voice_asr, 'status', return_value={'available': False}), \
+                local_editor(root) as url, driver.chromium.launch(
                 args=['--mute-audio', '--autoplay-policy=no-user-gesture-required']) as browser:
             exercise(browser.new_page(viewport=dict(width=1440, height=900)), url)

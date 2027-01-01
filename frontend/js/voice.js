@@ -63,7 +63,7 @@
   const message = text => { $('voiceMessage').textContent = text }
   const valid = () => matches(target, cm, project, file, revision)
   // Local patches never become shared targets, even after a successful trial.
-  const privateRange = range => !!(range?.localRepair || range?.localDraft || range?.logo)
+  const privateRange = range => !!(range?.localRepair || range?.localDraft || range?.logo || range?.agent)
   const currentRange = range => privateRange(range)
     ? matches(range,cm,project,file,revision) : range === target && valid()
   const inProject = () => !panel.hidden && !!owner && owner === project
@@ -93,6 +93,7 @@
         compileApplied('重新核对已应用的修改',token)
         return {status:'正在重新编译已应用的修改。'}
       }
+      if (item.agent) return stageAgent(item)
       return paperTask(choice || item.target,item.instruction)
     },
     reset() {
@@ -102,6 +103,7 @@
       displayTarget(null)
     },
     render(steps, current, reason) {
+      if (!steps) agentBatch = null
       $('voicePlan').hidden = !steps
       $('voicePlanList').replaceChildren()
       $('voicePlanStep').textContent = $('voicePlanHint').textContent = ''
@@ -144,6 +146,89 @@
     batch:(doc,files,signal) => api('voiceSourceBatch',{id:doc.id,files},null,signal),
     stamps:(doc,files,signal) => api('voiceSourceStamps',{id:doc.id,files},null,signal)
   })
+  let agentBatch
+  const paper = window.PaperController.create({
+    documents,available:() => inProject() && quickMode(),
+    live:session => session === call && call?.ready && inProject() && !muted && quickMode() &&
+      !plan.state && !writing && !pending && !locating && !cm.getOption('readOnly') && !document.querySelector('dialog[open]'),
+    startPlan(batch) {
+      agentBatch = batch
+      plan.start(batch.items)
+    },
+    speak:text => reader?.speak(text)
+  })
+  function analyze(task) {
+    if (!task || !paper.enabled || !canFix() || locating)
+      return {error:'请先完成当前操作，或明确指定要分析的章节。'}
+    taskEpoch++
+    followUp = null
+    source.reset()
+    reading.clear()
+    displayTarget(null)
+    message('')
+    $('voiceReply').hidden = true
+    return paper.launch(task)
+  }
+  function localAgent(text,id) {
+    if (!paper.enabled) return false
+    if (id === undefined) paper.newInput()
+    else if (paper.claimed(id)) return true
+    const task = paper.classify(text)
+    if (!task || !canFix() || locating || id !== undefined && !takeSpeech({speechId:id})) return false
+    if (id === undefined) lastCommand = call.lastAudioId
+    const reply = analyze(task)
+    if (reply.error) message(reply.error)
+    return true
+  }
+
+  // A trial authorizes only one exact replacement. Check all inputs again on
+  // resume and confirmation, including files consulted but not being edited.
+  async function verifyAgent(batch,step) {
+    const doc = project, path = file, version = revision
+    // The editing buffer is authoritative for an unsaved draft. A change
+    // on disk after the trial must not become a write against a stale base.
+    await save()
+    const get = documents.open(doc,path)
+    const disk = await api('read',{id:doc.id,file:path})
+    if (old !== disk || dirty) throw Error('磁盘中的稿件已变化。')
+    await batch.verify(step,get)
+    if (doc !== project || path !== file || version !== revision || batch !== agentBatch || !inProject() ||
+        !call?.ready || muted || cm.getOption('readOnly') || document.querySelector('dialog[open]'))
+      throw Error('文件或会话已变化。')
+  }
+  async function stageAgent({agent:step,instruction}) {
+    const batch = agentBatch, epoch = taskEpoch
+    const live = () => epoch === taskEpoch && inProject() && agentBatch === batch &&
+      call?.ready && !muted && plan.state === 'locating'
+    try {
+      if (!live()) return stale
+      displayTarget(null)
+      if (file !== step.path) await load(project,step.path,live)
+      if (!live() || file !== step.path) return stale
+      await verifyAgent(batch,step)
+      if (!live()) return stale
+      const from = cm.posFromIndex(step.at), to = cm.posFromIndex(step.at+step.before.length)
+      const selected = {...documentKey(),version:revision,from,to,text:step.before,agent:step}
+      if (!currentRange(selected)) return stale
+      cm.setSelection(from,to)
+      cm.scrollIntoView(from,48)
+      return startCheck(instruction,step.after,selected)
+    } catch {
+      return {error:'原文或检索依据已变化，请取消计划并重新查证。'}
+    }
+  }
+  async function confirmAgent(spoken,item) {
+    const batch = agentBatch, command = lastCommand, ticket = review
+    try {
+      await verifyAgent(batch,item.agent)
+      if (pending !== item || ticket !== review || spoken && (command !== lastCommand || command !== call.lastAudioId) ||
+          !item.checked || replacement.value !== item.agent.after || !currentRange(item)) return stale
+      return applyProposal(spoken,true)
+    } catch {
+      if (pending === item) plan.pause('检索依据已变化，未写入。请取消计划重新查证。')
+      return {error:'未能重新核对原文，本步没有写入。'}
+    }
+  }
   const reading = window.VoiceReading.create({
     documents,
     jump:(span,live) => source.run(span.path+':'+span.line,false,false,live,null,span)
@@ -220,6 +305,7 @@
   function controls() {
     const active = !!call, ready = active && state !== 'connecting'
     const quick = quickMode()
+    paper.update()
     $('voiceStart').hidden = active
     $('voiceStart').disabled = (!useDesktop && (!config?.hasKey || !window.VoiceGuard.ready())) ||
       !canStart() || (delegate.checked && !writer)
@@ -281,6 +367,7 @@
   async function refresh() {
     const id = ++request
     config = null
+    paper.refresh()
     resetWriter()
     $('voiceWriterChoice').hidden = useDesktop
     $('voiceDestination').textContent = '正在读取语音设置…'
@@ -665,12 +752,14 @@
   // Unlike a guarded file switch, a restore or remote replacement changes
   // the source we indexed. Discard matches before locating across files.
   window.workspaceTools.sourceReplaced = path => {
+    paper.stop('原文已更新，请重新提问。')
     reading.position(null)
     plan.stop()
     source.invalidate(path)
     followUp = null
   }
   cm.on('change', (_,change) => {
+    paper.stop('稿件已变化，请重新提问。')
     if (writing?.logo && !(change.origin === 'setValue' && writing.opening === file)) cancelWriting()
     reading.position(null)
     if (plan.state && !['voice-edit','setValue'].includes(change.origin)) {
@@ -749,6 +838,8 @@
     const value = replacement.value, {from, to} = pending
     if (!canApply(value)) return {error:'没有有效改动。'}
     if (pending.logo && !verified) return verifyLogo(spoken,pending)
+    const agentStep = pending.agent
+    if (agentStep && !verified) return confirmAgent(spoken,pending)
     const token = plan.commit()
     if (plan.state && !token) return stale
     const start = cm.indexFromPos(from)
@@ -764,6 +855,7 @@
       if (token) plan.pause('实际写入与建议不一致，请检查源码。')
       return unverifiedWrite()
     }
+    if (agentStep) agentBatch.advance(agentStep,cm.getValue())
     if (fromCodex || useDesktop) history.clear()
     else history.record({...documentKey(), start, before, after:value,privateEdit})
     historyBaseline = call?.lastAudioId || 0
@@ -1107,7 +1199,7 @@
   }
   function canFix() {
     return call?.ready && inProject() && !useDesktop && !muted && !codex &&
-      !writing && !pending && !plan.state && !cm.getOption('readOnly') &&
+      !paper.busy && !writing && !pending && !plan.state && !cm.getOption('readOnly') &&
       !document.querySelector('dialog[open]')
   }
   // This review stays private even for a .tex source. The transport gets
@@ -1519,7 +1611,7 @@
       review = id && handsFree && call?.ready ? {id, session:call, baseline:call.lastAudioId} : null
       $('voiceReviewLabel').textContent = deleting ? '核对删除范围' : '核对修改'
       $('voiceApply').textContent = deleting ? '确认删除' : '确认应用'
-      replacement.readOnly = deleting
+      replacement.readOnly = deleting || !!selected.agent
       $('voiceReplacementLabel').hidden = replacement.hidden = deleting
       replacement.value = text
       proposal.hidden = false
@@ -1644,6 +1736,8 @@
   $('codexShowVoice').onclick = () => codexView(false)
 
   function interrupted(reason) {
+    if (reason === 'listen' && (paper.busy || agentBatch || paper.claimed(call?.lastAudioId))) return
+    if (reason !== 'listen') paper.stop()
     // The provider can yield its old reply after a new utterance has already
     // started. The guarded reader is interrupted by local VAD, not by that
     // late provider notification.
@@ -1777,6 +1871,7 @@
   // Custom permissions are a separate mode, never inferred from a folded panel.
   $('voiceMode').onclick = () => {
     if (call || useDesktop) return
+    paper.reset()
     customMode = !customMode
     if (!customMode) {
       resetWriter()
@@ -1810,7 +1905,7 @@
     }
     source.reset()
     const {tools, instructions} = protocol(!!writer, {
-      microphone:!useDesktop, confirm:handsFree, paragraphs:paragraphAccess, vision, logoVision
+      microphone:!useDesktop, paperAgent:paper.enabled, confirm:handsFree, paragraphs:paragraphAccess, vision, logoVision
     })
     const connectionLabel = $('voiceConnected').textContent
     const modes = [handsFree && '语音确认', !useDesktop && $('voiceAutoRepair').checked && '本机自动试修',
@@ -1826,11 +1921,13 @@
       // Never play a stale reply over a new instruction or a verified
       // local answer. Keep tool delivery independent of speech playback.
       allowReply:id => call === session && (!id || session.lastAudioId === id) &&
-        !reader?.localReply(session.lastAudioId) &&
+        !paper.claimed(session.lastAudioId) && !reader?.localReply(session.lastAudioId) &&
         !reader?.verifying(execution.status()),
       onMicStream:stream => { if (call === session) reader?.attach(stream) },
       onSpeechStart:id => {
         if (call !== session) return
+        if (paper.enabled) reader?.stopVoice()
+        paper.stop()
         if (useMini && !guard) {
           session.audio?.interrupt()
           $('voiceReply').hidden = true
@@ -1887,6 +1984,7 @@
       onProgress:text => { if (call === session) message(text) },
       onTranscript:text => {
         if (call !== session) return
+        if (paper.claimed(session.lastAudioId)) return
         reading.check(text,session.lastAudioId)
         if (guard) return
         const reply = $('voiceReply')
@@ -1901,6 +1999,19 @@
         if (name === 'report_visual' && writing?.logo)
           return writing.receive?.(args) || {error:'未等待图片答复。'}
         if (name === 'report_visual' && reader) return reader.receive(args)
+        if (paper.enabled && name !== 'get_status' && name !== 'end_call') {
+          if (paper.claimed(session.lastAudioId) || paper.busy)
+            return {error:'本轮已交给跨章节助手。请等待下一条指令。'}
+          if (!plan.state && ['explain_paper','paper_task'].includes(name) && args && Object.keys(args).length === 2 &&
+              typeof args.target === 'string' && args.target.length <= 120 && args.target.trim()) {
+            const goal = name === 'paper_task' && typeof args.instruction === 'string' && args.instruction.trim() ?
+              args.target+' '+args.instruction : name === 'explain_paper' && args.question
+            if (paper.classify(goal)) {
+              name = 'paper_agent'
+              args = {goal}
+            }
+          }
+        }
         // A provider may split "go to page n and remove X" across tools.
         // A pure navigation consumes no edit ticket and shares no paper data.
         if (!routed && reader && args && meta?.speechId && (
@@ -1941,7 +2052,7 @@
         // rejected attempts. The provider cannot retry with different words.
         const sensitive = (name === 'cancel_rewrite' && writing?.source.localRepair) ||
           ['review_edit','share_paragraph','share_adjacent_paragraph','end_call',
-          'locate_source','explain_paper','propose_delete','history_edit','file_version','paper_task','fix_compile_error','paper_plan','plan_control'].includes(name)
+          'paper_agent','locate_source','explain_paper','propose_delete','history_edit','file_version','paper_task','fix_compile_error','paper_plan','plan_control'].includes(name)
         if (sensitive && !takeSpeech(meta)) {
           const error = '未执行，请等提示出现后，单独再说一次指令。'
           message(error)
@@ -1968,7 +2079,7 @@
           // They still require a local trial and an independent review turn.
           const drafting = plan.state === 'draft' && name === 'propose_edit' && valid() && target.preflight &&
             (!meta?.speechId || meta.speechId === session.lastAudioId)
-          const revising = plan.state === 'paused' && name === 'paper_task'
+          const revising = !agentBatch && plan.state === 'paused' && name === 'paper_task'
           if (!choosing && !drafting && !revising && !['plan_control','review_edit','end_call','get_status','show_page',
               'zoom_pdf','read_selection','compile','compile_and_show'].includes(name))
             return {error:'正在执行计划。请先确认当前建议、继续或取消计划。'}
@@ -1983,13 +2094,14 @@
         if ((writing?.checked || pending?.checked || pending?.fileRestore || pending?.localRepair) && ['propose_edit','rewrite_selection'].includes(name))
           return {error:'请先完成本次任务，或取消、放弃后再改。'}
         const result = dispatch({...actions,
+          analyze:goal => analyze(paper.classify(goal,true)),
           page:page => navigateTurn(page,meta),
           propose:text => !useDesktop && valid() && target.preflight && !pending
             ? startCheck(plan.instruction || '按语音要求修改选区',text)
             : actions.propose(text, handsFree ? ++serial : undefined),
           status:useDesktop ? actions.status : () => ({...actions.status(), proposal_id:review?.id,
             plan:plan.status(),execution:execution.status(),
-            task:taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
+            task:paper.busy ? '跨章节分析中' : taskStatus || undefined, issue:summary(window.currentCompileIssues()[0]),
             review:review ? '请用户单独说确认或放弃' : pending ? '需按钮确认' : writing ? '待建议生成' : '无建议',
             undo:history.can('undo',documentKey()),redo:history.can('redo',documentKey())}),
           history:direction => restore(direction,true), version:fileVersion,
@@ -2039,6 +2151,7 @@
       onEnd:error => {
         if (session !== call) return
         if (writing?.logo) cancelWriting()
+        paper.reset()
         reader?.close()
         execution.reset()
         guard = reader = null
@@ -2071,8 +2184,9 @@
       }
     })
     call = session
+    paper.connect(session)
     if (!useDesktop && !codex) reader = window.VoiceGuard.create({
-      session,reading,selection:pdfSelection,automatic,quick,requestEdit,samePage,
+      session,reading,selection:pdfSelection,automatic,quick,requestEdit,samePage,onAgent:localAgent,
       canRequestEdit:id => id > lastCommand && canFix() && !locating,
       claimPage:speechId => window.pdfVoiceMode() === 'send' && !busy && compiled === revision &&
         !preview.proof && !!preview.doc && takeSpeech({speechId}),
@@ -2088,6 +2202,7 @@
   }
   $('voiceStop').onclick = () => call?.stop()
   $('voiceMute').onclick = () => {
+    paper.stop()
     reading.clear()
     plan.pause()
     source.cancel()
@@ -2101,6 +2216,7 @@
     controls()
   }
   function interruptVoice() {
+    paper.stop()
     plan.pause()
     lastCommand = call?.lastAudioId || 0
     call?.interrupt()
@@ -2138,6 +2254,7 @@
     refresh()
   }
   window.closeVoice = () => {
+    paper.reset()
     if (panel.hidden) return
     plan.stop()
     request++

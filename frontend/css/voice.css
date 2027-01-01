@@ -164,3 +164,11 @@ body.is-editor.voice-open {
 #voicePanel.codex-only :is(#voiceSettingsOpen,#voiceCall,#voiceNotice,#voiceExamples) { display:none }
 #voicePanel.codex-only .voiceBar { padding-bottom:10px; border-bottom:1px solid var(--line) }
 #voicePanel.codex-only #codexShowVoice { color:var(--accent); background:#e4f7ef }
+#voiceAgent { background:white; padding:10px 12px; border:1px solid var(--line); border-radius:12px; line-height:1.55; overflow-wrap:anywhere }
+#voiceAgent .row { flex-wrap:wrap; gap:5px }
+#voiceAgent strong,#voiceAgentState,#voiceAgentEnable[aria-pressed=true] { color:var(--accent) }
+#voiceAgent small { color:var(--muted); display:block; margin:4px 0 }
+#voiceAgent details { margin-top:6px }
+#voiceAgentResult,#voiceAgentQuotes { max-height:24vh; white-space:pre-wrap; overflow:auto }
+#voiceAgentQuotes p { border-left:2px solid var(--line); margin:5px 0; padding-left:8px }
+#voiceAgentMemory button { margin:4px 2px 0 0 }

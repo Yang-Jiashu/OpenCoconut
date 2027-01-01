@@ -2,10 +2,12 @@
 from pathlib import Path
 import shutil
 import tempfile
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
 from minicpm import MOCK, local_editor
+from backend import voice_asr
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,7 +81,11 @@ def exercise(page, url):
             const m = mockMini, id = crypto.randomUUID()
             const start = performance.now()
             m.tool(id, name, args)
-            await Promise.resolve()
+            // Approval can include asynchronous transcript and source checks.
+            // Wait for this call's receipt, independently of the blocked build.
+            while (!m.results(id).length && performance.now() - start < 4000)
+                await new Promise(resolve => setTimeout(resolve, 5))
+            if (!m.results(id).length) throw Error('No tool receipt for '+name)
             const result = m.results(id)[0]
             if (name === 'review_edit') m.elapsed = performance.now() - start
             return JSON.parse(result.content)
@@ -175,6 +181,10 @@ if __name__ == '__main__':
         sample.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/demo/sample.tex', sample / 'main.tex')
         shutil.copyfile(ROOT / 'tools/demo/note.sty', sample / 'note.sty')
-        with local_editor(root) as url, driver.chromium.launch(
+        # These controlled sine bursts carry no words. Exercise the provider
+        # approval path without running a locally installed Whisper on tones.
+        # voice_harness.py covers contradictory local transcripts separately.
+        with patch.object(voice_asr, 'status', return_value={'available': False}), \
+                local_editor(root) as url, driver.chromium.launch(
                 args=['--mute-audio', '--autoplay-policy=no-user-gesture-required']) as browser:
             exercise(browser.new_page(viewport=dict(width=1440, height=900)), url)

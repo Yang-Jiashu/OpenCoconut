@@ -21,6 +21,7 @@ _JS = ('ai-settings', 'app', 'citations', 'diagnostics', 'editor', 'figures', 'f
        'history', 'file-versions', 'project-versions', 'voice-versions', 'integrations', 'writing', 'workspace', 'outline', 'preview', 'preview-images', 'selection', 'sync',
        'voice', 'voice-execution', 'voice-harness', 'document-objects', 'voice-rtc', 'voice-tools', 'voice-history', 'voice-locate', 'voice-source',
        'voice-repair', 'voice-targets', 'voice-agent', 'voice-plan', 'voice-documents', 'voice-rank', 'paper-search',
+       'paper-context', 'paper-reasoner', 'paper-workflow', 'paper-controller',
        'voice-evidence', 'voice-reading', 'voice-figures', 'voice-figure-lookup',
        'voice-guard', 'voice-answer', 'voice-asr', 'voice-intent', 'voice-document-query',
        'voice-pdf', 'voice-pdf-index', 'voice-pdf-selection',

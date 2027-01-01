@@ -11,7 +11,7 @@
   const maxQueue = 1500000
   // These commands only prepare a draft. Approvals, history and plan
   // controls must still expire relative to the start of speech.
-  const draftRequests = new Set(['paper_task','paper_plan','propose_delete','fix_compile_error'])
+  const draftRequests = new Set(['paper_agent','paper_task','paper_plan','propose_delete','fix_compile_error'])
   function validServer(value) {
     if (typeof value !== 'string' || value.length > 512 || !/^wss?:\/\/[^/]/.test(value) ||
         /[\s\\#@]/.test(value)) return false

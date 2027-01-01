@@ -1,6 +1,6 @@
 'use strict'
-// The editor owns the sequence. A plan never carries approval or replacement
-// text. Every retry has a fresh attempt, even for the same step and source.
+// A plan never carries approval. A precomputed candidate still goes through
+// a new trial and a fresh review on every attempt, even for the same source.
 ;(() => {
   function create({run, reset, render, ready, done}) {
     let steps, index, state, attempt, applied

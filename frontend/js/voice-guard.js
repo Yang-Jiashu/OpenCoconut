@@ -79,7 +79,7 @@
   }
   function ready() { return !loading && (!toggle.checked || (!reason.checked && vision.value !== 'assistant') || !!model) }
 
-  function create({session,reading,live,dispatch,selection,automatic,quick,claimPage,canRequestEdit,requestEdit,samePage}) {
+  function create({session,reading,live,dispatch,selection,automatic,quick,claimPage,canRequestEdit,requestEdit,samePage,onAgent}) {
     const state = $('voiceGuardState'), output = $('voiceAnswer'), heard = $('voiceHeard')
     const correct = $('voiceCorrect'), input = $('voiceQuestion')
     function transcript(text = '') {
@@ -433,6 +433,12 @@
         }
         // Joined automatic audio may request a logo preview only. Never
         // replay a review, another edit, navigation or an undo from it.
+        if (!continued && !t.joiningMark && text && t.doc === project && t.path === file &&
+            t.version === revision && !coordinator.reading(t.id) && onAgent?.(text,t.id)) {
+          transcript(text)
+          dismiss()
+          return
+        }
         const edit = localRequest(text,false,t.joiningMark)
         if (!edit && (t.hasMark || t.joiningMark) && canRequestEdit(t.id) && visual.retryLogo(text,t.joiningMark)) {
           transcript(text)
@@ -582,7 +588,7 @@
       if (receipt) return receipt
       // A late provider call can arrive after the local turn was dismissed.
       if (localResult && localResult.id === meta?.speechId && meta.speechId === session.lastAudioId &&
-          ['paper_task','locate_source','explain_paper','propose_delete'].includes(name)) {
+          ['paper_agent','paper_task','locate_source','explain_paper','propose_delete'].includes(name)) {
         if (localResult.refused) return {error:'用户限制了本次操作，未执行。'}
         if (localResult.objects) return {status:'本轮图表请求已由本机处理。请使用本轮依据，不要猜测或重复调用。'}
       }
@@ -591,7 +597,7 @@
       // An ASR draft can beat the model tool call. Acknowledge the single
       // task without accepting another target, a write or a later turn.
       if (turn?.edit && current(turn) && meta?.speechId === turn.id &&
-          ['paper_task','locate_source','explain_paper','propose_delete'].includes(name))
+          ['paper_agent','paper_task','locate_source','explain_paper','propose_delete'].includes(name))
         return turn.edit
     }
     // In quick mode a model sometimes emits only the second half of a
@@ -601,6 +607,20 @@
       const t = turn
       if (!localFallback || !automatic || !t || !current(t) || t.answered ||
           !meta?.speechId || meta.speechId !== t.id) return
+      // A provider may drop "only check, don't edit". Give the local
+      // transcript first claim before handing off to another paid service.
+      if (name === 'paper_agent') {
+        const stamp = sequence
+        let timer
+        const limit = new Promise(done=>{ timer = setTimeout(()=>done(true),3000) })
+        return Promise.race([t.wait,limit]).then(expired=>{
+          clearTimeout(timer)
+          if (expired || stamp !== sequence || !live() || session.lastAudioId !== t.id ||
+              t.refused || t.doc !== project || t.path !== file || t.version !== revision)
+            return {error:'本轮语音没有核对清楚，未另外转交。'}
+          return localReceipt(name,args,meta) || resume()
+        })
+      }
       // A bare page number from a model may refer to a collection
       // already in focus. Give a running decoder a short chance to retain
       // that scope. A complete page gesture or missing ASR still works.
@@ -742,6 +762,7 @@
       interrupt()
       beginTurn(session.lastAudioId)
       const ticket = sequence
+      if (onAgent?.(text)) return
       const edit = localRequest(text,true)
       if (edit) {
         visual.forget()
@@ -769,7 +790,7 @@
     state.textContent = idle
     try { synth?.getVoices() } catch { /* use the operating system */ }
     return {
-      begin,beginTurn,end,tool,approvalBlocked,localReceipt,readTool,pendingTranscript,answer,interrupt,invalidate,report,explain,
+      begin,beginTurn,end,tool,approvalBlocked,localReceipt,readTool,pendingTranscript,answer,interrupt,invalidate,report,explain,speak,stopVoice,
       onExecution:coordinator.onExecution,status:coordinator.status,receive:visual.receive,deselect:visual.deselect,
       localReply:id=>quick && coordinator.reading(id),verifying:coordinator.verifying,
       logoRequest,onPage:visual.onPage,pageVision:mode === 'voice' && session.supportsPage !== false,
