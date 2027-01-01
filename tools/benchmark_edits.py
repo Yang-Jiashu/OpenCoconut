@@ -1,5 +1,6 @@
 """Measure actual new revisions and voice trials on a disposable archive copy."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -28,7 +29,7 @@ def run(main, edits, pause):
             ms = elapsed(start)
             if result.reused or not result.path or not compiler._complete(result.path):
                 raise ValueError('Expected a fresh full PDF. Pick a new edit in an active source.')
-            return result.sync, ms
+            return result.sync, ms, result.incremental
         finally:
             if result.path:
                 result.path.unlink(missing_ok=True)
@@ -41,7 +42,7 @@ def run(main, edits, pause):
         time.sleep(pause)
         return dict(standby=ready, setup_ms=prep_ms, idle_ms=round(pause*1000))
 
-    token, first = build()
+    token, first, _ = build()
     print(json.dumps(dict(first_full_ms=first)), flush=True)
     for number, (name, match, candidate, typed) in enumerate(edits, 1):
         path = workspace.location(main, name)
@@ -58,14 +59,24 @@ def run(main, edits, pause):
         start = time.perf_counter()
         checked = voice_check.check(main, request)
         trial['validation_ms'] = elapsed(start)
+        trial['incremental_page'] = checked.get('incremental', 0)
         if not checked.get('ok') or path.read_bytes() != raw:
             raise ValueError('Expected a successful trial with unchanged source.')
+        if checked.get('incremental'):
+            stored = compiler._checked.lookup(main)
+            expected = request['text']
+            if b'\r\n' in raw:
+                expected = expected.replace('\n', '\r\n')
+            if (not stored or not stored.etag or stored.metadata.target != str(path)
+                    or stored.metadata.client != client
+                    or stored.metadata.digest != hashlib.sha256(expected.encode()).digest()):
+                raise ValueError('The trial PDF expired or did not match the requested edit.')
         edit = focus(name, token)
         updated = original.replace(match, typed, 1)
         if b'\r\n' in raw:
             updated = updated.replace('\n', '\r\n')
         path.write_bytes(updated.encode('utf-8'))
-        token, edit['full_ms'] = build(line if path == main else None)
+        token, edit['full_ms'], edit['incremental_page'] = build(line if path == main else None)
         print(json.dumps(dict(edit=number, file=name, trial=trial, manual=edit)), flush=True)
 
 

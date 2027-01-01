@@ -92,16 +92,54 @@
     return output.subarray(0, length)
   }
 
+  // The incremental writer (qpdf) reorders keys and adds spaces. Recognize
+  // only complete, known dictionaries. Unknown filters and extra keys must
+  // bypass the display transform, including on an otherwise supported file.
+  function canonical(dict) {
+    if (!dict.startsWith('<< /')) return dict
+    const image = /^<< \/BitsPerComponent 8 \/ColorSpace (\/DeviceRGB|\/DeviceGray|\d+ 0 R) \/Filter \/FlateDecode \/Height (\d+)(?: \/SMask (\d+) 0 R)? \/Subtype \/Image \/Type \/XObject \/Width (\d+) \/Length (\d+) >>$/.exec(dict)
+    if (image) {
+      const [,space,h,mask,w,length] = image
+      return '<</Type/XObject/Subtype/Image/Width '+w+'/Height '+h+'/ColorSpace'+
+        (space.startsWith('/') ? space : ' '+space)+(mask ? '/SMask '+mask+' 0 R' : '')+
+        '/BitsPerComponent 8/Length '+length+'/Filter/FlateDecode>>'
+    }
+    return dict
+      .replace(/^<< \/Alternate \/DeviceRGB \/Filter \/FlateDecode \/N 3 \/Length (\d+) >>$/, '<</N 3/Alternate/DeviceRGB/Length $1/Filter/FlateDecode>>')
+      .replace(/^<< \/Filter \/FlateDecode \/Length (\d+) >>$/, '<</Filter/FlateDecode/Length $1>>')
+      .replace(/^<< \/Type \/ObjStm \/Length (\d+) \/Filter \/FlateDecode \/N (\d+) \/First (\d+) >>$/, '<</Type/ObjStm/N $2/First $3/Filter/FlateDecode/Length $1>>')
+  }
+
   // Never discover objects by searching inside binary streams. A replacement
   // must end at exactly the next physical object in the original xref.
   function object(pdf, start, end) {
     const header = /^(\d+) 0 obj\n(<<[\x20-\x7e\n]{1,440}?>>)\nstream\n/.exec(text(pdf, start, start+480))
     if (!header) return
     const dict = header[2].replace(/\n/g, ' ')
-    const length = Number(/\/Length (\d+)(?=\/|>>)/.exec(dict)?.[1])
+    const length = Number(/\/Length (\d+)(?= ?(?:\/|>>))/.exec(dict)?.[1])
     const data = start + header[0].length
     if (data + length + 18 !== end || text(pdf, end-18, end) !== '\nendstream\nendobj\n') return
-    return {id:+header[1], start, end, dict, bytes:pdf.subarray(data, data+length)}
+    return {id:+header[1], start, end, dict:canonical(dict), bytes:pdf.subarray(data, data+length)}
+  }
+
+  async function predictedTable(xref) {
+    const m = /^<< \/Type \/XRef \/Length \d+ \/Filter \/FlateDecode \/DecodeParms << \/Columns (\d+) \/Predictor 12 >> \/W \[ 1 ([1-4]) ([12]) \] \/Info \d+ 0 R \/Root \d+ 0 R \/Size (\d+) \/ID \[<[\da-f]{32}><[\da-f]{32}>\] >>$/.exec(xref.dict)
+    if (!m) return
+    const stride = +m[1], width = +m[2], slot = +m[3], count = +m[4]
+    check(1+width+slot === stride && count > 0 && count <= 50000)
+    const encoded = await small(xref.bytes, (stride+1)*count)
+    check(encoded.length === (stride+1)*count)
+    const table = new Uint8Array((width+3)*count)
+    const row = new Uint8Array(stride)
+    for (let i=0, at=0, pos=0; i<count; i++) {
+      // Fixed PNG Up predictor, with each row relative to the previous one.
+      check(encoded[at++] === 2)
+      for (let j=0; j<stride; j++) row[j] += encoded[at++]
+      table.set(row.subarray(0,width+1),pos)
+      table.set(row.subarray(width+1),pos+width+3-slot)
+      pos += width+3
+    }
+    return {table,stride:width+3}
   }
 
   async function index(pdf, inspect = false) {
@@ -114,12 +152,19 @@
     // hex. Accept those for read-only comparisons, not for image rewrites.
     const header = /^<<\/Type\/XRef\/ID\[(?:<[\da-f]{32}>){2}\]/.exec(xref?.dict) ||
       inspect && /^<<\/Type\/XRef\/ID\[(?:\((?:\\[0-7]{3}|\\[\\()nrtbf]|[^()\\]){16}\)){2}\]/.exec(xref?.dict)
-    if (!header) return
-    const layout = /^\/Root \d+ 0 R\/Info \d+ 0 R\/Size (\d+)\/W\[1 ([1-4]) 2\]\/Filter\/FlateDecode\/Length \d+>>$/.exec(xref.dict.slice(header[0].length))
-    if (!layout || +layout[1] > 50000) return
-    const stride = 3 + Number(layout[2])
-    const table = await small(xref.bytes, stride * layout[1])
-    check(table.length === stride * layout[1])
+    let table, stride
+    if (header) {
+      const layout = /^\/Root \d+ 0 R\/Info \d+ 0 R\/Size (\d+)\/W\[1 ([1-4]) 2\]\/Filter\/FlateDecode\/Length \d+>>$/.exec(xref.dict.slice(header[0].length))
+      if (!layout || +layout[1] > 50000) return
+      stride = 3 + Number(layout[2])
+      table = await small(xref.bytes, stride * layout[1])
+      check(table.length === stride * layout[1])
+    } else {
+      const parsed = xref && await predictedTable(xref)
+      if (!parsed) return
+      table = parsed.table
+      stride = parsed.stride
+    }
     const entries = [], direct = []
     for (let i = 0; i < table.length; i += stride) {
       let ref = 0
@@ -132,14 +177,21 @@
     check(direct.at(-1)?.ref === +tail[1])
     for (let i = 0; i < direct.length; i++) {
       const e = direct[i]
-      const obj = object(pdf, e.ref, direct[i+1]?.ref ?? end)
+      const next = direct[i+1]?.ref ?? end
+      check(e.ref >= 9 && e.ref < next && !e.slot)
+      const obj = object(pdf, e.ref, next)
       if (obj?.id === e.id && !e.slot) e.obj = obj
+      else if (!obj && next-e.ref <= 100) {
+        const value = /^(\d+) 0 obj\n\[ (\/ICCBased )?(\d+) 0 R \]\nendobj\n$/.exec(text(pdf,e.ref,next))
+        if (value && +value[1] === e.id) e.array = '['+(value[2] || '')+value[3]+' 0 R]'
+      }
     }
     return entries
   }
 
   async function compressedObject(entries, id, cache = {}) {
     const e = entries[id]
+    if (e?.array) return e.array
     if (e?.type !== 2) return false
     const container = entries[e.ref]?.obj
     const desc = /^<<\/Type\/ObjStm\/N (\d+)\/First (\d+)\/Filter\/FlateDecode\/Length \d+>>$/.exec(container?.dict)
@@ -155,7 +207,7 @@
     const start = first + offsets[e.slot*2+1]
     const end = e.slot+1 < +desc[1] ? first + offsets[e.slot*2+3] : data.length
     if (!(first <= start && start < end && end <= data.length)) return false
-    return text(data, start, end).trim()
+    return text(data, start, end).trim().replace(/^\[ \/ICCBased (\d+) 0 R \]$/, '[/ICCBased $1 0 R]')
   }
 
   // Imported figures often have an indirect [/ICCBased n 0 R] in an ObjStm.

@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 from .paths import engine_path
 from .build_cache import BuildCache
 from . import build_graph, hardware, stage_plan, tex_compat
-from . import pdf_speed, preamble, table_pass
+from . import page_checkpoint, pdf_speed, preamble, table_pass
 from . import synctex
 
 _ENGINE = engine_path().resolve()
@@ -41,6 +41,7 @@ class Build(NamedTuple):
     refresh: bool = False
     sync: Optional[str] = None
     replay: str = ""
+    incremental: int = 0
 
 
 class _LastBuild(NamedTuple):
@@ -51,6 +52,7 @@ class _LastBuild(NamedTuple):
     strict: bool
     sync: Optional[synctex.Index] = None
     graph: Optional[build_graph.Graph] = None
+    rules: frozenset = frozenset()
 
 
 class _CheckedEdit(NamedTuple):
@@ -94,20 +96,23 @@ def trial_base(main, files):
     return info if info.stamp == _stamp(main.parent) else None
 
 
-def remember_trial(main, base, client, target, text, minute, work):
+def remember_trial(main, base, client, target, text, minute, work, incremental=None):
     """Save the offline engine's own PDF, dependencies, auxiliaries and map."""
     if minute != int(time.time() // 60) or base.stamp != _stamp(main.parent):
         return
     out, deps = work / 'out', work / 'deps'
     pdf = out / main.with_suffix('.pdf').name
     try:
-        rules = build_graph.inputs(main, out, deps)
-        seed = _snapshot(out, main, deps)
-        index = synctex.capture(pdf.with_suffix('.synctex.gz'), work / 'source')
+        if incremental:
+            pdf, index, rules, seed, _ = incremental
+        else:
+            rules = build_graph.inputs(main, out, deps)
+            seed = _snapshot(out, main, deps)
+            index = synctex.capture(pdf.with_suffix('.synctex.gz'), work / 'source')
         if not (rules and seed and index and target in rules):
             return
         info = _CheckedEdit(base, client, str(main.parent / target), hashlib.sha256(text).digest(),
-                            minute, frozenset(rules), index, _can_compare(out, main, seed))
+                            minute, frozenset(rules), index, bool(incremental) or _can_compare(out, main, seed))
         with _CACHE_LOCK:
             previous = _cache.lookup(main)
             if previous and previous.metadata is base:
@@ -157,7 +162,8 @@ def _promote_trial(main, previous, stamp, minute, job):
         job.check()
         if stamp != _stamp(main.parent):
             raise ValueError('项目在编译期间发生变化，请重新编译。')
-        info = _LastBuild(trial.comparable, stamp, minute, trial.base.notes, False, trial.index, graph)
+        info = _LastBuild(trial.comparable, stamp, minute, trial.base.notes, False, trial.index, graph,
+                          trial.rules)
         with _CACHE_LOCK:
             # The previous version is still useful for an immediate undo.
             # Across a minute boundary it can supply only a marked proof.
@@ -548,6 +554,23 @@ def _replay(main, stamp, minute, *, preview=False):
     return earlier
 
 
+def page_finisher(main, base, job):
+    def finish(candidate, planned):
+        with _CACHE_LOCK:
+            entry = _cache.lookup(main)
+            if not entry or entry.metadata is not base or not entry.seed:
+                return
+            original = entry.export()
+        if original:
+            try:
+                return page_checkpoint.complete(main, base, original, entry.seed, candidate, planned, job)
+            except (ValueError, OSError, page_checkpoint.zlib.error):
+                job.check()
+            finally:
+                original.unlink(missing_ok=True)
+    return finish
+
+
 def prepare_edit(main, filename, token, job):
     """Use idle time after switching files. Never queue behind a full build."""
     if not (isinstance(filename, str) and token and hardware.profile()['standby']
@@ -639,8 +662,8 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                  and _can_probe(main, warm, overlay, previous.metadata.stamp, stamp))
         interactive = bool(job and getattr(job, 'client', None) and not force and not strict)
         with ExitStack() as stack, tempfile.TemporaryDirectory() as work:
-            def stage(directory, seed):
-                if stamp and str(main.with_suffix('.bbl')) in stamp:
+            def stage(directory, seed, sync):
+                if stamp and (str(main.with_suffix('.bbl')) in stamp or page_checkpoint.supported(sync)):
                     from .voice_check import isolated_pass
                     return isolated_pass(main, Path(main.name), seed, overlay, directory, stamp, job)
                 # Prepare only a disposable copy, even on symlink-capable hosts.
@@ -658,11 +681,12 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     nonlocal candidate
                     job.check()
                     candidate = preamble.prepare(main, previous.metadata, overlay,
-                                                 lambda d: stage(d, warm), edit_line)
+                                                 lambda d: stage(d, warm, previous.metadata.sync), edit_line)
                     if candidate:
                         speculative.callback(candidate.close)
 
-                parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack, prepare_next)
+                parked = preamble.take(main, previous.metadata, stamp, overlay, job, stack, prepare_next,
+                                       finish_page=page_finisher(main, previous.metadata, job))
             else:
                 preamble.clear()
             # Without BibTeX the normal engine can converge in one pass. Only
@@ -671,9 +695,14 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
             deadline = time.monotonic() + 600
             if interactive and not previous:
                 warm = _table_seed(main, layout, overlay, job, Path(work), deadline)
+            changed_page = 0
             try:
-                pdf, seed, comparable, index, rules = _compile(
-                    main, warm, probe, deadline, Path(work), overlay, job, parked=parked, stamp=layout)
+                if isinstance(parked, page_checkpoint.Result):
+                    pdf, index, rules, seed, changed_page = parked
+                    comparable = True
+                else:
+                    pdf, seed, comparable, index, rules = _compile(
+                        main, warm, probe, deadline, Path(work), overlay, job, parked=parked, stamp=layout)
             except ValueError:
                 if job:
                     job.check()
@@ -695,13 +724,15 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                     pass  # The optimization must never turn a valid PDF into an error.
             if stamp is not None and stamp != _stamp(main.parent):
                 raise ValueError('项目在编译期间发生变化，请重新编译。')
-            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph)
+            info = _LastBuild(comparable, stamp, minute, notes, strict, index, graph, frozenset(rules or ()))
             with _CACHE_LOCK:
                 retain = bool(graph and previous and previous.metadata.graph
                               and previous.metadata.minute == minute)
                 entry = _cache.store(main, pdf if stamp is not None and seed else None,
                                      seed, info, retain=retain)
-            if interactive and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
+            # After a page build the UI requests the focused file's next
+            # checkpoint asynchronously, without blocking this PDF response.
+            if interactive and not changed_page and entry.seed and _can_probe(main, entry.seed, overlay, stamp, stamp):
                 if (candidate and parked and seed == warm and info.comparable and info.graph
                         and candidate.matches(main, previous.metadata, stamp, overlay)):
                     speculative.pop_all()
@@ -709,8 +740,9 @@ def build(main: Path, *, force=False, displayed=None, job=None, strict=False, re
                 else:
                     if candidate:
                         speculative.close()
-                    preamble.start(main, info, overlay, lambda d: stage(d, entry.seed), edit_line)
-            return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None)
+                    preamble.start(main, info, overlay, lambda d: stage(d, entry.seed, index), edit_line)
+            return Build(_export(pdf), entry.etag, notes, sync=index.token if index else None,
+                         incremental=changed_page)
 
 
 # A prefix proof never supplies the download, auxiliary files or a cache entry.

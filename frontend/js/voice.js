@@ -1344,6 +1344,7 @@
 
   function startCheck(instruction,initial,selected = target) {
     if (muted || !call?.ready || writing || pending || !currentRange(selected)) return stale
+    if (typeof prepareEdit === 'function') prepareEdit(true)
     const service = privateRange(selected) ? null : writer
     const job = writing = {checked:true, source:selected, session:call, speechId:call.lastAudioId, plan:plan.checking(),
       writer:service, instruction, initial, retry:!!service && $('voiceRetry').checked,

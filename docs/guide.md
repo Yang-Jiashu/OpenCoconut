@@ -108,6 +108,18 @@ python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present t
 
 **快览中的交叉引用和页码可能变化。** 下载始终使用最后一次编译成功的完整 PDF。浏览器对部分超过 3200 万像素的位图及透明遮罩生成约 300 万像素的预览副本，缓存上限 16 MiB。原图、矢量图和下载文件保持不变。
 
+### 按页增量编译
+
+在支持后台 TeX 进程的 macOS 或 Linux 上，用启动 OpenCoconut 的同一个 Python 运行一次下列命令，重启应用后自动启用。可选组件装在项目的 `vendor` 目录，不改全局 Python 环境。
+
+```sh
+python3 tools/setup_page_engine.py
+```
+
+完整编译后，打开或返回源文件时，编辑器会按需预热一个隔离的 XeTeX 进程，空闲 20 秒后释放。适用于至少 12 页、源码合计至少 16 KiB、能用 SyncTeX 唯一定位的项目。前 24 页内的单页文字替换（最多五个相邻的普通文本行）和部分公式改动可以走增量路径，需保留行数并至少留两页后文。
+
+引擎用原模板排出改动页和下一页。后续分页、源码定位、辅助文件前缀和 PDF 链接等检查都通过后，才会更新完整 PDF 中的改动页和相关字体。状态栏显示「增量编译成功」。试编译的输出仍然私有，确认前不会覆盖当前稿。跨页重排、结构变化、检查失败或缺少组件时自动回到常规编译。复杂宏可能有后文副作用，投稿前可按住 Shift 点击「编译」进行完整重编。设置环境变量 `OPENCOCONUT_PAGE_ENGINE=0` 可关闭此优化。
+
 ### 复测没有现成 PDF 的修改
 
 打开长文档的源文件时，编辑器可在独立副本中准备一个离线 TeX 进程，供下一次修改或语音试编译使用。其他输入或交叉引用变化时会回到正常排版。简化首页快览可暂时跳过开销较大的宏包功能。部分 NiceTabular 表格会先用轻量排版计算引用，完整 PDF 始终使用正常模板。
@@ -117,6 +129,8 @@ python3 tools/benchmark_ui.py --archive Gemma3-Report.zip --before "We present t
 ```sh
 python3 tools/benchmark_edits.py paper.zip --edit main.tex 'original text' 'trial text' 'manual text'
 ```
+
+输出中的 `incremental_page` 表示实际重排的页码，0 表示常规编译。`full_ms` 和 `validation_ms` 分别计到完整 PDF 返回和试编译完成，不含局部预览。首次编译、切换文件后立即动笔、后台预热后的修改应分别比较。
 
 ### 本机编译耗时
 

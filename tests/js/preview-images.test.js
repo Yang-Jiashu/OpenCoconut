@@ -195,3 +195,43 @@ test('stopping a build interrupts the obsolete image worker even without another
   assert.equal(await waiting,undefined)
   assert.equal(stopped,1)
 })
+
+test('incremental writer xref predictor, mask, ICC and indirect contents use exact offsets', async () => {
+  const window = {}
+  vm.runInNewContext(script, {window,TextDecoder,ReadableStream,DecompressionStream})
+  const {index,compressedObject} = window.PreviewStreams
+  function fixture(filter) {
+    const chunks = [Buffer.from('%PDF-1.5\n%test\n')]
+    const xref = Buffer.alloc(6*5)
+    function add(n, body) {
+      const pos = chunks.reduce((sum,x)=>sum+x.length,0)
+      xref[n*5] = 1
+      xref.writeUIntBE(pos,n*5+1,3)
+      chunks.push(Buffer.from(n+' 0 obj\n'+body+'\nendobj\n'))
+    }
+    add(1,'[ /ICCBased 2 0 R ]')
+    add(2,'<< /Alternate /DeviceRGB /Filter /FlateDecode /N 3 /Length 3 >>\nstream\nabc\nendstream')
+    add(3,'<< /BitsPerComponent 8 /ColorSpace 1 0 R /Filter /FlateDecode /Height 6000 /SMask 9 0 R /Subtype /Image /Type /XObject /Width 9000 /Length 3 >>\nstream\nxyz\nendstream')
+    add(4,'[ 3 0 R ]')
+    const start = Buffer.concat(chunks).length
+    xref[25] = 1
+    xref.writeUIntBE(start,26,3)
+    const rows = Buffer.alloc(6*6)
+    for (let i=0;i<6;i++) {
+      rows[i*6] = filter
+      for (let j=0;j<5;j++) rows[i*6+j+1]=xref[i*5+j]-(xref[(i-1)*5+j] || 0)
+    }
+    const table = deflateSync(rows), id='<'+ 'a'.repeat(32) +'>'
+    chunks.push(Buffer.from('5 0 obj\n<< /Type /XRef /Length '+table.length+
+      ' /Filter /FlateDecode /DecodeParms << /Columns 5 /Predictor 12 >> /W [ 1 3 1 ] /Info 3 0 R /Root 2 0 R /Size 6 /ID ['+
+      id+id+'] >>\nstream\n'),table,Buffer.from('\nendstream\nendobj\nstartxref\n'+start+'\n%%EOF\n'))
+    return new Uint8Array(Buffer.concat(chunks))
+  }
+  const entries = await index(fixture(2))
+  assert.equal(await compressedObject(entries,1),'[/ICCBased 2 0 R]')
+  assert.equal(await compressedObject(entries,4),'[3 0 R]')
+  assert.equal(entries[2].obj.dict,'<</N 3/Alternate/DeviceRGB/Length 3/Filter/FlateDecode>>')
+  assert.equal(entries[3].obj.dict,'<</Type/XObject/Subtype/Image/Width 9000/Height 6000/ColorSpace 1 0 R/SMask 9 0 R/BitsPerComponent 8/Length 3/Filter/FlateDecode>>')
+  assert.equal(Buffer.from(entries[3].obj.bytes).toString(),'xyz')
+  await assert.rejects(index(fixture(1)))
+})

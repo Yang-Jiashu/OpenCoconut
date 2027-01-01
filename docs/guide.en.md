@@ -110,6 +110,18 @@ Opening a large or multi-file manuscript can show the first page early. Both man
 
 **References and pagination can change after the preview.** Downloads always use the last successful full PDF. The browser downsamples supported bitmaps over 32 megapixels together with their transparency masks in a display copy, with a 16 MiB cache. Original images, vectors and downloads stay intact.
 
+### Incremental page builds
+
+On macOS or Linux with standby TeX support, run this once using the Python interpreter that starts OpenCoconut, then restart the app. The installer keeps the optional dependencies under `vendor`.
+
+```sh
+python3 tools/setup_page_engine.py
+```
+
+After a complete build, opening or returning to a source file can start one isolated XeTeX process. It expires after 20 idle seconds. Eligible projects have at least 12 pages, at least 16 KiB of TeX sources and an unambiguous SyncTeX location. Single-page edits on the first 24 pages may qualify if at least two later pages remain. Supported edits include up to five adjacent lines of plain text and some formula changes, preserving line counts.
+
+XeTeX typesets the changed page and its successor with the original template. The editor checks the following page, source map, auxiliary file prefixes and PDF navigation before replacing the changed page contents and fonts in a complete PDF. Trial outputs stay private until confirmation. Reflow across pages, structural edits, failed checks and unavailable dependencies fall back to normal builds. Custom macros can have nonlocal effects. Shift-click Compile for a full run before submission. Set `OPENCOCONUT_PAGE_ENGINE=0` to disable page builds.
+
 ### Measuring edits with no matching PDF
 
 For large papers, selecting a source file can prepare a single offline TeX process in an isolated copy. It can handle a new edit or voice trial. If an input or cross-reference changes unexpectedly, the editor falls back to normal typesetting. The title-page preview can skip expensive package features. For supported NiceTabular grids, a lighter pass can prepare references. The full PDF always runs with the regular template.
@@ -119,6 +131,8 @@ Run this on your own source ZIP. Replace the filename and all three snippets. Th
 ```sh
 python3 tools/benchmark_edits.py paper.zip --edit main.tex 'original text' 'trial text' 'manual text'
 ```
+
+The `incremental_page` field identifies the replaced page. Zero means a normal build. The values `full_ms` and `validation_ms` measure a complete PDF build and a trial respectively. Local previews do not count. Compare first builds, immediate edits and edits after idle time separately.
 
 ### Local compiler timings
 

@@ -167,7 +167,28 @@ def isolated_pass(main, focus, seed, overlay, work, stamp, job):
     return args, source, out, deps, _environment(work)
 
 
-def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False, base=None, stack=None):
+def _standby(main, base, target, current, job, stack):
+    parked = compiler.preamble.take(main, base, base.stamp, current, job, stack,
+                                    trial=Path(target), finish_page=compiler.page_finisher(main, base, job))
+    if isinstance(parked, compiler.page_checkpoint.Result):
+        return dict(ok=True, checkpoint=parked)
+    if parked:
+        _, candidate, deps = parked
+        seed = compiler.trial_seed(main, base.notes)
+        if (seed and compiler._complete(candidate / main.with_suffix('.pdf').name)
+                and compiler._snapshot(candidate, main, deps) == seed
+                and compiler._can_compare(candidate, main, seed)):
+            return dict(ok=True, artifacts=candidate.parent)
+
+
+def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False, base=None, stack=None,
+           original=None):
+    if not (strict or logo) and base and stack and original:
+        current = compiler.preamble.trial_overlay(main, base, Path(target), original, text)
+        if current:
+            checked = _standby(main, base, target, current, job, stack)
+            if checked:
+                return checked
     source, out = _stage_files(main, target, text, files, work, deadline, job)
     seed = {}
     if not strict:
@@ -183,17 +204,9 @@ def _trial(main, target, text, files, work, deadline, job, strict, *, logo=False
         if (not logo and base and stack and
                 compiler.preamble.ready(main, base, Path(target))):
             current = {Path(target): text, **overlay}
-            parked = compiler.preamble.take(main, base, base.stamp, current, job, stack,
-                                             trial=Path(target))
-            if parked:
-                _, candidate, deps = parked
-                # An unchanged set of *all* auxiliary files is required,
-                # just like a foreground pass. A failed or unstable probe
-                # falls through to normal convergence and diagnostics.
-                if (compiler._complete(candidate / main.with_suffix('.pdf').name)
-                        and compiler._snapshot(candidate, main, deps) == seed
-                        and compiler._can_compare(candidate, main, seed)):
-                    return dict(ok=True, artifacts=candidate.parent)
+            checked = _standby(main, base, target, current, job, stack)
+            if checked:
+                return checked
         _stage_overlay(source, overlay, seed)
 
     # Record the same artifacts as a full build without relaxing trial
@@ -314,17 +327,25 @@ def check(main: Path, data: dict, *, logo=False):
             if base and b'\r\n' in original:
                 text = text.replace(b'\n', b'\r\n')
             result = _trial(main, name, text, files, work, deadline, job, strict,
-                            logo=logo, base=base, stack=stack)
+                            logo=logo, base=base, stack=stack, original=original)
+            checkpoint = None
             if not logo:
                 work = result.pop('artifacts', work)
+                checkpoint = result.pop('checkpoint', None)
+                if checkpoint:
+                    result['incremental'] = checkpoint.page
             _verify(target, old)
             if files != _snapshot(main.parent, deadline, job):
                 raise ValueError(_CHANGED)
             job.check()
             if logo and not isinstance(result, bytes):
                 raise ValueError('隐藏标志的建议未通过本机试编译，未写入。')
-            if base and (logo or result.get('ok')) and (work / 'deps').is_file():
-                compiler.remember_trial(main, base, data['client'], name, text, minute, work)
+            if base and (logo or result.get('ok')) and (checkpoint or (work / 'deps').is_file()):
+                # A successful page checkpoint has already rejected clock
+                # reads. Start its promotion window when the PDF is ready.
+                checked_minute = int(time.time() // 60) if checkpoint else minute
+                compiler.remember_trial(main, base, data['client'], name, text, checked_minute,
+                                        work, checkpoint)
             return result
     except subprocess.TimeoutExpired:
         raise ValueError('试编译超时，建议未写入。') from None

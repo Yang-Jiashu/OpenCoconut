@@ -19,7 +19,11 @@
       const sheet = await doc.getPage(number)
       if (signal.aborted || !sheet.ref || sheet.ref.gen !== 0) throw Error()
       const page = await compressedObject(entries,sheet.ref.num,cache)
-      const id = /\/Type\/Page\/Parent \d+ 0 R\/Contents\[(\d+) 0 R\]/.exec(page)?.[1]
+      let id = /\/Type\/Page\/Parent \d+ 0 R\/Contents\[(\d+) 0 R\]/.exec(page)?.[1]
+      if (!id && / \/Type \/Page >>$/.test(page)) {
+        const value = / \/Contents (?:\[ (\d+) 0 R \]|(\d+) 0 R) /.exec(page)
+        id = value?.[1] || /^\[(\d+) 0 R\]$/.exec(entries[value?.[2]]?.array)?.[1]
+      }
       const stream = entries[id]?.obj
       if (!/^<<\/Filter\/FlateDecode\/Length \d+>>$/.test(stream?.dict)) throw Error()
       const compressed = stream.bytes

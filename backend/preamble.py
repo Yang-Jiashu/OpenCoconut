@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 
-from . import hardware, tex_compat
+from . import hardware, page_checkpoint, tex_compat
 
 _IDLE_SECONDS = 20
 _RAPID_SECONDS = 0.9
@@ -82,7 +82,7 @@ def _main_sensitive(main, data, overlay):
     return _sensitive(main, data)
 
 
-def _other_inputs_safe(main, stamp, overlay):
+def _other_inputs_safe(main, stamp, overlay, *, clock_reads=None):
     # Only needed at launch. Consumption requires an identical stamp and
     # identical overlays for every input other than the main source.
     budget = 8 * 1024 * 1024
@@ -99,6 +99,8 @@ def _other_inputs_safe(main, stamp, overlay):
         budget -= len(data)
         if budget < 0 or _sensitive(main, data):
             return False
+        if clock_reads is not None and not clock_reads and page_checkpoint._CLOCK.search(data):
+            clock_reads.append(name)
     return True
 
 
@@ -200,9 +202,19 @@ class _Pass:
         self.timer.daemon = True
         self.timer.start()
 
+    def current_time(self):
+        now = int(time.time() // 60)
+        # A live checkpoint expires after 20 s. A minute tick during those
+        # seconds can only be crossed for source trees without clock reads,
+        # within the same calendar day. No change to completed PDF caching.
+        return self.minute == now or (
+            getattr(self, 'original', None) is not None and self.clock_free and now == self.minute + 1
+            and now // 1440 == self.minute // 1440
+            and time.localtime(now*60)[:3] == time.localtime(self.minute*60)[:3])
+
     def matches(self, main, previous, stamp, overlay):
         if (self.main != main or self.info is not previous or not stamp
-                or self.minute != int(time.time() // 60)
+                or not self.current_time()
                 or self.child.poll() is not None):
             return False
         key = str(main.parent / self.focus)
@@ -284,12 +296,14 @@ def prepare(main, info, overlay, stage, edit_line=None, *, focus=None):
     worker = None
     try:
         source = _source(main, overlay)
+        clock_reads = []
         # Chapters count toward the size threshold even with a small root.
         total = sum(v[2] for path, v in info.stamp.items()
                     if path.lower().endswith('.tex') and v[0] != 'dir')
         if (total < 16384 or len(source) > _MAX_SOURCE or source.startswith(b'\xef\xbb\xbf')
                 or source.count(br'\begin{document}') != 1 or br'\endinput' in source
-                or _main_sensitive(main, source, overlay) or not _other_inputs_safe(main, info.stamp, overlay)):
+                or _main_sensitive(main, source, overlay)
+                or not _other_inputs_safe(main, info.stamp, overlay, clock_reads=clock_reads)):
             return
         target = focus or Path(main.name)
         if target == Path(main.name):
@@ -311,12 +325,15 @@ def prepare(main, info, overlay, stage, edit_line=None, *, focus=None):
             if not prefix:
                 return
         worker = _Pass(main, info, overlay, prefix, body, target)
+        worker.clock_free = not clock_reads and not page_checkpoint._CLOCK.search(source)
         worker.remainder = source[len(prefix):] if target != Path(main.name) else None
         # A large multi-file manuscript may still have several seconds of
         # body typesetting left after a short prefix. Avoid timing out and
         # then doing all that work twice. Saves still cancel immediately.
         worker.long_report = total >= 256 * 1024 and _SUPPLIED_BBL in source
         worker.timeout = 10 if worker.long_report else 5
+        if worker.clock_free:
+            page_checkpoint.arm(worker, source, body, overlay)
         worker.start(stage)
         return worker
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
@@ -349,9 +366,12 @@ def covers(main, previous, stamp, overlay, source):
     """Skip a prefix proof only when a short full pass is already available."""
     with _lock:
         if _consuming and _consuming.info is previous:
-            return not _consuming.long_report
-        return bool(_idle and not _idle.long_report and _idle.matches(main, previous, stamp, overlay)
-                    and source.startswith(_idle.prefix))
+            return not _consuming.long_report or getattr(_consuming, 'stopping', False)
+        if not _idle or not _idle.matches(main, previous, stamp, overlay):
+            return False
+        if getattr(_idle, 'original', None) and stamp != previous.stamp:
+            return True
+        return not _idle.long_report and source.startswith(_idle.prefix)
 
 
 def _release(worker):
@@ -364,11 +384,26 @@ def _release(worker):
 def ready(main, info, focus):
     with _lock:
         return bool(_idle and _idle.main == main and _idle.info is info and _idle.isolated
-                    and _idle.focus == focus and _idle.minute == int(time.time() // 60)
+                    and _idle.focus == focus and _idle.current_time()
                     and _idle.child.poll() is None)
 
 
-def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=None):
+def trial_overlay(main, info, focus, old, text):
+    """Reuse a private input tree only for an exact, literal source change."""
+    with _lock:
+        worker = _idle
+        if (not worker or worker.main != main or worker.info is not info
+                or not worker.isolated or worker.focus != focus or not getattr(worker, 'original', None)):
+            return
+    try:
+        data = page_checkpoint.trial_source(worker.original, old, text)
+        if data:
+            return {**worker.overlay, focus: data}
+    except (ValueError, UnicodeError):
+        return
+
+
+def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=None, finish_page=None):
     """Finish with the *current* body. The caller still verifies every auxiliary."""
     global _idle, _consuming
     with _lock:
@@ -388,9 +423,17 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
                 data = stream.read(_MAX_SOURCE + 1)
         sensitive = (_main_sensitive(main, data, overlay) if focus == Path(main.name) else
                      _sensitive(main, data))
-        if (len(data) > _MAX_SOURCE or (worker.remainder is None and not data.startswith(worker.prefix))
-                or br'\endinput' in data or sensitive
+        if (len(data) > _MAX_SOURCE or br'\endinput' in data or sensitive
+                or (worker.clock_free and page_checkpoint._CLOCK.search(data))
                 or worker.loads != _LOADS.findall(data)):
+            return
+        planned = None
+        if finish_page and worker.isolated:
+            try:
+                planned = page_checkpoint.plan(worker, data)
+            except (ValueError, OverflowError, page_checkpoint.zlib.error):
+                pass
+        if not planned and worker.remainder is None and not data.startswith(worker.prefix):
             return
         # Stop the nonblocking writer before Job.finish switches the same
         # descriptor to blocking mode. Send the unsent suffix exactly once.
@@ -405,13 +448,16 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
                 copy.write(data)
             os.replace(copy.name, slot)
             body = worker.tail + worker.remainder
+        if planned:
+            body = worker.tail + planned.body
+            worker.stopping = True
         if not body:
             return
         with _lock:
             _consuming = worker
         # After a writing pause the next pass can use idle time instead of
         # competing with the PDF that the user is currently waiting for.
-        if on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
+        if not planned and on_match and hardware.profile()['parallel'] and time.monotonic() - worker.ready_at < _RAPID_SECONDS:
             job.check()
             # Do not delay the current input pipe while building the next
             # shadow tree. Join on every exit, including timeout/cancellation:
@@ -429,6 +475,11 @@ def take(main, previous, stamp, overlay, job, stack, on_match=None, *, trial=Non
             code = job.finish(worker.child, body, timeout=worker.timeout)
         if code == 0:
             result = worker.cwd, worker.out, worker.deps
+            if planned:
+                # A stopped engine can never satisfy the regular probe path.
+                result = finish_page(result, planned)
+                if not result:
+                    return
             stack.callback(_release, worker)
             worker = None
             return result
