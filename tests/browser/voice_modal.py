@@ -109,7 +109,12 @@ def exercise(browser, url, automatic):
         # Page 1 has two red marks, page 2 two blue ones, in opposite corners.
         # Decode the actual outgoing frame (or the local preview without consent).
         # A correct page number next to an empty, cropped or stale JPEG must fail.
-        page.locator('#voiceVisualImage').wait_for()
+        if outgoing:
+            assert not page.is_visible('#voiceVisualSend')
+            assert not page.is_visible('#voiceVisualImage')
+            assert not page.evaluate("$('voiceVisualEvidence').open")
+        else:
+            page.locator('#voiceVisualImage').wait_for()
         marks = page.evaluate("""async outgoing => {
             const img = new Image()
             img.src = outgoing ? 'data:image/jpeg;base64,'+snapshots().at(-1).input.video_frames[0]
@@ -190,7 +195,8 @@ def exercise(browser, url, automatic):
         assert 'error' in report(second)
         assert not page.is_visible('#voiceVisual')
         assert page.evaluate('snapshots().length===2 && prompts().length===2')
-        command('explain_paper',target='第四页',question='第四页讲了什么？')
+        # A narrow lookup on a scan must not silently share the full page.
+        command('explain_paper',target='第四页',question='第四页提到多少个样本？')
         page.locator('#voiceVisualSend').wait_for()
         no_more_images(2)
 
@@ -215,6 +221,13 @@ def exercise(browser, url, automatic):
         # recover a spoken page request and consume exactly this mic turn.
         page.evaluate("cues.push('请帮我看一下第一诶。')")
         speech(page)
+        frame_token(7)
+        previous_message = page.text_content('#voiceMessage')
+        duplicate = tool('explain_paper', target='第一页', question='给第一页截图')
+        assert '同一张 PDF 截图' in duplicate.get('status',''), duplicate
+        assert page.text_content('#voiceMessage') == previous_message
+        assert 'error' in tool('explain_paper', target='第二页', question='看第二页')
+        assert 'error' in tool('explain_paper', target='第一页', question='看第一页左上角')
         check_sent(1, 7)
         assert 'error' in tool('explain_paper', target='第一页', question='看第一页')
         page.evaluate("cues.push('看第二頁，不要發圖。')")
@@ -224,6 +237,24 @@ def exercise(browser, url, automatic):
         # Never interpret the model's spoken reply as the user's command.
         page.evaluate("injectReply('看第一页。')")
         no_more_images(7)
+
+        # Natural questions use the same visual path without a capture command.
+        command('explain_paper', target='第一页', question='你在第一页看到了什么？')
+        check_sent(1, 8)
+        command('explain_paper', target='第二页', question='第二页的版面怎么样？')
+        check_sent(2, 9)
+        page.evaluate("cues.push('第一页有哪些标志？')")
+        speech(page)
+        check_sent(1, 10)
+        page.locator('#voiceVisualEvidence summary').click()
+        assert page.is_visible('#voiceVisualImage')
+        no_more_images(10)
+        command('explain_paper',target='第四页',question='第四页讲了什么？')
+        scan = frame_token(11)
+        assert '第 4 页' in page.text_content('#voiceVisualTitle')
+        assert not page.is_visible('#voiceVisualImage') and not page.is_visible('#voiceVisualSend')
+        assert 'error' not in report(scan)
+        no_more_images(11)
 
     assert page.evaluate('!mockMini.invalid.length && cm.getValue()') == PAPER
     assert not page.is_visible('#voiceProposal')

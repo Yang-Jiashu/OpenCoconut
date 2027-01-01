@@ -173,6 +173,38 @@ def exercise(browser, url, wavs):
             page.wait_for_function("s => document.querySelector('#voiceAnswer').textContent.includes(s)",arg=expected)
         assert 'Only 2 sensors' in page.text_content('#voiceAnswer')
         assert '37 sensors' not in page.text_content('#voiceSources')
+        # Two bursts while the first decoder is busy belong to one request.
+        # A joined transcript cannot confirm an edit or trigger spoken retries.
+        page.evaluate("""() => {
+            const previous = api
+            window.bursts = []
+            window.beforeRetries = spoken.length
+            api = async (op,args,...rest) => {
+                if (op !== 'voiceTranscribe') return previous(op,args,...rest)
+                bursts.push(atob(args.audio).length)
+                if (bursts.length === 1) {
+                    await new Promise(resolve => { window.finishFirst=resolve })
+                    return {text:'看第一页'}
+                }
+                return {text:bursts.length === 2 ? '确认' : 'Me，'}
+            }
+        }""")
+        # Do not wait for a silent 1 s transport frame here. The second
+        # onset has to be within the decoder's 1.4 s continuation window.
+        page.evaluate("""() => {
+            const m = mockMini
+            m.gain.gain.setValueAtTime(.15,m.context.currentTime)
+            m.gain.gain.setValueAtTime(0,m.context.currentTime+.16)
+        }""")
+        page.wait_for_function('() => !!window.finishFirst')
+        speech(page)
+        page.evaluate('finishFirst()')
+        page.wait_for_function("() => $('voiceAnswer').textContent.includes('单独再说')")
+        assert page.evaluate('bursts.length===2 && bursts[1]>bursts[0]+1600')
+        speech(page)
+        page.wait_for_function("() => $('voiceAnswer').textContent.includes('没听清')")
+        assert page.evaluate('spoken.length===beforeRetries && bursts.length===3')
+        assert not page.is_visible('#voiceProposal')
     assert page.evaluate('cm.getValue()') == STUDY
     assert not errors,errors
     page.click('#voiceStop')

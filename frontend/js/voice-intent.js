@@ -39,7 +39,7 @@
     ['bottom',/底部|底端|下半|页脚|\b(?:bottom|lower|footer)\b/],
     ['center',/中间|中央|中心|\b(?:middle|center|centre)\b/]
   ]
-  const appearance = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵xy]\s*(?:轴|坐标)|配色|颜色|形状|布局|排版|字体|字号|底色|背景色|\b(?:icon|legend|symbol|axis|axes|colou?rs?|layout|font|shape)\b/i
+  const appearance = /logo|图标|图例|标志|徽标|商标|标识|曲线|箭头|坐标轴|[横纵xy]\s*(?:轴|坐标)|配色|颜色|形状|布局|排版|版面|版式|字体|字号|底色|背景色|\b(?:icon|legend|symbol|axis|axes|colou?rs?|layout|font|shape)\b/i
   const sourceWords = /代码|源码|源文件|(?:la)?tex\s*文件|图注定义|哪一?行|第几行|源位置|\b(?:source|code|definition)\b/i
   // "页的右上角" and "页上那张图的右上角" use different coordinate
   // systems. Do not parse the first character of 图标 as an illustration.
@@ -162,9 +162,9 @@
       /(?:只|仅)(?:看|查|读|用)(?:pdf\s*)?(?:源码|代码|文字|图注|原文|正文)|(?:只|仅)(?:在|限)(?:本机|本地)/i.test(q) ||
       /\b(?:don['’]?t|do not|never)\s+(?:send|upload|share|use|screenshot|capture)\b|\b(?:local|text|source) only\b/i.test(q)
   }
-  // A logo request always names one page and one corner. It must never
-  // inherit a previous figure, selection or a guessed page from the model.
-  function logo(raw, deletion = false) {
+  // A normal visual context (e.g. a previous figure) cannot authorize an
+  // edit. Only the live viewer can resolve an explicit “that logo” request.
+  function logo(raw, deletion = false, resolveMark) {
     if (typeof raw !== 'string') return null
     const q = raw.normalize('NFKC').toLowerCase().replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
     if (!/logo|标志|徽标|商标|标识|图标/.test(q)) return null
@@ -172,6 +172,14 @@
     const refused = {error:'请单独指定一页的一个标志，例如“去掉第一页左上角的 Meta logo”。'}
     if (noImage(q) || /不|别|取消|保留|所有|每页|全文|替换|改成|文件|什么|怎么|能否|[?？吗]|(?:\.pdf|\.tex|\.cls|\.sty)\b|\b(?:don['’]?t|not|never|keep|all|every|instead|replace|how)\b/.test(q))
       return refused
+    if (resolveMark && q.length <= 120) {
+      const command = q.trim().replace(/[。.!！]+$/,'').replace(/\s+/g,'')
+        .replace(/^(?:请|麻烦)?(?:帮我)?把?/,'')
+      const mark = command.replace(/^(?:删[掉除]?|去掉|隐藏|移除)|(?:删[掉除]?|去掉|隐藏|移除)$/,'')
+      if ((deletion || mark !== command) &&
+          /^(?:(?:刚才|刚刚)的?)?(?:这个|那个)(?:标志|logo|徽标|商标|标识|图标)$/.test(mark))
+        return resolveMark() || {error:'上个标志的位置或品牌未能核实，请再指定页码和页角。'}
+    }
     const text = q.replace(/首页|封面页?/g,'第一页').replace(/这一页/g,'这页')
     const pages = [...text.matchAll(references.page)]
     const here = /本页|这页|当前页|\b(?:this|current) page\b/.test(text)
@@ -186,7 +194,10 @@
       .replace(references.ordinal,' ').replace(corners[0][1],' ')
     const words = (other.match(/[a-z][a-z0-9]*/g) || []).filter(word =>
       !/^(?:the|a|on|of|in|at|from|corner|logo|this|current|page|pdf|please|remove|delete|hide|only|figure|image|picture|chart|diagram|inside)$/.test(word))
-    if (words.length > 2) return refused
+    // Speech recognition may join a brand to the trailing word "logo".
+    // Preserve the brand for visual verification and reject competing marks.
+    if (words.length > 2 || words.length === 2 && words[0].endsWith('logo')) return refused
+    if (words.length) words[words.length-1] = words[words.length-1].replace(/(.)logo$/,'$1')
     return {page,...address,region:corners[0][0],brand:words.join('')}
   }
   function normalized(raw) {
@@ -200,26 +211,53 @@
     return normalized(raw).replace(/首页|封面页?/g,'第一页')
       .replace(/截(?:一?张|个|一?下|取一张)?图|屏幕截图/g,'截屏')
   }
-  // Only a complete page-view command can request an entire frame. Keep
-  // “看第一页第二段”, “看第一页左上角” and simple navigation out of this path.
+  // Resolve a visual overview before text extraction. Keep questions about
+  // a specific paragraph, figure, corner or a simple page jump out of it.
   function pageView(q) {
     const pages = Array.from(q.matchAll(references.page),reference)
     if (pages.length > 1 || pages.includes(0)) return false
     const cmd = q.replace(references.page,'页').replace(here,'页')
       .replace(/[。.!?，,\s]+/g,'')
-      .replace(/^(?:麻烦|请|你|帮我|给我|帮忙|能否|能不能|能|可以|我想|please)+/,'')
+      .replace(/^(?:麻烦|请问|请|你|帮我|给我|帮忙|能否|能不能|能|可以|我想|please)+/,'')
       .replace(/(?:吗|吧|呢|好吗|可以吗)$/,'')
       .replace(/(?:这篇论文|这份报告|论文|文档|pdf)(?:的)?/,'')
+      .replace(/(截屏)(?:并|再|然后)?(?:告诉我|读出|念出|说出)(?:论文的?)?标题(?:是什么)?$/,'$1')
       .replace(/发?给我(?:看看?)?$/,'')
     if (!pages.length && !here.test(q)) return /^(?:截屏(?:一下)?|(?:takea)?screenshot)$/.test(cmd)
-    return /^(?:看(?:一?看|一?下|一眼|到|见)?|查看(?:一下)?)页(?:的?(?:画面|样子|截屏))?$/.test(cmd) ||
-      /^(?:把|将)?(?:页的?(?:截屏|截取|截一下|截下|截下来)|(?:截屏|截取|截下|截)(?:一下)?页)$/.test(cmd) ||
+    const overview = cmd.replace(/^(?:在|从|看一?看|看一?下|看到|看见|描述一下|描述|说说|告诉我|这个|把|现在)/,'')
+      .replace(/^页面?(?:上面?|里|中|的)?(?:你|给我)?(?:能|可以)?/,'')
+    const visualQuestion = /^(?:看(?:到|见)了?(?:些|点)?什么|都?有些?什么(?:东西)?|有哪些东西|看起来怎么样|看起来像什么|是?什么样子?的?|长(?:什么|啥)样子?|看一下)$/
+    return /^(?:看(?:一?看|一?下|一眼|到|见)?|查看(?:一下)?|描述(?:一下)?)页(?:的?(?:画面|样子|截屏))?$/.test(cmd) ||
+      visualQuestion.test(overview) ||
+      /^(?:what(?:can|do|did)yousee|whatisvisible|whatis)(?:on|in)(?:the)?页$/.test(cmd) ||
+      /^whatdoes(?:the)?页looklike$/.test(cmd) ||
+      /^(?:把|将|给|为)?(?:页的?(?:截屏|截取|截一下|截下|截下来)|(?:截屏|截取|截下|截)(?:一下)?页)$/.test(cmd) ||
       /^(?:lookat|inspect|screenshot|takeascreenshotof|capture)(?:the)?页$/.test(cmd)
   }
   function pageViewRequested(question) {
     if (typeof question !== 'string' || question.length > 600) return false
     const q = visualQuery(question)
     return !noImage(q) && pageView(q)
+  }
+  // A question about a page's appearance is itself a request to inspect
+  // that page. This never promotes a crop, a selection or an ambiguous
+  // figure to a full page. Sharing permission is checked by the caller.
+  function inspectPage(intent) {
+    const t = intent?.target, question = intent?.question
+    if (!t || t.ask !== 'visual' || t.error || !t.page && !t.currentPage || t.region || t.selection ||
+        t.paragraph || t.figure || t.ordinal || t.pageFigure || intent.noImage ||
+        typeof question !== 'string' || question.length > 600) return false
+    const q = visualQuery(question)
+    if (noImage(q) || sourceWords.test(q) || edits.test(q) || editRequest(question) ||
+        /选区|选中|第.{1,5}段|第.{1,5}行|[上下]一页|[多两几]页|全文|整篇|所有页|屏幕|桌面/.test(q) ||
+        [...q.matchAll(references.page)].length > 1) return false
+    if (t.scan) {
+      // An image-only PDF needs vision to summarize a whole page. A failed
+      // keyword search or an unreadable passage does not grant this scope.
+      const cmd = q.replace(references.page,'页').replace(here,'页').replace(/[。.!?，,\s]+/g,'')
+      return /^(?:请|你|帮我|给我|麻烦)*(?:(?:概括|总结|解读|介绍|讲讲|讲解)(?:一下)?页(?:的?(?:主要)?内容)?|页(?:主要)?(?:讲|说|写|介绍)了?(?:什么|啥)|页的?(?:主要)?内容是什么)$/.test(cmd)
+    }
+    return pageView(q) || appearance.test(q) || /画面|表格|\btable\b/.test(q)
   }
   function visual(raw,prior,allowCurrent = false) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 600) return null
@@ -476,7 +514,7 @@
     const q = raw.trim().replace(/^(?:(?:麻烦|请)(?:你|帮我)?|帮我|你能不能|please\b)[，,\s]*/i,'')
       .replace(/[。！？.!?]+$/,'').trim()
     if (!q || /^(?:不用|不要|别|先别|先不要|停止|取消讲解|等一下|stop\b)/i.test(q)) return {kind:'unclear'}
-    if (/[?？]/.test(raw) && /^(?:确认|放弃|撤销|重做|回退|挂断|结束|confirm|undo|redo|discard)/i.test(q))
+    if (/[?？]/.test(raw) && /^(?:确认|放弃|撤销|重做|回退|挂断|结束|hang up|end call|confirm|undo|redo|discard)/i.test(q))
       return {kind:'unclear'}
     const action = (name,args={}) => ({kind:'action',name,args})
     const removing = logo(raw)
@@ -505,7 +543,7 @@
       return {kind:'review',apply:/^(?:确认|confirm)/i.test(q)}
     if (/^(?:撤销|回退|撤回|回滚|重做|undo|redo)$/i.test(q))
       return {kind:'history',redo:/^(?:重做|redo)$/i.test(q)}
-    if (/^(?:结束通话|结束对话|挂断|hang up|end call)$/i.test(q)) return {kind:'end'}
+    if (/^(?:结束|结束通话|结束对话|挂断|hang up|end call)$/i.test(q)) return {kind:'end'}
     if (/^(?:保存|恢复|回到)(?:.*版本|上一版)/.test(q)) return {kind:'version',save:q.startsWith('保存')}
     if (/讲|解释|说说|解读|介绍|概括|总结|分析|告诉我|论文|全文|本节|这个部分|什么|哪[一里些]|如何|为什么|为何|怎样|怎么|多少|有何|含义|依据|结论|贡献|局限|结果|问题|吗|[？?]|\b(?:explain|describe|summari[zs]e|what|why|when|how|which|who)\b/i.test(raw))
       return {kind:'question',target:scope(q,previous),question:raw.trim()}
@@ -528,7 +566,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion,pageViewRequested,editRequest}
+  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion,pageViewRequested,inspectPage,editRequest}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

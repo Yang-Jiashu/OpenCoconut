@@ -181,7 +181,7 @@
         <small>说“回退”或“重做”可直接撤销或重做语音改稿。恢复整个文件需另说“确认”。</small>
         <div id="voiceContextChoice">
           <label><input id="voiceAutoContext" type="checkbox" autocomplete="off"> 本次允许自动共享论文依据</label>
-          <small>“看第一页”会向本次语音模型发送一张整页截图。“看第一页左上角”只发局部，“翻到第一页”不发图。文字问答或改稿可发送相关摘录（每次最多 6,000 字符）。可能计费，改稿仍需确认。</small>
+          <small>直接提问就好。助手按需向本次语音模型发送 PDF 局部、整页画面或相关文字（每次最多 6,000 字符）。问页角只取局部，单纯翻页不发图。可能计费，改稿仍需确认。</small>
           <label id="voiceLocalPageChoice" hidden><input id="voiceLocalPage" type="checkbox" autocomplete="off"> 同时用本机语音识别捕捉看页和改稿指令</label>
         </div>
         <label><input id="voiceAutoRepair" type="checkbox" autocomplete="off" checked> 自动试修当前文件的编译报错</label>
@@ -222,7 +222,7 @@
       <small id="voiceHeard" hidden></small>
       <button type="button" id="voiceCorrect" class="link" hidden>纠正转写</button>
       <form id="voiceAsk" autocomplete="off">
-        <input type="text" id="voiceQuestion" aria-label="输入论文问题或改稿要求" placeholder="看第一页、润色摘要、改标题…" maxlength="600" required>
+        <input type="text" id="voiceQuestion" aria-label="输入论文问题或改稿要求" placeholder="首页左上角是什么标志？" maxlength="600" required>
         <button type="submit">发送</button>
       </form>
       <div id="voiceAnswer" dir="auto" hidden></div>
@@ -231,11 +231,14 @@
         <small id="voiceVisualBasis"></small>
         <button id="rememberRegion" hidden>保存这个 PDF 区域</button>
         <div id="voicePassages"></div>
-        <button type="button" id="voiceVisualLocate" title="在 PDF 中定位并高亮" hidden>
-          <img id="voiceVisualImage" alt="本次问答对应的 PDF 区域">
-        </button>
-        <small id="voiceVisualText" dir="auto"></small>
-        <small id="voiceVisualStatus" role="status"></small>
+        <details id="voiceVisualEvidence" open>
+          <summary>查看画面依据</summary>
+          <button type="button" id="voiceVisualLocate" title="在 PDF 中定位并高亮" hidden>
+            <img id="voiceVisualImage" alt="本次问答对应的 PDF 区域">
+          </button>
+          <small id="voiceVisualText" dir="auto"></small>
+          <small id="voiceVisualStatus" role="status"></small>
+        </details>
         <button type="button" id="voiceVisualSend" hidden>发送此区域并提问</button>
       </section>
       <small id="voiceSpeakNote" hidden></small>

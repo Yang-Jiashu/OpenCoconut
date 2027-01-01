@@ -83,7 +83,7 @@ def handoff(page, url, main):
         return ticket
 
     before = verify(PAPER)
-    command('explain_paper', target='第一页', question='看第一页')
+    command('explain_paper', target='第一页', question='给第一页截图')
     page.wait_for_function("""() => window.shot = mockMini.events.find(
         e => e.type === 'input.standalone_event' && e.content.includes('看图任务 request='))""")
     token = page.evaluate('shot.content.match(/request=([0-9a-f]+)/)[1]')

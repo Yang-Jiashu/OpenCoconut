@@ -101,7 +101,8 @@
     const capture = useASR && window.VoiceASR.create(() => {
       if (!closed) state.textContent = '本机麦克风分流失败，请输入问题。'
     })
-    const idle = !guarded ? '问答与改稿 · 自动定位' : useASR ? '问答与改稿 · 本机识别' : '问答与改稿 · 工具识别'
+    const idle = guarded ? (useASR ? '问答与改稿 · 本机识别' : '问答与改稿 · 工具识别')
+      : automatic ? '问答与改稿 · 按需查看论文' : '问答与改稿 · 画面仅在本机'
     let typedDraft = false
     let turn,verification,utterance,narration,closed = false,previous = '',sequence = 0
     let recognizing = Promise.resolve()
@@ -128,7 +129,14 @@
       if (intent.target.length > 120) return {error:'请指定章节或全文。'}
       return reading.explain(intent.target,question)
     }
+    let playing = false
+    function localPlayback(active) {
+      if (playing === active) return
+      playing = active
+      session.audio?.narrating?.(active)
+    }
     function stopVoice() {
+      localPlayback(false)
       if (narration) {
         narration.controller.abort()
         narration.audio?.pause()
@@ -145,6 +153,7 @@
       if (closed || !live() || !text) return
       note.hidden = true
       const unavailable = () => {
+        localPlayback(false)
         note.hidden = false
         note.textContent = '本机没有可用的朗读声音，请查看文字或点「再听一遍」。'
       }
@@ -160,7 +169,8 @@
           const result = await api('voiceSpeak',{text:content,lang:language},null,item.controller.signal)
           if (!active()) return
           const audio = item.audio = new Audio()
-          audio.onended = () => { if (active()) narration = null }
+          audio.onplaying = () => { if (active()) localPlayback(true) }
+          audio.onended = () => { if (active()) { localPlayback(false); narration = null } }
           audio.onerror = () => { if (active()) unavailable() }
           audio.src = 'data:audio/wav;base64,'+result.wav
           await audio.play()
@@ -173,8 +183,9 @@
         const next = new SpeechSynthesisUtterance(content)
         next.lang = voice.lang
         next.voice = voice
-        next.onend = () => { if (utterance === next) utterance = null }
-        next.onerror = () => { if (utterance === next) { utterance = null; systemVoice() } }
+        next.onstart = () => { if (utterance === next) localPlayback(true) }
+        next.onend = () => { if (utterance === next) { localPlayback(false); utterance = null } }
+        next.onerror = () => { if (utterance === next) { localPlayback(false); utterance = null; systemVoice() } }
         utterance = next
         synth.speak(next)
       } catch { systemVoice() }
@@ -190,12 +201,12 @@
       output.hidden = replay.hidden = note.hidden = true
       state.textContent = idle
     }
-    function report(text,label = idle) {
+    function report(text,label = idle,announce = true) {
       if (!live() || closed) return
       state.textContent = label
       output.textContent = text
       output.hidden = replay.hidden = false
-      if (guarded) speak(text)
+      if (guarded && announce) speak(text)
     }
     function dismiss() {
       if (!turn) return
@@ -219,12 +230,18 @@
       if (closed || !live()) return interrupt()
       typedDraft = false
       sequence++
-      // Stitch brief hesitations only while waiting for end-of-speech.
+      // A pause may outlast the end detector while Whisper is still
+      // decoding the first clause. Keep only an unfinished, unmoved turn.
+      const prefix = guarded && turn?.clip && !turn.answered && !turn.intent &&
+        performance.now()-turn.ended <= 1400 && turn.doc === project && turn.path === file &&
+        turn.version === revision && turn.page === preview.proofPage() &&
+        turn.from === cm.indexFromPos(cm.getCursor('from')) && turn.to === cm.indexFromPos(cm.getCursor('to'))
+        ? turn.clip : ''
       if (capture && turn?.recording && !turn.settling) capture.clear()
       dismiss()
       reading.clear()
       if (capture) capture.begin()
-      const t = turn = {id,recording:!!capture,answered:false,page:preview.proofPage(),
+      const t = turn = {id,prefix,recording:!!capture,answered:false,page:preview.proofPage(),
         doc:project,version:revision,path:file,from:cm.indexFromPos(cm.getCursor('from')),to:cm.indexFromPos(cm.getCursor('to'))}
       t.wait = new Promise(resolve => { t.unlock = resolve })
       if (!capture) t.unlock()
@@ -234,7 +251,7 @@
         if (turn !== t || t.intent || t.answered) return
         dismiss()
         if (capture) capture.clear()
-        if (guarded) report('没有识别到完整指令，请重说或输入问题。')
+        if (guarded) report('没有识别到完整指令，请重说或输入问题。',idle,false)
       },30000)
     }
 
@@ -263,7 +280,7 @@
       const reply = await perform()
       if (current(t) && !verification) {
         const status = resultFor(name,reply)
-        if (status) report(status)
+        if (status) report(status,idle,!reply?.error)
       }
       return reply
     }
@@ -285,7 +302,7 @@
         })
       } else if (intent.kind === 'unclear') {
         dismiss()
-        report('没听清具体要求，请重说或输入问题。')
+        report('没听清具体要求，请重说或输入问题。',idle,false)
       } else awaitTool(t)
     }
     function awaitTool(t) {
@@ -294,7 +311,7 @@
         if (turn !== t || t.answered) return
         dismiss()
         // Never interpret an assistant answer as a missing user transcript.
-        report('没有收到可执行的指令，请重新指定位置或输入问题。')
+        report('没有收到可执行的指令，请重新指定位置或输入问题。',idle,false)
       },12000)
     }
     function end(id) {
@@ -302,6 +319,7 @@
       if (!t || t.id !== id) return
       if (!current(t)) return interrupt()
       if (!capture) return awaitTool(t)
+      t.ended = performance.now()
       t.settling = true
       const limit = performance.now()+1800
       async function transcribe() {
@@ -313,7 +331,14 @@
           t.timer = setTimeout(transcribe,100)
           return
         }
-        const audio = capture.finish()
+        let audio = capture.finish()
+        const continued = !!(t.prefix && audio)
+        if (continued) {
+          const joined = atob(t.prefix)+atob(audio)
+          audio = joined.length <= 25*32000 ? btoa(joined) : ''
+        }
+        t.prefix = ''
+        if (guarded) t.clip = audio
         t.recording = t.settling = false
         if (guarded) state.textContent = '正在本机识别问题…'
         // Aborting a fetch cannot stop an already running local process.
@@ -322,8 +347,17 @@
         if (!current(t)) return
         recognizing = audio ? api('voiceTranscribe',{audio}).catch(() => null) : Promise.resolve(null)
         const result = await recognizing
+        t.clip = ''
         if (!current(t)) return
         const text = typeof result?.text === 'string' ? result.text.trim() : ''
+        // Splicing audio must never manufacture an approval, a history
+        // operation or another control command. Require an isolated turn.
+        const logo = continued && window.VoiceIntent.logo(text)
+        if (continued && !['visual','question','editing','unclear'].includes(window.VoiceIntent.heard(text).kind) &&
+            !(logo && !logo.error)) {
+          dismiss()
+          return report('请单独再说一次操作指令。',idle,false)
+        }
         const edit = localRequest(text)
         if (edit?.target && canRequestEdit(t.id) && t.doc === project && t.path === file &&
             t.version === revision && t.page === preview.proofPage() &&
@@ -344,15 +378,16 @@
           if (!text || t.doc !== project || t.version !== revision || t.path !== file || !canRequestEdit(t.id)) return
           transcript(text)
           if (!automatic) return
-          const intent = window.VoiceIntent.heard(text)
-          if (intent.kind !== 'visual' || intent.noImage || intent.target.error) return
+          const heard = window.VoiceIntent.heard(text,'',visual.context())
+          const intent = heard.kind === 'visual' && !heard.target.error ? heard : resolve('',text)
+          if (intent?.kind !== 'visual' || intent.noImage || intent.target.error) return
           const target = intent.target
           const pageRegion = target.ask === 'visual' && target.region && (target.page || target.currentPage) &&
             !target.pageFigure && !target.figure && !target.ordinal
-          if ((!pageRegion && !window.VoiceIntent.pageViewRequested(intent.question)) ||
+          if ((!pageRegion && !window.VoiceIntent.inspectPage(intent)) ||
               (target.currentPage && t.page !== preview.proofPage()) || !claimPage(t.id)) return
           previous = ''
-          return visual.run(intent,true)
+          return visual.run(intent,true,t.id)
         }
         if (t.doc !== project || t.path !== file || t.version !== revision ||
             t.from !== cm.indexFromPos(cm.getCursor('from')) || t.to !== cm.indexFromPos(cm.getCursor('to'))) {
@@ -373,7 +408,9 @@
       }
       t.timer = setTimeout(transcribe,300)
     }
-    function editReceipt(name,meta) {
+    function localReceipt(name,args,meta) {
+      if (name === 'explain_paper' && visual.pendingPage(meta?.speechId,args?.question))
+        return {status:'本轮已在处理同一张 PDF 截图。请等待看图任务，不要重复请求或猜测内容。'}
       // An ASR draft can beat the model tool call. Acknowledge the single
       // task without accepting another target, a write or a later turn.
       if (turn?.edit && current(turn) && meta?.speechId === turn.id &&
@@ -389,7 +426,7 @@
       if (!t || !current(t) || (meta?.speechId && meta.speechId !== t.id)) return blocked
       if (capture) {
         await t.wait
-        const receipt = editReceipt(name,meta)
+        const receipt = localReceipt(name,args,meta)
         if (receipt) return receipt
         if (!current(t) || !window.VoiceIntent.allows(t.intent,name,args)) return blocked
       } else {
@@ -448,8 +485,11 @@
         mode === 'quotes' ? (ask ? '讲解未通过核对 · 改读原文' : '原文摘录') : '依据不足'
       report((page ? 'PDF 第 '+page+' 页。' : '')+(result?.text || '没有找到足够的原文依据。'),label)
     }
-    function localRequest(text) {
-      const logo = window.VoiceIntent.logo(text)
+    function logoRequest(text,deletion = false,typed = false) {
+      return window.VoiceIntent.logo(text,deletion,() => visual.takeLogo(typed))
+    }
+    function localRequest(text,typed = false) {
+      const logo = logoRequest(text,false,typed)
       if (logo && !logo.error) return {logo,target:'logo'}
       const issue = window.VoiceAgent.issueNumber(text)
       if (issue && window.VoiceAgent.intent(text) === 'repair')
@@ -462,7 +502,7 @@
       if (!live() || !text || closed) return
       interrupt()
       const ticket = sequence
-      const edit = localRequest(text)
+      const edit = localRequest(text,true)
       if (edit) {
         visual.forget()
         const reply = await requestEdit(edit).catch(() => ({error:'未能开始改稿，请重新指定目标。'}))
@@ -483,8 +523,8 @@
     state.textContent = idle
     try { synth?.getVoices() } catch { /* use the operating system */ }
     return {
-      begin,end,tool,editReceipt,answer,interrupt,invalidate,report,explain,receive:visual.receive,deselect:visual.deselect,
-      pageVision:mode === 'voice' && session.supportsPage !== false,
+      begin,end,tool,localReceipt,answer,interrupt,invalidate,report,explain,receive:visual.receive,deselect:visual.deselect,
+      logoRequest,pageVision:mode === 'voice' && session.supportsPage !== false,
       localFallback,
       attach:stream => { if (capture) capture.attach(stream) },
       mute(value) { interrupt(); if (capture) capture.mute(value) },

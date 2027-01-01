@@ -159,9 +159,10 @@ def exercise(page, url):
     speech(page)
     assert 'error' in approve(ticket)
     assert tool('read_selection')['text'] == 'f(x) = x^6'
+    assert 'error' in tool('end_call',phrase='结束')  # no new speech after the stale approval
     speech(page)
-    page.evaluate("mockMini.tool('hangup', 'end_call', {phrase:'结束通话'})")
-    page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended'")
+    page.evaluate("mockMini.tool('hangup', 'end_call', {phrase:'结束'})")
+    page.wait_for_function("() => mockMini.tracks[0].readyState === 'ended' && mockMini.socket.readyState === 3")
     assert not errors, errors
     print('MiniCPM hands-free review, stale rejection, TeX failure/recovery, PDF and hangup passed')
 

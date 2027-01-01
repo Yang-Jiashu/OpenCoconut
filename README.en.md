@@ -37,7 +37,7 @@ Drag [Reviewer.zip](https://github.com/Yang-Jiashu/OpenCoconut/releases/download
 
 Review the diff. Say **“Confirm”** or **“Discard”** as a separate turn. After confirming, say **“Show page two”** to check the raw data. Nine of the 21 updates took more than a second.
 
-Use **截图** to copy or save a PDF page as PNG. With [automatic sharing](docs/guide.en.md#ask-from-source-or-pdf) enabled, “Look at page one” sends one screenshot, a question about a corner sends a crop, and “Go to page one” only navigates.
+With [automatic sharing](docs/guide.en.md#ask-from-source-or-pdf) enabled, ask “What logo is in the top left of page one?” The assistant checks just that corner in the background. Layout questions use the entire page. Text questions start with the text layer. Turning pages sends no images.
 
 Press `/` on the home page to find a project. In the editor, use `Cmd / Ctrl + P` to open a file or `Cmd / Ctrl + Shift + F` to search the paper. Try a keyword, `Figure 2`, `Section 3` or `#78` and press Enter to jump to the source or PDF. Search runs locally without an API key.
 

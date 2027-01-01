@@ -208,7 +208,7 @@
     $('voiceOpen').classList.toggle('live', ready)
     $('voiceStop').hidden = !active
     $('voiceSettingsOpen').disabled = active
-    $('voiceInspect').hidden = !ready || call.supportsPage === false || reading.enabled || useMini && !omni || !!writing?.logo
+    $('voiceInspect').hidden = !ready || call.options?.autoContext || call.supportsPage === false || reading.enabled || useMini && !omni || !!writing?.logo
     $('voiceContextChoice').hidden = useDesktop || !!codex
     $('voicePDFJump').disabled = useDesktop || !!codex || !!plan.state || !!pending || !!writing
     $('voiceLogoCancel').hidden = !writing?.logo
@@ -1220,7 +1220,7 @@
   }
 
   function editOrRead(hint, text, read) {
-    const logo = window.VoiceIntent.logo(text)
+    const logo = (reader?.logoRequest || window.VoiceIntent.logo)(text)
     if (logo) return startLogo(logo)
     const edit = window.VoiceIntent.editRequest(text,hint)
     if (!edit) return read()
@@ -1699,7 +1699,7 @@
         if (name === 'report_visual' && reader) return reader.receive(args)
         if (guard && !routed)
           return guard.tool(name,args,meta,() => handleTool(name,args,meta,true))
-        const receipt = !routed && reader?.editReceipt(name,meta)
+        const receipt = !routed && reader?.localReceipt(name,args,meta)
         if (receipt) return receipt
         // MiniCPM may dispatch its next call before an async lookup resolves.
         // Only dependent operations wait. Playback, stop and status stay live.
@@ -1756,7 +1756,7 @@
           explain:(target,question) => editOrRead(target,question,() =>
             (reader?.explain || reading.explain)(target,question)),
           task:(target,instruction) => {
-            const logo = window.VoiceIntent.logo(target+' '+instruction)
+            const logo = (reader?.logoRequest || window.VoiceIntent.logo)(target+' '+instruction)
             if (logo) return startLogo(logo)
             if (!plan.state) return paperTask(target,instruction)
             const item = {target,instruction}
@@ -1764,7 +1764,7 @@
           },
           plan:startPlan, control:plan.control,
           locate:(query, remove) => {
-            const logo = remove && window.VoiceIntent.logo(query,true)
+            const logo = remove && (reader?.logoRequest || window.VoiceIntent.logo)(query,true)
             if (logo) return startLogo(logo)
             if (plan.state === 'choice') return plan.choose(query)
             const next = followUp

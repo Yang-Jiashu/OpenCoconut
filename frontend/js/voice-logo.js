@@ -26,6 +26,17 @@
     const tokens = words(value.evidence)
     return tokens.includes(brand) || tokens.some((w,i)=>w+tokens[i+1] === brand)
   }
+  // A follow-up may only narrow the next independent check. Keep a single
+  // visible brand token, never a model-provided coordinate or instruction.
+  function referenceBrand(question,value) {
+    if (!/标志|图标|标识|徽标|商标|logo/i.test(question) || !recognized(value,'')) return
+    const evidence = value.evidence, answer = value.observation
+    if (/多个|两[个处种]|几个|分别|以及|或是|\b(?:multiple|several|two|both)\b/i.test(question+answer+evidence)) return
+    const visible = words(evidence)
+    const names = new Set(words(answer).filter(w => /^[a-z][a-z0-9]{1,29}$/.test(w) &&
+      !/^(?:the|is|logo|icon|emblem|wordmark|pdf|blue|black|white|red|green)$/.test(w) && visible.includes(w)))
+    if (names.size === 1) return [...names][0]
+  }
   // Never put the expected brand, asset name, source, or original request
   // into the prompt. A model echo of those would not be independent evidence.
   async function observe(job,url) {
@@ -151,5 +162,5 @@
     $('voiceLogoSource').textContent = where+' · '+observation+'\n'+hit.path+' · 第 '+hit.line+' 行 · '+hit.asset+
       '\n只隐藏标志，保留原占位和素材。'
   }
-  window.VoiceLogo = {prepare,show,clear,unchanged}
+  window.VoiceLogo = {prepare,show,clear,unchanged,referenceBrand}
 })()

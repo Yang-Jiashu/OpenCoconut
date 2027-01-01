@@ -52,6 +52,27 @@ const tone = t => .1 * Math.sin(2*Math.PI*220*t)
 const speech = t => tone(t) * (1.5 + .6*Math.sin(2*Math.PI*4*t))
 
 for (const rate of [44100,48000]) {
+  test('local narration ignores short echo but accepts sustained barge-in at '+rate+' Hz', () => {
+    const {play,send,bursts,frames} = capture(rate)
+    send({type:'narration',active:true,epoch:1})
+    play(.15,()=>0)
+    play(.14,tone)
+    play(.25,()=>0)
+    assert.deepEqual(bursts,[])
+    play(.10,speech)
+    play(.01,()=>0)
+    play(.09,speech)
+    assert.deepEqual(bursts,[])
+    play(.02,speech)
+    assert.deepEqual(bursts,['speech'])
+    send({type:'narration',active:false,epoch:1})
+    play(.04,speech)
+    play(.20,()=>0)
+    assert.deepEqual(bursts,['speech','quiet'])
+    assert.equal(frames.length,1)
+    assert.ok(frames[0].subarray(2400,4600).some(v=>v !== 0))
+  })
+
   test('clicks, hiss and speech at '+rate+' Hz preserve ducking latency and PCM cadence', () => {
     const {play,bursts,meters,frames} = capture(rate)
     const noise = randomSignal()

@@ -100,6 +100,8 @@ body.is-editor.voice-open {
 #voiceVision { width:100%; max-width:100%; margin-top:5px; font-size:inherit }
 #voiceVisual { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
 #voiceVisualTitle { font-size:.95em; color:var(--accent) }
+#voiceVisualEvidence:not(.background) > summary { display:none }
+#voiceVisualEvidence.background > summary { margin-top:6px; cursor:pointer; font-size:.9em; color:var(--accent) }
 #voicePassages:not(:empty) { max-height:25vh; overflow:auto; margin-top:8px }
 #voicePanel :is(#voicePassages,#voiceSources) button { width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; line-height:1.55; margin:3px 0; color:var(--accent) }
 #voicePanel #voiceVisualLocate { display:block; width:100%; margin:8px 0; padding:4px; background:white; cursor:zoom-in }

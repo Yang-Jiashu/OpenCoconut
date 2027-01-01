@@ -127,6 +127,36 @@ test('logo removal is limited to a single explicit corner and never borrows a pr
   }
 })
 
+test('only an explicit reference to the just-identified logo may request its verified address', () => {
+  const mark = {page:1,region:'top-left',brand:'meta'}
+  for (const text of ['删掉那个标志','删除那个 logo。','请帮我把刚才那个标志去掉','把这个图标隐藏']) {
+    assert.equal(logo(text,false,() => mark),mark,text)
+    assert.ok(logo(text,false,() => null).error,text)
+  }
+  assert.equal(logo('那个标志',true,() => mark),mark)
+  for (const text of ['那个标志','别删掉那个标志','删掉那个标志？','删掉那个标志，不发图','删除所有标志',
+      '删掉那个标志和标题','删掉标志','删除第一页的标志','删掉那个标志，确认','删掉那个 logo 文件',
+      '删掉那个 Meta 标志','帮我删掉图上的标志','隐藏第二页右上角标志'])
+    logo(text,false,() => assert.fail(text))
+})
+
+test('joined brand and logo retain the brand and the same deletion constraints', () => {
+  for (const [name,brand] of [['MetaLogo','meta'],['metalogo','meta'],['Studio7LOGO','studio7'],
+      ['Ocean LabLogo','oceanlab'],['ＭｅｔａＬｏｇｏ','meta']]) {
+    const q = '删掉第一页左上角的'+name
+    assert.deepEqual(logo(q),{page:1,region:'top-left',brand},q)
+    assert.deepEqual(heard(q),{kind:'action',name:'propose_delete',args:{query:q}})
+  }
+  assert.equal(logo('第2页右下角的MetaLogo',true).brand,'meta')
+  assert.equal(logo('移除第一页左上角的LogoWorks标志').brand,'logoworks')
+  assert.equal(logo('第一页左上角的MetaLogo是什么？'),null)
+  for (const q of ['删掉MetaLogo','不要删第一页左上角的MetaLogo','删除第一页左上角MetaLogo和OtherLogo',
+      '删掉第一页左上角和右上角的MetaLogo','移除第一页左上角的MetaLogo，不要发图']) {
+    assert.ok(logo(q,true)?.error,q)
+    assert.notEqual(heard(q,'',{page:1,region:'top-left'}).name,'propose_delete')
+  }
+})
+
 test('spoken questions resolve local scope before the provider can choose a tool', () => {
   for (const [q,target] of [
     ['请问这一节讲了什么？','本节'],['这部分是什么意思？','当前位置'],
@@ -182,6 +212,17 @@ test('explicit structure, page prose and graphical regions go to separate reader
   assert.equal(route('第 73 页有哪些图标？').target.ask,'visual')
   assert.equal(route('图二在第几页？').target.ask,'page')
   assert.equal(route('翻到第十二页').name,'show_page')
+})
+
+test('a standalone end command permits only hangup, not questions or sentences about the paper', () => {
+  for (const phrase of ['结束','结束。','结束通话','结束对话','挂断']) {
+    const intent = heard(phrase)
+    assert.equal(intent.kind,'end',phrase)
+    assert.ok(allows(intent,'end_call',{phrase}))
+    assert.ok(!allows(intent,'review_edit',{phrase:'确认'}))
+  }
+  for (const phrase of ['结束？','要结束吗','不要结束','结束这一段','结束后再编译','hang up?'])
+    assert.ok(!allows(heard(phrase),'end_call',{phrase:'结束'}),phrase)
 })
 
 test('local speech and a matching model operation must agree on history and review direction', () => {
@@ -322,6 +363,7 @@ test('explicit page inspection requests pixels, not a navigation or an illustrat
     ['看第一页',1],['帮我看看第一页。',1],['请看一下 PDF 首页',1],['给我截一下第一页',1],
     ['你看一看第一页',1],['你能看到第一页吗',1],['帮我看下第一页的样子',1],['第1页截张图',1],
     ['第二页截图',2],['把第一页的截图发给我看',1],['看一下第 73 页',73],
+    ['给第一页截图',1],['请给第一页截个图。',1],['给第一页截图，告诉我标题',1],['为第二页截图',2],
     ['Take a screenshot of page 9',9],['Look at the first page',1],
     ['截图',0],['帮我截个图',0],['请截一下这一页',0],['截图给我看看',0]
   ]) {
@@ -332,6 +374,32 @@ test('explicit page inspection requests pixels, not a navigation or an illustrat
   }
 })
 
+test('natural questions choose page pixels only for the resolved visual scope', () => {
+  const {inspectPage} = require('../../frontend/js/voice-intent')
+  const read = q => resolveQuestion('',q,null,reading)
+  for (const q of ['你在第一页看到了什么？','帮我看看第一页上有什么','第一页的整体布局合理吗',
+    '你能说说第一页长什么样吗','给我描述一下第一页','看一看第一页上面都有些什么',
+    '首页是什么样子的？','第一页有哪些标志','看看第一页的版式','第一页的标题是什么颜色',
+    'What can you see on page one?', 'What does the first page look like?']) {
+    assert.equal(inspectPage(read(q)),true,q)
+    assert.equal(read(q).target.page,1,q)
+  }
+  for (const q of ['这页看起来怎么样','这页有哪些图标','当前页长啥样？']) {
+    assert.equal(inspectPage(read(q)),true,q)
+    assert.equal(read(q).target.currentPage,true,q)
+  }
+  for (const q of ['翻到第一页','看第一页左上角','第一页图的左上角是什么标志','图二是什么颜色',
+    '第一页的标题是什么','第一页讲了什么','第一页第二段讲了什么','第一页有什么标志，别上传',
+    '看第一页的版式，只在本机查看','首页和第二页版面对比','删除左上角图标','看电脑桌面']) {
+    assert.equal(inspectPage(read(q)),false,q)
+  }
+  const scan = question => inspectPage({question,target:{ask:'visual',page:4,scan:true}})
+  assert.equal(scan('第四页讲了什么？'),true)
+  for (const q of ['第四页提到多少个样本？','第四页第二段讲了什么？','第四页讲了什么，不要发图']) {
+    assert.equal(scan(q),false,q)
+  }
+})
+
 test('whole-page requests exclude navigation, prose, regions, ambiguous targets and local-only requests', () => {
   for (const q of ['打开第一页','翻到第一页','第一页','显示第一页','跳到第一页']) {
     assert.equal(pageViewRequested(q),false,q)
@@ -339,6 +407,7 @@ test('whole-page requests exclude navigation, prose, regions, ambiguous targets 
   }
   for (const q of ['看第一页的标题','看第一页左上角','截取第一页右上角','第一页的图','截取第1页的图2',
     '看第一页第二段','看第一页和第二页','第零页截图','帮我改第一页','不要截图','截个图，别上传',
+    '给第一页截图但不要上传','给第一页左上角截图','给第一页截图然后修改标题','给第一页截图，只在本机查看',
     '这页有什么图标','截取整个电脑屏幕','上一页截图',null,'x'.repeat(601)])
     assert.equal(pageViewRequested(q),false,q)
   assert.equal(route('看第一页第二段').target.paragraph,2)

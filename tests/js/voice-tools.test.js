@@ -61,6 +61,7 @@ test('only native microphone sessions can request scoped actions with exact word
     assert.ok(dispatch(actions,'review_edit',{proposal_id:7,phrase:'确认'},unscoped).error)
     assert.ok(dispatch(actions,'share_paragraph',{line:1},unscoped).error)
     assert.ok(dispatch(actions,'end_call',{phrase:'结束通话'},unscoped).error)
+    assert.ok(dispatch(actions,'end_call',{phrase:'结束'},unscoped).error)
   }
   for (const phrase of ['确认','确认应用！',' 确认并编译。','CONFIRM.']) assert.deepEqual(review(phrase),[7,true])
   for (const phrase of ['放弃','取消修改','discard']) assert.deepEqual(review(phrase),[7,false])
@@ -72,8 +73,10 @@ test('only native microphone sessions can request scoped actions with exact word
   assert.deepEqual(direct('share_paragraph',{line:0}),[0])
   assert.deepEqual(direct('share_adjacent_paragraph',{direction:'next'}),[0,'next'])
   assert.ok(direct('share_adjacent_paragraph',{direction:'all'}).error)
-  assert.ok(direct('end_call',{phrase:'不要结束通话'}).error)
-  assert.equal(direct('end_call',{phrase:'结束通话'}),'closed')
+  for (const phrase of ['不要结束通话','不要结束','结束？','结束这一段','结束后再编译'])
+    assert.ok(direct('end_call',{phrase}).error,phrase)
+  for (const phrase of ['结束','结束。','结束通话','结束对话','挂断'])
+    assert.equal(direct('end_call',{phrase}),'closed',phrase)
 })
 
 test('microphone repair starts one fixed diagnostic task without sharing or granting review', () => {
@@ -122,6 +125,24 @@ test('report_visual is opt-in for microphone sessions and never an ordinary edit
         observation:{type:'string',maxLength:240},evidence:{type:'string',maxLength:160}
       }
     })
+  }
+})
+
+test('visual questions request evidence directly while navigation has no image permission', () => {
+  for (const vision of [false,true]) {
+    const live = protocol(false,{microphone:true,vision})
+    const description = name => live.tools.find(t => t.name === name).description
+    assert.match(live.instructions,/看第一页.*排版.*左上角.*logo.*直接调用一次 explain_paper.*等本轮依据/)
+    assert.match(live.instructions,/不要求用户另说“截图”.*未授权.*不发图/)
+    assert.match(live.instructions,/仅翻页用 show_page，不能代替看图/)
+    assert.match(description('show_page'),/仅翻页.*不读取或发送画面/)
+    assert.match(description('explain_paper'),/页.*图.*版面.*完整原话.*不共享/)
+    const actions = {explain:(target,question) => ({target,question})}
+    for (const request of [
+      {target:'第一页',question:'看第一页'},
+      {target:'这页',question:'这页排版怎么样？'},
+      {target:'第一页图上的右上角',question:'第一页图上的右上角是什么 logo？不要发图'}
+    ]) assert.deepEqual(dispatch(actions,'explain_paper',request,live.tools),request)
   }
 })
 

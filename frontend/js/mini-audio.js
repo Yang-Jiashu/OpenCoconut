@@ -106,6 +106,12 @@
       this.node?.port.postMessage({type:'duck',enabled:this.duck})
     }
 
+    // Local system narration doesn't pass through the model playback input.
+    narrating(active) {
+      if (!this.active || this.closed || this.muted) return
+      this.node.port.postMessage({type:'narration',active:!!active,epoch:this.epoch})
+    }
+
     mute(muted) {
       this.muted = !!muted
       if (this.active) this.capture('mute')

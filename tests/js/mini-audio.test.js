@@ -108,6 +108,32 @@ test('meter epochs and live duck toggles never alter the current capture frame',
   client.close()
 })
 
+test('local narration protects its tail, then normal 40 ms detection resumes', async () => {
+  const events = []
+  const {client,feed,node} = setup(16000,undefined,false,{onSpeech:value=>events.push(value)})
+  const tone = i => .15 * Math.sin(i * .2)
+  await client.open()
+  client.begin()
+  client.narrating(true)
+  feed(2240,tone)
+  client.narrating(false)
+  feed(1600,0)
+  feed(2240,tone)
+  feed(160,0)
+  assert.deepEqual(events,[])
+  feed(640,tone)
+  assert.deepEqual(events,[true])
+  const epoch = client.epoch
+  client.narrating(true)
+  client.mute(true)
+  client.mute(false)
+  node().port.postMessage({type:'narration',active:true,epoch})
+  feed(640,tone)
+  assert.deepEqual(events,[true,true])
+  client.close()
+  client.narrating(false)
+})
+
 test('mic onsets require sustained audio, ignore clicks and stale muted packets even with ducking off', async () => {
   const {client, feed, node} = setup(16000)
   const events = []

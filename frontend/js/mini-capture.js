@@ -19,6 +19,11 @@ class MiniCapture extends AudioWorkletProcessor {
     this.port.onmessage = ({data}) => {
       if (data.type === 'ack') this.pending = false
       if (data.type === 'duck') this.duck = !!data.enabled
+      if (data.type === 'narration' && data.epoch === this.epoch && data.active !== this.narrating) {
+        this.narrating = data.active
+        this.tail = this.narrating ? 0 : 25
+        if (this.narrating && !this.hold) this.loud = 0
+      }
       if (data.type === 'begin' || data.type === 'mute') {
         this.active = this.active || data.type === 'begin'
         this.muted = data.muted
@@ -36,6 +41,8 @@ class MiniCapture extends AudioWorkletProcessor {
   }
 
   resetDetector() {
+    this.narrating = false
+    this.tail = 0
     this.energy = this.dc = this.loud = this.hold = 0
     this.previous = this.change = this.steady = 0
     this.remaining = 160
@@ -73,13 +80,22 @@ class MiniCapture extends AudioWorkletProcessor {
     const above = power > Math.max(.00016, this.noise * 8)
     if (!above) this.noise += (power - this.noise) * (power < this.noise ? .15 : .02)
     const loud = above && coherent
-    this.loud = loud ? Math.min(4, this.loud + 1) : 0
-    if (this.loud === 4) {
+    // Brief speaker bleed from local narration must not open a new turn.
+    // Require 180 ms of voiced frames, allowing short consonant gaps. After
+    // a real onset keep the usual hold rules. PCM delivery is unaffected.
+    const protectedOnset = !this.hold && (this.narrating || this.tail > 0)
+    const threshold = protectedOnset ? 18 : 4
+    this.loud = loud ? Math.min(threshold, this.loud + 1)
+      : protectedOnset ? Math.max(0,this.loud - 2) : 0
+    if (this.loud === threshold) {
       if (!this.hold) this.port.postMessage({type:'speech', epoch:this.epoch})
       this.hold = 20
     } else if (this.hold && --this.hold === 0) {
       this.port.postMessage({type:'quiet', epoch:this.epoch})
     }
+    // Keep the guard through 250 ms of room echo, then restart the normal
+    // detector without promoting an incomplete echo to a 40 ms onset.
+    if (this.tail && --this.tail === 0 && !this.hold) this.loud = 0
   }
 
   process(inputs, outputs) {
