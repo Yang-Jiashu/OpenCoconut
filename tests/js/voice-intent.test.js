@@ -1,7 +1,64 @@
 'use strict'
-const {route,visual,allows,heard,logo,resolveQuestion,pageViewRequested} = require('../../frontend/js/voice-intent')
+const {route,visual,allows,heard,logo,resolveQuestion,pageViewRequested,editRequest} = require('../../frontend/js/voice-intent')
 const test = require('node:test')
 const assert = require('node:assert/strict')
+
+test('polite commands and look-then-edit turns win over page questions without authorizing a write', () => {
+  const prior = {page:2,region:'top-left'}
+  for (const [input,target,instruction] of [
+    ['能帮我把论文标题改成 Coastal Drift 吗？','标题内容','把论文标题改成 Coastal Drift'],
+    ['标题改成 New Abstract','标题内容','标题改成 New Abstract'],
+    ['能不能改下文章的标题？','标题内容','改下文章的标题'],
+    ['请先看一下第一页，再把标题改为 Sea Ice。','标题内容','把标题改为 Sea Ice'],
+    ['先定位到标题，然后改成“什么是 AI？”','标题内容','改成“什么是 AI？”'],
+    ['把第一个公式里的平方改成立方','第一个公式','把第一个公式里的平方改成立方'],
+    ['先找到第二个公式，再把平方改成立方','第二个公式','把平方改成立方'],
+    ['能把选中公式里的平方改成立方吗？','选区','把选中公式里的平方改成立方'],
+    ['帮我润色一下这段吧','选区','润色一下这段'],
+    ['把 PDF 中选中的这段改写一下','PDF选区','把 PDF 中选中的这段改写一下'],
+    ['把第二页的第一段缩短一点','第二页第一段','把第二页的第一段缩短一点'],
+    ['请调整公式 eq:MixedCase 的格式','eq:MixedCase','调整公式 eq:MixedCase 的格式'],
+    ['帮我重写一下摘要','摘要内容','重写一下摘要'],
+    ['Could you please polish the selected paragraph?','选区','polish the selected paragraph']
+  ]) {
+    assert.deepEqual(editRequest(input,'旧选区'),{target,instruction},input)
+    const intent = heard(input,'全文',prior)
+    assert.equal(intent.kind,'editing',input)
+    assert.equal(visual(input,prior),null,input)
+    assert.equal(resolveQuestion('当前位置',input,prior,{page:1}),null,input)
+    assert.ok(!allows(intent,'review_edit',{phrase:'确认'}))
+    assert.ok(!allows(intent,'propose_delete',{}))
+  }
+})
+
+test('an unaddressed revision may use a supplied hint but explicit addresses do not reuse stale ranges', () => {
+  assert.deepEqual(editRequest('再润色一下','chapters/Intro.tex:3'),
+    {target:'chapters/Intro.tex:3',instruction:'再润色一下'})
+  assert.deepEqual(editRequest('改为 Coastal Drift','论文标题'),{target:'标题内容',instruction:'改为 Coastal Drift'})
+  assert.equal(editRequest('精简一点').target,'')
+  assert.equal(editRequest('改一下','x'.repeat(121)).target,'')
+  for (const input of ['请把第一节的标题改成英文','请修改第一页的图标','先改标题再改摘要',
+      '把标题改成 New，再把摘要翻译成中文','标题改为 Green，摘要改为 Blue',
+      '把图二的标题改成 Delta','请修改第五页的第一个公式','修改第三页的标题'])
+    assert.equal(editRequest(input,'选区').target,'',input)
+  assert.deepEqual(editRequest('把论文标题删掉'),{target:'标题内容',instruction:'删除'})
+  assert.deepEqual(editRequest('删除标题定义'),{target:'标题定义',instruction:'删除'})
+  assert.equal(editRequest('删除标题里的最后一个词').instruction,'删除标题里的最后一个词')
+  assert.ok(!allows(route('删除标题里的最后一个词'),'propose_delete',{}))
+})
+
+test('advice, negation, capability, inspection and review turns do not become edits', () => {
+  for (const input of ['能修改吗？','标题应该怎么改？','你只能讲解，不能修改吗？','你把标题改成什么了？',
+      '有没有标题修改建议？','标题改过吗','怎么改第一条公式？','先不要修改标题','不修改论文标题',
+      '你别给我把这段改了','我只是想知道怎么修改','把第一段讲清楚','解释标题修改后的含义',
+      '第一页提到了优化算法吗？','确认修改','取消修改','撤销修改','放弃修改','回退','重做',
+      '去掉第一页左上角的 Meta logo','删除第一页的标志','Do not rewrite the title',
+      '请读出“把标题改成演示”','把“删除标题”解释一下','你有编辑功能吗？',
+      'Should I edit the title?',null,'','编辑'+ 'x'.repeat(600)]) {
+    assert.equal(editRequest(input,'选区'),null,input)
+    assert.notEqual(route(input).kind,'editing',input)
+  }
+})
 
 test('short Mandarin page requests survive local ASR without turning navigation or opt-outs into image grants', () => {
   for (const [text,page] of [['看第一耶。',1],['请帮我看一下第一诶。',1],['幫我把第一頁截個圖。',1],['看第二頁。',2],['刊第2頁。',2]]) {

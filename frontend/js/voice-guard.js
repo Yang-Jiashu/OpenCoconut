@@ -7,7 +7,7 @@
   const auto = $('voiceAutoContext')
   const localPage = $('voiceLocalPage')
   const consent = $('voiceReasonInfo').textContent
-  let generation = 0, loading = false, model, installed = false
+  let generation = 0, loading = false, model, installed = false, localChoice = false
   function reset() {
     generation++
     installed = loading = reason.checked = false
@@ -15,7 +15,8 @@
     auto.checked = vision.disabled = false
     vision.value = 'local'
     local.checked = true
-    localPage.checked = $('voiceLocalPageChoice').hidden = true
+    localChoice = localPage.checked = false
+    $('voiceLocalPageChoice').hidden = true
     $('voiceReasonInfo').textContent = consent
     $('voiceGuardChoices').hidden = true
   }
@@ -28,8 +29,8 @@
       $('voiceLocalPageChoice').hidden = true
       loading = toggle.checked || auto.checked
       refresh()
-      if (!loading) return
       if (!toggle.checked) {
+        if (!localChoice) localPage.checked = auto.checked
         const status = await api('voiceAsrStatus').catch(() => null)
         if (token !== generation) return
         installed = status?.available === true
@@ -54,7 +55,7 @@
       if (!installed) local.checked = false
       $('voiceAsrInfo').textContent = installed
         ? '同一麦克风的短片段交给本机 whisper.cpp，不另发云端。取消后依赖语音模型识别指令。'
-        : '本机未安装语音识别。将依赖模型调用讲解工具，漏调时可输入问题。安装方法见使用指南。'
+        : '本机未安装语音识别。将由模型调用工具，也可直接输入问题或改稿要求。安装方法见使用指南。'
       if (requested) {
         if (current && !current.needsKey) model = current
         if (reason.checked) $('voiceReasonInfo').textContent = model ? model.target+'。'+consent :
@@ -69,25 +70,39 @@
       refresh()
     }
     toggle.onchange = reason.onchange = vision.onchange = local.onchange = configure
+    localPage.onchange = () => { localChoice = true }
     auto.onchange = () => {
       if (!auto.checked) vision.value = 'local'
       configure()
     }
+    return configure
   }
   function ready() { return !loading && (!toggle.checked || (!reason.checked && vision.value !== 'assistant') || !!model) }
 
-  function create({session,reading,live,dispatch,selection,automatic,claimPage}) {
+  function create({session,reading,live,dispatch,selection,automatic,claimPage,canRequestEdit,requestEdit}) {
     const state = $('voiceGuardState'), output = $('voiceAnswer'), heard = $('voiceHeard')
+    const correct = $('voiceCorrect'), input = $('voiceQuestion')
+    function transcript(text = '') {
+      const value = text.slice(0,600)
+      heard.hidden = correct.hidden = !value
+      heard.textContent = value && '本机听到 · '+value
+      correct.onclick = !value ? null : () => {
+        if (!live() || closed || input.disabled) return
+        input.value = value
+        input.focus()
+      }
+    }
     const note = $('voiceSpeakNote'), replay = $('voiceReplay'), form = $('voiceAsk')
     const guarded = reading.enabled
     const writer = guarded && reason.checked ? model : null
-    const pageFallback = !guarded && automatic && localPage.checked && installed
-    const useASR = pageFallback || guarded && local.checked && installed
+    const localFallback = !guarded && localPage.checked && installed
+    const useASR = localFallback || guarded && local.checked && installed
     const synth = window.speechSynthesis
     const capture = useASR && window.VoiceASR.create(() => {
       if (!closed) state.textContent = '本机麦克风分流失败，请输入问题。'
     })
-    const idle = !guarded ? '论文问答 · 自动定位' : useASR ? '本机识别 · 原文问答' : '工具识别 · 原文问答'
+    const idle = !guarded ? '问答与改稿 · 自动定位' : useASR ? '问答与改稿 · 本机识别' : '问答与改稿 · 工具识别'
+    let typedDraft = false
     let turn,verification,utterance,narration,closed = false,previous = '',sequence = 0
     let recognizing = Promise.resolve()
     const mode = automatic ? 'voice' : guarded ? vision.value : 'local'
@@ -104,7 +119,7 @@
     }
     function explain(target,question,trusted = false) {
       const intent = resolve(target,question)
-      if (!intent) return {error:'请明确要讲解的位置和问题。改稿请另行提出。'}
+      if (!intent) return {error:'请说清目标和要求，例如“讲解摘要”或“润色摘要”。'}
       if (intent.kind === 'visual') {
         previous = ''
         return visual.run(intent,trusted)
@@ -165,6 +180,7 @@
       } catch { systemVoice() }
     }
     function invalidate(moved = false) {
+      typedDraft = false
       if (moved) previous = ''
       visual.clear(moved)
       stopVoice()
@@ -189,18 +205,19 @@
       turn = null
     }
     function interrupt() {
+      typedDraft = false
       sequence++
       dismiss()
       invalidate()
       if (capture) capture.clear()
-      heard.textContent = ''
-      heard.hidden = true
+      transcript()
     }
     function current(t) {
       return !closed && t === turn && t.id === session.lastAudioId && live()
     }
     function begin(id) {
       if (closed || !live()) return interrupt()
+      typedDraft = false
       sequence++
       // Stitch brief hesitations only while waiting for end-of-speech.
       if (capture && turn?.recording && !turn.settling) capture.clear()
@@ -211,7 +228,7 @@
         doc:project,version:revision,path:file,from:cm.indexFromPos(cm.getCursor('from')),to:cm.indexFromPos(cm.getCursor('to'))}
       t.wait = new Promise(resolve => { t.unlock = resolve })
       if (!capture) t.unlock()
-      heard.hidden = true
+      transcript()
       state.textContent = useASR && guarded ? '正在听 · 本机识别' : idle
       t.expiry = setTimeout(() => {
         if (turn !== t || t.intent || t.answered) return
@@ -278,7 +295,7 @@
         dismiss()
         // Never interpret an assistant answer as a missing user transcript.
         report('没有收到可执行的指令，请重新指定位置或输入问题。')
-      },5500)
+      },12000)
     }
     function end(id) {
       const t = turn
@@ -307,11 +324,26 @@
         const result = await recognizing
         if (!current(t)) return
         const text = typeof result?.text === 'string' ? result.text.trim() : ''
-        if (pageFallback) {
-          // In ordinary duplex mode the provider can still use its tools.
-          // Only an explicit, fresh page request may win the same turn once.
+        const edit = localRequest(text)
+        if (edit?.target && canRequestEdit(t.id) && t.doc === project && t.path === file &&
+            t.version === revision && t.page === preview.proofPage() &&
+            t.from === cm.indexFromPos(cm.getCursor('from')) && t.to === cm.indexFromPos(cm.getCursor('to'))) {
+          transcript(text)
+          visual.forget()
+          t.intent = {kind:'editing',deleting:edit.instruction === '删除'}
+          t.edit = execute(t,'paper_task',() => requestEdit(edit,t.id)).catch(() => ({error:'未能开始改稿。'}))
+          t.unlock()
+          const result = await t.edit
+          if (current(t) && (result.error || result.requestShare)) report(result.error || result.status)
+          return
+        }
+        if (localFallback) {
+          // If the provider already handled the utterance, don't send
+          // another frame or replay an action from the transcript.
           dismiss()
-          if (!text || t.doc !== project || t.version !== revision || t.path !== file) return
+          if (!text || t.doc !== project || t.version !== revision || t.path !== file || !canRequestEdit(t.id)) return
+          transcript(text)
+          if (!automatic) return
           const intent = window.VoiceIntent.heard(text)
           if (intent.kind !== 'visual' || intent.noImage || intent.target.error) return
           const target = intent.target
@@ -319,8 +351,6 @@
             !target.pageFigure && !target.figure && !target.ordinal
           if ((!pageRegion && !window.VoiceIntent.pageViewRequested(intent.question)) ||
               (target.currentPage && t.page !== preview.proofPage()) || !claimPage(t.id)) return
-          heard.hidden = false
-          heard.textContent = '本机听到 · '+text
           previous = ''
           return visual.run(intent,true)
         }
@@ -329,8 +359,7 @@
           dismiss()
           return report('位置已变化，请重新说一次。')
         }
-        heard.hidden = !text
-        heard.textContent = '听到的内容 · '+text.slice(0,600)
+        transcript(text)
         let intent = window.VoiceIntent.heard(text,previous,visual.context())
         if (['question','visual','unclear'].includes(intent.kind)) {
           const found = resolve(intent.kind === 'question' ? intent.target : '',intent.question || text)
@@ -344,11 +373,24 @@
       }
       t.timer = setTimeout(transcribe,300)
     }
+    function editReceipt(name,meta) {
+      // An ASR draft can beat the model tool call. Acknowledge the single
+      // task without accepting another target, a write or a later turn.
+      if (turn?.edit && current(turn) && meta?.speechId === turn.id &&
+          ['paper_task','locate_source','explain_paper','propose_delete'].includes(name))
+        return turn.edit
+    }
     async function tool(name,args,meta,perform) {
       const t = turn, blocked = {error:'本轮未授权此操作，等待下一次用户指令。'}
+      if (typedDraft && !t && live() && name === 'propose_edit') {
+        typedDraft = false
+        return perform()
+      }
       if (!t || !current(t) || (meta?.speechId && meta.speechId !== t.id)) return blocked
       if (capture) {
         await t.wait
+        const receipt = editReceipt(name,meta)
+        if (receipt) return receipt
         if (!current(t) || !window.VoiceIntent.allows(t.intent,name,args)) return blocked
       } else {
         if (t.visual) return blocked
@@ -406,12 +448,29 @@
         mode === 'quotes' ? (ask ? '讲解未通过核对 · 改读原文' : '原文摘录') : '依据不足'
       report((page ? 'PDF 第 '+page+' 页。' : '')+(result?.text || '没有找到足够的原文依据。'),label)
     }
+    function localRequest(text) {
+      const logo = window.VoiceIntent.logo(text)
+      if (logo && !logo.error) return {logo,target:'logo'}
+      const issue = window.VoiceAgent.issueNumber(text)
+      if (issue && window.VoiceAgent.intent(text) === 'repair')
+        return {target:'第'+issue+'个编译报错',instruction:text}
+      return window.VoiceIntent.editRequest(text)
+    }
     form.onsubmit = async event => {
       event.preventDefault()
       const text = $('voiceQuestion').value.trim()
       if (!live() || !text || closed) return
       interrupt()
       const ticket = sequence
+      const edit = localRequest(text)
+      if (edit) {
+        visual.forget()
+        const reply = await requestEdit(edit).catch(() => ({error:'未能开始改稿，请重新指定目标。'}))
+        if (closed || !live() || ticket !== sequence) return
+        typedDraft = !!reply.draft
+        report(reply.error || reply.status || resultFor('paper_task',reply),'改稿')
+        return
+      }
       const intent = window.VoiceIntent.route(text,previous,visual.context())
       const reply = await explain(intent.kind === 'question' ? intent.target : '',text,true)
       if (closed || !live() || ticket !== sequence) return
@@ -424,9 +483,9 @@
     state.textContent = idle
     try { synth?.getVoices() } catch { /* use the operating system */ }
     return {
-      begin,end,tool,answer,interrupt,invalidate,report,explain,receive:visual.receive,deselect:visual.deselect,
+      begin,end,tool,editReceipt,answer,interrupt,invalidate,report,explain,receive:visual.receive,deselect:visual.deselect,
       pageVision:mode === 'voice' && session.supportsPage !== false,
-      pageFallback,
+      localFallback,
       attach:stream => { if (capture) capture.attach(stream) },
       mute(value) { interrupt(); if (capture) capture.mute(value) },
       close() {

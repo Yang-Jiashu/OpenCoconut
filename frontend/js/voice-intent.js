@@ -1,6 +1,6 @@
 'use strict'
-// Local recognition and typed questions share the read-only resolver with
-// validated tool arguments. Never act on the assistant's spoken transcript.
+// Local recognition, typed requests and validated tool arguments share the
+// same router. Never act on the assistant's spoken transcript.
 ;(() => {
   function number(word) {
     word = word.replace(/两/g,'二')
@@ -60,6 +60,77 @@
     return withinFigure(q) ? {pageFigure:true} : {}
   }
   const edits = /修改|改成|改为|改一下|改掉|换成|替换|润色|重写|删除|移除|去掉|隐藏|拿掉|抹掉|去除|插入|添加|删掉|精简|翻译|修复|\b(?:rewrite|edit|change|replace|delete|remove|hide|insert|translate)\b/i
+
+  // Extract a proposal, never permission to write. Keep the user's exact
+  // spelling (including case-sensitive TeX labels) out of ASR normalization.
+  const deletion = /删(?:除|掉|去|了)?|去掉|移除|\b(?:delete|remove)\b/i
+  const replacement = /(?:修?改|更改|替换|换|变|重写|改写)(?:成|为)|\b(?:to|with)\s+/i
+  const moreVerbs = /改(?!进|善|变|过|了|的)|编辑|修一?下|修正|调整|缩短|压缩|扩写|优化|简化|补充|加上|换掉|重排|变成|写(?:一[个段句篇]|个|段|成)|\b(?:fix|revise|polish|shorten|rephrase|update)\b/i
+  const editVerb = new RegExp([edits.source,deletion.source,moreVerbs.source].join('|'),'i')
+  const polite = /^(?:(?:请|麻烦|劳烦|你|您|能不能|能否|能|可以|可不可以|帮我|给我|我想让你|我想|我希望你|我需要你|(?:could|can|would) you\b|please\b)[，,\s]*)+/i
+  const formulaOrdinal = new RegExp('第\\s*'+numeric+'\\s*(?:个|条|处)?\\s*(?:行间|独立|显示)?(?:公式|方程式?)')
+  const pdfParagraph = new RegExp('(?:第?\\s*'+numeric+'\\s*页|本页|这页|这一页|当前页|首页)\\s*的?\\s*第\\s*'+numeric+'\\s*段')
+  function editTarget(address) {
+    const q = address.trim()
+    if (/(?:PDF|预览).{0,6}(?:选区|选段|选中)|\bPDF selection\b/i.test(q)) return 'PDF选区'
+    const paragraph = q.match(pdfParagraph)
+    // A file-relative equation number must not stand in for a page-
+    // relative equation. Likewise for captions, headings and the main title.
+    if (/第.+[章节]|章节|(?:节|部分|图|表)的?标题|logo|图标|图注|表注|[图表]\s*[\d一二三四五六七八九十]+/i.test(q)) return null
+    if (/页/.test(q) && (formulaOrdinal.test(q) || /(?:标题|题目)/.test(q) && !/(?:第[一1]页|首页)/.test(q))) return null
+    if (paragraph) return paragraph[0].replace(/\s|的/g,'').replace('首页','第一页').replace('这一页','这页')
+    const line = q.match(/[\w./-]+\.l?tex\s*[:：]\s*\d+|(?:[\w./-]+\.l?tex\s*的?)?第\s*[\d零一二两三四五六七八九十百千]+\s*行/i)
+    if (line) return line[0]
+    const label = q.match(/(?:eq|fig|tab|sec):[\w.-]+/i)
+    if (label) return label[0]
+    const formula = q.match(formulaOrdinal)
+    if (formula) return formula[0].replace(/\s/g,'').replace(/([\d零一二两三四五六七八九十百千])(?=公式|方程)/,'$1个')
+    if (/选区|选段|选中|这(?:一?段|句话|个公式|部分|里|一块)|当前(?:段落|公式)|\b(?:selection|selected|this paragraph)\b/i.test(q)) return '选区'
+    if (/副标题|\bsubtitle\b/i.test(q)) return '副标题内容'
+    if (/标题|题目|\btitle\b/i.test(q)) return /定义|命令|宏|\bdefinition\b/i.test(q) ? '标题定义' : '标题内容'
+    if (/摘要|\babstract\b/i.test(q)) return '摘要内容'
+    const field = q.match(/作者|日期|关键词|关键字/)
+    if (field) return field[0]+'内容'
+    return /页|章节|图|\.tex\b|第.+段/.test(q) ? null : ''
+  }
+
+  function editRequest(raw,hint = '') {
+    if (typeof raw !== 'string' || !raw.trim() || raw.length > 600 || raw.includes('\0') || logo(raw)) return null
+    let q = raw.trim().replace(/[。！？!?]+$/,'').trim().replace(polite,'')
+      .replace(/[，,\s]*(?:可以吗|好吗|行吗|吗|吧|呢)$/,'').trim()
+    // A polite request can end in a question mark. Advice, prohibitions,
+    // history and review turns must never become a new editing proposal.
+    const command = q.replace(/[“「"][^”」"]*[”」"]/g,'')
+    if (!editVerb.test(command)) return null
+    if (/别|不(?:要|用|准|想|需要|允许|是让|必|能|可|再|去|改|修|删|润色|翻译)|暂不|禁止|无需|无法|没(?:有)?(?:改|修|删)|撤销|回退|撤回|回滚|重做|确认|取消|放弃|\b(?:undo|redo|confirm|cancel|never|not|don['’]?t)\b/i.test(command) ||
+        /怎么|如何|怎样|是否|什么|为何|哪[些个里]|建议|应该|需要|有必要|有没有|是不是|改过|改了|改动了|已经|修改(?:前|后|历史|记录|权限|功能|能力)|\b(?:how|why|what|should|suggest|advice|explain|describe)\b/i.test(command) ||
+        /^(?:先|只|仅)?(?:问|解释|讲解|分析|告诉我|说说|讲讲|了解|知道|检查|我来|能讲解)|^(?:修改|编辑|改)(?:功能|能力|权限)?$/.test(q)) return null
+    // A leading "look at ..." supplies a fallback address, not the verb
+    // passed to the coding agent. Never turn a list into a single edit.
+    const look = /^(?:先)?(?:看(?:一下|看|下)?|查看|定位到?|找到|打开|翻到)\s*(.{1,100}?)(?:[，,]\s*(?:然后|并|再)?|然后|并|再)\s*(?:再|帮我)?/.exec(q)
+    if (look) q = q.slice(look[0].length).trim().replace(polite,'')
+    const verb = editVerb.exec(q)
+    if (!verb) return null
+    const before = q.slice(0,verb.index).trim().replace(/^(?:先|再|直接|只|仅|继续|重新|现在)+/,'')
+    if (before && !/^(?:把|将|在|eq:|fig:)/i.test(before) &&
+        !/(?:标题|题目|摘要|公式|方程|平方|立方|作者|关键词|选区|选段|段|句|行|页|部分|它|这里|这个)(?:帮我|给我|再|请|直接|只)?$/.test(before)) return null
+    const address = q.split(replacement,1)[0]
+    const multiple = /(?:然后|并且|接着|再|[，,；;])\s*(?:把|将|改|修|润色|重写|删|翻译|精简|调整)/.test(q.slice(verb.index)) ||
+      /(?:然后|并且|接着|再|[，,；;])\s*(?:标题|摘要|作者|关键词|第.+公式).{0,8}(?:改|修|润色|重写|删|翻译|精简|调整)/.test(q.slice(verb.index)) ||
+      /(?:标题|摘要|公式|作者|关键词)(?:和|及|、|与)(?:标题|摘要|第|公式|作者|关键词)/.test(address)
+    const fallback = typeof hint === 'string' && hint.trim().length <= 120 && !hint.includes('\0') ? hint.trim() : ''
+    // An explicit but unsupported address cannot inherit an old selection.
+    let target = editTarget(address)
+    if (target === '' && look) target = editTarget(look[1])
+    if (target === '') target = /^(?:(?:论文|文章|报告)?的?(?:主?标题|题目)|(?:paper |main )?title)$/i.test(fallback)
+      ? '标题内容' : fallback
+    if (!target || multiple) target = ''
+    // Removing a word *within* a title is an edit, not a title deletion.
+    const object = q.replace(deletion,'').replace(/^(?:把|将|整个|论文|文章|的|\s)+/,'').trim()
+    const remove = deletion.test(q) && !multiple &&
+      /^(?:主?标题(?:的?定义)?|题目|摘要|选区|选段|这段|PDF选区|title|selection)?$/i.test(object)
+    return {target,instruction:remove ? '删除' : q}
+  }
 
   // Limited to read-only PDF questions. Never correct an edit or confirmation.
   const glyphs = {圖:'图',頁:'页',標:'标',誌:'志',註:'注',張:'张',幾:'几',個:'个',這:'这',號:'号',
@@ -156,7 +227,7 @@
     // Named paths, labels and edits retain their own routing and review.
     if (/^(?:(?:请|麻烦)(?:你|帮我)?|帮我|please )?(?:别|先别|不用|不要|停止|取消|stop\b)/.test(q) && !noImage(q) ||
         /\\(?:label|ref|caption|includegraphics)|\.(?:tex|pdf|png|jpg|svg)\b|fig:[\w-]/.test(q) ||
-        edits.test(q)) return null
+        edits.test(q) || editRequest(raw)) return null
     const target = {ask:'visual'}
     const result = {kind:'visual',question:raw.trim(),target}
     if (noImage(q)) result.noImage = true
@@ -314,7 +385,7 @@
     const normalize = s => normalized(s).replace(/首页|封面页?/g,'第一页')
     const q = normalize(question), h = normalize(hint)
     const joined = h && !q.includes(h) ? h+'，'+q : q
-    if (edits.test(joined) ||
+    if (edits.test(joined) || editRequest(question) ||
         /[删刪]|改(?!进|善|变了)|重排|修一下|调整|挪到|移到|换掉|加上|放弃|撤销|回退|重做|确认应用|\b(?:undo|redo|fix|move|add|revise|polish)\b/.test(joined)) return null
     const local = noImage(joined)
     if (!local && /^(?:请|麻烦)?(?:别|先别|不要|不用|取消|停止|stop\b)/.test(q)) return null
@@ -420,6 +491,8 @@
     if (control) return action('plan_control',{action:({'暂停':'pause','继续':'resume','取消':'cancel','重试':'retry'})[control[1]]})
     if (/^[上下]一段$/.test(q)) return action('share_adjacent_paragraph',{direction:q.startsWith('上')?'previous':'next'})
     if (/^第[一二三四五六七八1-8]个$/.test(q)) return action('locate_source',{query:q})
+    const edit = editRequest(raw)
+    if (edit) return {kind:'editing',deleting:edit.instruction === '删除'}
     const image = visual(raw,priorVisual)
     if (image) return image
     if (coordinate(q)?.label === q) return action('locate_source',{query:q})
@@ -434,9 +507,6 @@
       return {kind:'history',redo:/^(?:重做|redo)$/i.test(q)}
     if (/^(?:结束通话|结束对话|挂断|hang up|end call)$/i.test(q)) return {kind:'end'}
     if (/^(?:保存|恢复|回到)(?:.*版本|上一版)/.test(q)) return {kind:'version',save:q.startsWith('保存')}
-    if (/^(?:先)?(?:把|将|修改|改成|改为|润色|重写|替换|删除|插入|修复|修一下|写|精简|翻译|rewrite|replace|edit|fix|delete)/i.test(q) &&
-        !/(?:什么|为何|为什么|吗|如何|怎么|[?？]|讲清楚|讲一?讲|讲解|解释一下|说说)/.test(raw))
-      return {kind:'editing',deleting:/删除|删掉|delete/i.test(q)}
     if (/讲|解释|说说|解读|介绍|概括|总结|分析|告诉我|论文|全文|本节|这个部分|什么|哪[一里些]|如何|为什么|为何|怎样|怎么|多少|有何|含义|依据|结论|贡献|局限|结果|问题|吗|[？?]|\b(?:explain|describe|summari[zs]e|what|why|when|how|which|who)\b/i.test(raw))
       return {kind:'question',target:scope(q,previous),question:raw.trim()}
     return {kind:'unclear'}
@@ -458,7 +528,7 @@
       default: return false
     }
   }
-  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion,pageViewRequested}
+  const lib = {route,allows,visual,heard,coordinate,logo,resolveQuestion,pageViewRequested,editRequest}
   if (typeof module !== 'undefined') module.exports = lib
   else window.VoiceIntent = lib
 })()

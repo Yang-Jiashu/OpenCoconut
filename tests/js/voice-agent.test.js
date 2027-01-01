@@ -4,6 +4,22 @@ const assert = require('node:assert/strict')
 const {issueNumber, intent, category, direct, verify} = require('../../frontend/js/voice-agent')
 const {dispatch, protocol} = require('../../frontend/js/voice-tools')
 
+test('a selected equation may include a possessive particle', () => {
+  assert.equal(direct('x^2','请帮我把选中的公式里的平方改成立方'),'x^3')
+})
+
+test('literal title changes require a resolved title argument and plain text', () => {
+  const request = '把论文标题改成 “Coastal Drift”'
+  assert.equal(direct('Old Title',request,'title-text'),'Coastal Drift')
+  assert.equal(direct('Old Title','改为海岸变迁','title-text'),'海岸变迁')
+  for (const kind of ['title','section','abstract',undefined])
+    assert.equal(direct('Old Title',request,kind),null)
+  for (const command of ['不要把标题改成 Demo','标题改成更简洁的','标题改成学术风格','标题改成英文',
+      '标题改成短一点','改成 Demo，接着改作者','改成 a}b','改为 A & B'])
+    assert.equal(direct('Old Title',command,'title-text'),null)
+  assert.equal(direct('Old \\thanks{Team}',request,'title-text'),null)
+})
+
 test('one native voice task accepts only a bounded target and instruction', () => {
   const args = {target:' 公式:eq:power ',instruction:' 平方改成立方 '}
   const actions = {task:(...args) => args}
@@ -25,7 +41,7 @@ test('diagnostic requests are bounded and inspection or negation never becomes r
   assert.equal(issueNumber('第二条编译错误'),2)
   assert.equal(issueNumber('报错3'),3)
   for (const q of ['问题','第五个报错','错误率','错误的段落','不修复编译报错']) assert.equal(issueNumber(q),0,q)
-  for (const q of ['不要修改','请先别改','解释报错','修复吗？','查找问题']) assert.equal(intent(q),'inspect',q)
+  for (const q of ['不要修改','请先别改','标题应该怎么改','标题不要改','解释报错','修复吗？','查找问题']) assert.equal(intent(q),'inspect',q)
   assert.equal(intent('修复第一个报错'),'repair')
   assert.equal(intent('定位第一个编译错误，帮我修好。'),'repair')
   assert.equal(intent('帮我修复这个编译错误'),'repair')

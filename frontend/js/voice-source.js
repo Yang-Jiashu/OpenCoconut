@@ -117,7 +117,7 @@
         verify:() => get.verify(true)}
     }
 
-    async function run(query, remove = false, spoken = false, live = () => true, issue = null, citation = null, resolvePDF = null) {
+    async function run(query, remove = false, spoken = false, live = () => true, issue = null, citation = null, resolvePDF = null, edit = null) {
       if (!allowed()) return {error:'请先处理当前建议或后台任务，再定位。'}
       const number = query.match(/^第?([1-8一二三四五六七八])(?:个|项|处|条)$/)
       const choice = number && choices[Number(number[1]) ? Number(number[1])-1 : '一二三四五六七八'.indexOf(number[1])]
@@ -182,7 +182,7 @@
         cm.scrollIntoView(from, 64)
         if (hit.kind === 'file') return {status:'已打开文件。请再指定章节、公式标签或关键词。', navigationOnly:true}
         if (hit.kind === 'unresolved') return {error:'已跳到报错行，无法安全提取源码。请选中相关代码后共享。'}
-        return select(hit, remove, spoken && hit.kind !== 'figure', previous)
+        return select(hit, remove, spoken && hit.kind !== 'figure', previous, edit)
       } catch {
         return {error:'定位失败，请核对项目是否已保存、文件是否可读。'}
       } finally {

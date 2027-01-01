@@ -720,38 +720,42 @@ test('a dropped onset in a stalled queue cannot reappear on a later silent frame
   assert.equal(client.lastAudioId, 1)
 })
 
-test('only paper plans get 12 seconds from the end of a long utterance', async t => {
+test('draft requests get 12 seconds from the end of dictation without extending consent or controls', async t => {
   let now = 1000
-  const markers = []
+  const drafts = ['paper_task','paper_plan','propose_delete','fix_compile_error']
+  const commands = ['review_edit','plan_control','history_edit','file_version','share_paragraph','end_call']
+  const markers = new Map()
   const {client, connect, receive} = setup(t, {
-    tools:[{name:'paper_plan'}, {name:'review_edit'}, {name:'plan_control'}],
-    onTool:(name,args,meta) => markers.push(meta.speechId)
+    tools:[...drafts,...commands].map(name => ({name})),
+    onTool:(name,args,meta) => { markers.set(name,meta.speechId) }
   }, {now:() => now})
   await connect()
-  const done = (id, name = 'paper_plan') => receive('response.tool_call.done', {
-    tool_call_id:id, call:{name,arguments:{}}
-  })
+  function check(names, phase, expected) {
+    markers.clear()
+    for (const name of names) {
+      receive('response.tool_call.done', {tool_call_id:name+'-'+phase,call:{name,arguments:{}}})
+      assert.equal(markers.get(name),expected,name+' '+phase)
+    }
+  }
   client.audio.opts.onSpeech(true)
   client.chunk(unit)
-  done('still-talking')
+  check(drafts,'still-talking',0)
   now += 25000
-  done('still-talking-long')
+  check(drafts,'still-talking-long',0)
   client.audio.opts.onSpeech(false)
-  done('plan')
-  done('confirm', 'review_edit')
-  done('continue', 'plan_control')
+  check(drafts,'just-finished',1)
+  check(commands,'just-finished',0)
   now += 12000
-  done('at-limit')
+  check(drafts,'at-limit',1)
   client.audio.opts.onSpeech(false) // Extra quiet events cannot extend the window.
   now++
-  done('too-late')
-  assert.deepEqual(markers, [0,0,1,0,0,1,0])
+  check(drafts,'too-late',0)
 })
 
-test('a partial plan cannot borrow a new mic turn or an unsent or muted frame', async t => {
+test('a partial draft cannot borrow a new mic turn or an unsent or muted frame', async t => {
   const markers = []
   const {client, connect, receive} = setup(t, {
-    tools:[{name:'paper_plan'}, {name:'review_edit'}],
+    tools:[{name:'paper_plan'}, {name:'paper_task'}, {name:'review_edit'}],
     onTool:(name,args,meta) => markers.push([meta.speechId,meta.lastAudioId])
   })
   await connect()
@@ -763,6 +767,7 @@ test('a partial plan cannot borrow a new mic turn or an unsent or muted frame', 
   client.chunk(unit)
   speak(false)
   receive('response.tool_call.begin', {tool_call_id:'old-plan'})
+  receive('response.tool_call.begin', {tool_call_id:'old-task'})
   receive('response.tool_call.begin', {tool_call_id:'old-confirm'})
   speak(true)
   client.chunk(unit)
@@ -770,10 +775,11 @@ test('a partial plan cannot borrow a new mic turn or an unsent or muted frame', 
   done('before-ack')
   receive('response.unit.committed', {input_id:'unit_001'})
   done('old-plan')
+  done('old-task', 'paper_task')
   done('old-confirm', 'review_edit') // Pinned to the old turn, rejected by takeSpeech.
   done('current')
   client.mute(true)
   client.mute(false)
   done('after-mute')
-  assert.deepEqual(markers, [[0,2],[0,2],[1,2],[2,2],[0,2]])
+  assert.deepEqual(markers, [[0,2],[0,2],[0,2],[1,2],[2,2],[0,2]])
 })

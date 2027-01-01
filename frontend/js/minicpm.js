@@ -9,6 +9,9 @@
     ? 'wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5'
     : 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5'
   const maxQueue = 1500000
+  // These commands only prepare a draft. Approvals, history and plan
+  // controls must still expire relative to the start of speech.
+  const draftRequests = new Set(['paper_task','paper_plan','propose_delete','fix_compile_error'])
   function validServer(value) {
     if (typeof value !== 'string' || value.length > 512 || !/^wss?:\/\/[^/]/.test(value) ||
         /[\s\\#@]/.test(value)) return false
@@ -410,12 +413,11 @@
         if (!this.allowed.has(name)) throw Error()
         const args = JSON.parse(raw)
         if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error()
-        // A multi-step request may take longer than the entire response
-        // window to dictate. Only its own completed utterance starts that
-        // window. Approvals and other short commands still time out from onset.
-        const plan = name === 'paper_plan'
-        const age = Date.now() - (plan ? this.speechEndedAt : this.speechAt)
-        const current = !plan || (!this.hearing && speechId === this.lastAudioId)
+        // Dictation may outlast the response window. A draft can use only
+        // the end of its own completed, transmitted utterance.
+        const draft = draftRequests.has(name)
+        const age = Date.now() - (draft ? this.speechEndedAt : this.speechAt)
+        const current = !draft || (!this.hearing && speechId === this.lastAudioId)
         const meta = {lastAudioId:this.lastAudioId,scope:started?.scope,
           speechId:!this.muted && current && age >= 0 && age <= 12000 ? speechId : 0}
         result = JSON.stringify(await this.options.onTool(name,args,meta) ?? {})

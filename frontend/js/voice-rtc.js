@@ -251,9 +251,9 @@ window.VoiceRTC = class VoiceRTC {
     this.state()
   }
 
-  sendText(text) {
+  sendText(text,keepRequest = false) {
     if (typeof text !== 'string' || !text.trim()) return false
-    return this.sendContent([{type:'input_text', text}])
+    return this.sendContent([{type:'input_text', text}], keepRequest)
   }
 
   pageBudget() {
@@ -278,9 +278,9 @@ window.VoiceRTC = class VoiceRTC {
     return this.sendContent([{type:'input_text',text:prompt},{type:'input_image',image_url:url}],true)
   }
 
-  sendContent(content,visual = false) {
+  sendContent(content,keepRequest = false) {
     if (!this.ready || this.hearing) return false
-    this.interrupt(!visual)
+    this.interrupt(!keepRequest)
     this.waiting = true
     this.state()
     return this.send({type:'conversation.item.create', item:{type:'message', role:'user', content}}) &&

@@ -71,6 +71,7 @@ jobs:
           python tests/browser/pdf_snapshot.py
           python tests/browser/voice_figure_region.py
           python tests/browser/voice_modal.py
+          python tests/browser/voice_edit_handoff.py
           python tests/browser/voice_pdf_selection.py
           python tests/browser/voice_logo.py
           python tests/browser/voice_figure_source.py

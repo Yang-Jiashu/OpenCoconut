@@ -32,7 +32,7 @@
   function intent(instruction) {
     const q = request(instruction)
     if (explanation(instruction)) return 'inspect'
-    if (/^(?:先?(?:不要|别|暂不|不修|不用|无需)|[只仅](?:需要?)?(?:看|定位|解释|分析)|(?:do not|don['’]t|never)\b)|[？?]$/.test(q)) return 'inspect'
+    if (/^(?:先?(?:不要|别|暂不|不修|不用|无需)|[只仅](?:需要?)?(?:看|定位|解释|分析)|(?:do not|don['’]t|never)\b)|[？?]$|(?:怎么|怎样|如何)(?:改|调整|修改|润色)|(?:不要|别|不需要|不想)(?:再|给我)?(?:改|删|润色|修改)/.test(q)) return 'inspect'
     if (trailingRepair(q)) return 'repair'
     if (/^(?:定位|查看|解释|检查|查找|找出|分析|为什么|如何修|怎么修|(?:just |only )?(?:explain|locate|inspect|why)\b)/.test(q) ||
         diagnosticNumber(q)) return 'inspect'
@@ -53,10 +53,21 @@
     if (/File .*not found/i.test(message)) return '找不到引用的文件'
     return kinds.find(k => message?.includes(k)) || 'TeX 编译错误'
   }
-  function direct(text, instruction) {
+  function direct(text, instruction, kind) {
+    const q = words(instruction).replace(/^(?:再|直接|请帮我|帮我|请)\s*/,'')
+    // Only the locator may certify a title argument. Keep the command,
+    // optional short title and surrounding braces outside the patch.
+    if (kind === 'title-text') {
+      const match = /^(?:(?:把|将)?(?:第[一1]页的?|首页的?)?(?:论文|文章|报告|文档)?的?(?:主标题|标题|题目)(?:的?(?:文字|内容))?)?\s*(?:改成|改为|换成|替换成|替换为|变成)\s*(.+)$/u.exec(q)
+      if (!match || /[\\{}%#&$~^_\n\r]/.test(text)) return null
+      const value = match[1].trim().replace(/^(?:“([^”]+)”|「([^」]+)」|"([^"]+)")$/, '$1$2$3').trim()
+      if (!value || value.length > 240 || /[\\{}%#&$~^_\n\r]|然后|并且|接着|[，；;]/.test(value)) return null
+      // A language or a style is a request for a writer, not a new title.
+      if (value === match[1].trim() && /^(?:一个|新的?标题|什么|更|再|稍|[长短]一?[点些]|[中英日德法]文|[中英日德法]语|学术|简洁|精简|正式|专业|大写|小写|english$|chinese$)|(?:风格|形式|版本|格式|一些|一点)$/i.test(value)) return null
+      return value
+    }
     // Accept only a single unambiguous exponent, never infer a global replace.
-    const q = words(instruction)
-    const change = /^(?:请|帮我)?(?:把|将)?(?:(?:当前|选中|这个|第[\d一二三四五六七八九十]+个)?(?:公式)?(?:里的|中的|的)?)?(平方|立方)(?:改为|改成|换成|变成|替换为)(平方|立方)(?:，只改这一行)?$/.exec(q)
+    const change = /^(?:把|将)?(?:(?:当前|选中|这个|第[\d一二三四五六七八九十]+个)?(?:的?公式)?(?:里的|中的|的)?)?(平方|立方)(?:改为|改成|换成|变成|替换为)(平方|立方)(?:，只改这一行)?$/.exec(q)
     if (!change || change[1] === change[2] || /%|\\\^|\\(?:verb|newcommand|def)\b|\\(?:label|ref|cite)\s*\{[^}]*\^/.test(text)) return null
     const [before,after] = change[1] === '平方' ? ['2','3'] : ['3','2']
     const pattern = /\^\s*(?:\{\s*([23])\s*\}|([23])(?!\d))/g

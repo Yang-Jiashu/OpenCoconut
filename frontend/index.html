@@ -182,7 +182,7 @@
         <div id="voiceContextChoice">
           <label><input id="voiceAutoContext" type="checkbox" autocomplete="off"> 本次允许自动共享论文依据</label>
           <small>“看第一页”会向本次语音模型发送一张整页截图。“看第一页左上角”只发局部，“翻到第一页”不发图。文字问答或改稿可发送相关摘录（每次最多 6,000 字符）。可能计费，改稿仍需确认。</small>
-          <label id="voiceLocalPageChoice" hidden><input id="voiceLocalPage" type="checkbox" autocomplete="off" checked> 同时用本机语音识别捕捉看页口令</label>
+          <label id="voiceLocalPageChoice" hidden><input id="voiceLocalPage" type="checkbox" autocomplete="off"> 同时用本机语音识别捕捉看页和改稿指令</label>
         </div>
         <label><input id="voiceAutoRepair" type="checkbox" autocomplete="off" checked> 自动试修当前文件的编译报错</label>
         <small>只在本机副本试编译。不会额外共享源码，确认后才写入。</small>
@@ -192,10 +192,10 @@
         <label><input id="voiceGrounding" type="checkbox" autocomplete="off"> 只朗读核对过的回答和操作结果</label>
         <small>开启后由本机朗读原文、回答和操作结果，屏蔽模型直出的声音。可向语音模型共享跨文件摘录，每次最多 6,000 字符。关闭时为普通对话，不检查播报内容。</small>
         <div id="voiceGuardChoices" hidden>
-          <label><input id="voiceLocalASR" type="checkbox" autocomplete="off" checked> 在本机识别我的问题</label>
+          <label><input id="voiceLocalASR" type="checkbox" autocomplete="off" checked> 在本机识别问题和改稿指令</label>
           <small id="voiceAsrInfo">使用同一麦克风，语音片段交给本机识别，不另发云端。</small>
           <label><input id="voiceReason" type="checkbox" autocomplete="off"> 用文字助手讲解并复核</label>
-          <small id="voiceReasonInfo">默认只读原文。开启后会向选定的文字助手发送问题、源码或 PDF 正文摘录及待核对的回答，每次最多两次请求，可能计费。</small>
+          <small id="voiceReasonInfo">讲解默认朗读原文，不影响改稿。开启后会向选定的文字助手发送问题、源码或 PDF 正文摘录及待核对的回答，每次最多两次请求，可能计费。</small>
           <label for="voiceVision">PDF 图像发送方式</label>
           <select id="voiceVision" autocomplete="off">
             <option value="local">本机定位和读图注，不发图</option>
@@ -217,12 +217,13 @@
       <button type="button" id="voicePDFJump">定位到源码</button>
       <button type="button" id="voicePDFClear">取消选取</button>
     </div>
-    <section id="voiceGuard" hidden aria-label="论文问答">
+    <section id="voiceGuard" hidden aria-label="论文问答与改稿">
       <b id="voiceGuardState" role="status"></b>
       <small id="voiceHeard" hidden></small>
+      <button type="button" id="voiceCorrect" class="link" hidden>纠正转写</button>
       <form id="voiceAsk" autocomplete="off">
-        <input type="text" id="voiceQuestion" aria-label="输入论文问题" placeholder="看第一页、这段讲什么？" maxlength="600" required>
-        <button type="submit">提问</button>
+        <input type="text" id="voiceQuestion" aria-label="输入论文问题或改稿要求" placeholder="看第一页、润色摘要、改标题…" maxlength="600" required>
+        <button type="submit">发送</button>
       </form>
       <div id="voiceAnswer" dir="auto" hidden></div>
       <section id="voiceVisual" hidden>

@@ -304,6 +304,20 @@ test('manual interruption clears audio and blocks the interrupted edit even if i
   assert.equal(events[3].item.content[0].text, '继续')
 })
 
+test('a local draft handoff cancels old playback but keeps the editor request alive', async t => {
+  let interrupted = 0
+  const {client, start, receive, events} = fake(t, {onInterrupt:() => { interrupted++ }})
+  await start()
+  receive('response.created', {response:{id:'old'}})
+  receive('output_audio_buffer.started')
+  assert.equal(client.sendText('draft request',true),true)
+  assert.equal(interrupted,0)
+  assert.deepEqual(events.slice(1).map(e => e.type), ['response.cancel','output_audio_buffer.clear',
+    'conversation.item.create','response.create'])
+  assert.equal(client.sendText('new request'),true)
+  assert.equal(interrupted,1)
+})
+
 test('barge-in during an async tool suppresses subsequent tools and stale responses', async t => {
   let complete, count = 0
   const {start, events, receive} = fake(t, {onTool:() => {

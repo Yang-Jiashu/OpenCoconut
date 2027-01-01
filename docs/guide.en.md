@@ -330,7 +330,9 @@ Excerpts are stored in plaintext on this computer, outside the paper. Copying a 
 
 After a successful build, click **截图** in the PDF toolbar. Choose a physical page to copy or save as PNG. This works offline without microphone or screen recording access. The screenshot contains only the PDF page.
 
-Enable **本次允许自动共享论文依据** before a built-in call. “Look at page one” sends one page image to the current voice service. “Go to page one” only navigates. You can also type the question or send a page from the screenshot preview. With whisper.cpp installed, a local recognizer can catch explicit page requests missed by the voice model. Uncheck the local option to disable it. Each lookup can send up to 6,000 excerpt characters or one image. Charges may apply. Sharing is off by default and expires when the call ends.
+Enable **本次允许自动共享论文依据** before a built-in call. “Look at page one” sends one page image to the current voice service. “Go to page one” only navigates. You can also type the question or send a page from the screenshot preview. Each lookup can send up to 6,000 excerpt characters or one image. Charges may apply. Sharing is off by default and expires when the call ends.
+
+Switch from questions to edits in the same call. Try “看第一页” followed by “把论文标题改成 Coastal Drift”. Review the diff, then say “确认” separately to apply and compile, or use the button. Say “回退” to undo. Simple plain-text title replacements and a single square-to-cube edit can run locally. For model-written drafts, share a selection or enable automatic sharing. The panel also accepts typed editing requests. With whisper.cpp installed, local recognition can catch missed page and editing requests. Use **纠正转写** to correct a transcript before resubmitting it.
 
 | Request | Evidence |
 | --- | --- |
@@ -350,7 +352,7 @@ Questions about the font or color of selected words use a tight crop. A text que
 
 To suppress direct voice model playback, turn on **只朗读核对过的回答和操作结果** before a call. Locate a passage, then ask “What does this section cover?” or “What problem does this paper address?” Expand **讲解依据** to check S1, S2 and other excerpts against the source files and line numbers. You can also type a question or preview excerpts and select **根据这些摘录回答**.
 
-- **在本机识别我的问题** is enabled when installed. Short clips from the same microphone go to whisper.cpp locally. The voice service still receives call audio. Without local recognition, retrieval depends on the voice model invoking a tool. Type the question if it misses the request. With CMake, a C++ compiler and curl installed, run `python3 tools/setup_voice_asr.py` from the project root (or use `py -3` on Windows). This downloads and verifies whisper.cpp and a multilingual model of about 141 MiB. Use `--mirror` for an alternate model download.
+- **在本机识别问题和改稿指令** is enabled when installed. Short clips from the same microphone go to whisper.cpp locally. The voice service still receives call audio. Without local recognition, retrieval depends on the voice model invoking a tool. Type the question if it misses the request. With CMake, a C++ compiler and curl installed, run `python3 tools/setup_voice_asr.py` from the project root (or use `py -3` on Windows). This downloads and verifies whisper.cpp and a multilingual model of about 141 MiB. Use `--mirror` for an alternate model download.
 - **用文字助手讲解并复核** is off by default. The editor reads source quotations. Opting in sends your question and excerpts to the configured text assistant for a Chinese explanation and a second review by the same service. This can incur two text requests per question. Failed checks fall back to quotations or an insufficient-evidence message. Review can miss errors.
 
 During a protected call, the editor suppresses all direct voice model audio and reads answers and action receipts with a local voice. Interrupt or select **再听一遍** to replay. If no local voice is available, read the panel. Ordinary calls retain unchecked duplex audio.

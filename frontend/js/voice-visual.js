@@ -126,8 +126,8 @@
         return {error:'没有匹配的图片任务。'}
       job.finish(args)
       if (automatic && !reading.enabled && valid(args))
-        return {status:'只播报本次图片观察，提醒用户核对，不得据此执行操作。',observation:args.observation,evidence:args.evidence}
-      return {status:'看图结果已交给编辑器，不要继续播报或操作。'}
+        return {status:'只播报本次图片观察，提醒用户核对，不得据此执行操作。下一轮用户可继续改稿。',observation:args.observation,evidence:args.evidence}
+      return {status:'本次看图已结束，等待用户下一条指令。'}
     }
     function observe(item,url,question) {
       return new Promise(resolve => {
